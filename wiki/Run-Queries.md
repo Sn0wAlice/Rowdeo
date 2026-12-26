@@ -41,6 +41,8 @@ Scrolling is free, but loaded rows stay in memory. For a large table, a `LIMIT` 
 
 **Row**, above the grid, shows the selected row [as a form or as JSON](Row-Panel). Handy when a result has more columns than your screen.
 
+**Chart** draws the rows, or the selected cells, as [bars, lines, areas, a pie or points](Charts).
+
 ## Cancel
 
 **Cancel**, in the results or in the command palette, stops the query on the server too, not only the wait for it.

@@ -2,6 +2,7 @@ import type { FromResults, ToResults } from "../src/messages.ts";
 import { createEmpty, type Empty } from "./empty.ts";
 import { copyRequest } from "./copy.ts";
 import { createPanel, ROW_KEYS } from "./panel.ts";
+import { createPlot } from "./plot.ts";
 import { Rows } from "./rows.ts";
 import { find, icon, keys, onFocus, showFacts, showMessage } from "./ui.ts";
 import { createViewer, duration, plural } from "./viewer.ts";
@@ -16,6 +17,7 @@ document.body.innerHTML = `
   <span class="status" role="status"></span>
   <span class="actions">
     <button class="row-panel quiet" title="Show the selected row on the side (${ROW_KEYS})">${icon("panel")} Row</button>
+    <button class="open-chart quiet" title="Draw the selected cells, or every loaded row">${icon("graph")} Chart</button>
     <button class="copy-as quiet" title="Copy the selected cells in another format (${keys("⇧⌘C", "Ctrl+Shift+C")})">${icon("copy")} Copy As…</button>
     <button class="export quiet" title="Write these rows to a file">${icon("export")} Export…</button>
     <button class="more" hidden>Continue</button>
@@ -51,6 +53,14 @@ const panel = createPanel(find("main"), {
   onJson: (request) => {
     vscode.postMessage(request);
   },
+});
+const chartButton = find<HTMLButtonElement>(".open-chart");
+createPlot({
+  source: () => statements[shown],
+  viewer,
+  button: chartButton,
+  // A later statement has started, or all are over.
+  scope: () => ({ complete: state === "done" || shown < statements.length - 1, which: "" }),
 });
 const showEmpty = createEmpty(find("main"));
 
@@ -124,7 +134,7 @@ function showStatus(): void {
   showEmpty(empty());
   const rows = statements[shown];
   const time = duration(elapsed);
-  copy.hidden = rowButton.hidden = !rows?.count;
+  copy.hidden = rowButton.hidden = chartButton.hidden = !rows?.count;
   copy.disabled = !viewer.area();
   exportButton.hidden = !rows?.count;
   exportButton.disabled = exporting !== undefined;

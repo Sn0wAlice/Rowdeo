@@ -4,6 +4,7 @@ import { Edits, type Value } from "./edits.ts";
 import { createEmpty, type Empty } from "./empty.ts";
 import { createDashboard } from "./explore.ts";
 import { createPanel, ROW_KEYS } from "./panel.ts";
+import { createPlot } from "./plot.ts";
 import { Rows } from "./rows.ts";
 import { find, icon, keys, onFocus, showFacts, showMessage } from "./ui.ts";
 import { createViewer, duration, number, plural, type Source } from "./viewer.ts";
@@ -61,6 +62,7 @@ document.body.innerHTML = `
 <footer>
   <span class="status" role="status"></span>
   <button class="row-panel quiet" title="Show the selected row on the side (${ROW_KEYS})">${icon("panel")} Row</button>
+  <button class="open-chart quiet" title="Draw the selected cells, or every loaded row">${icon("graph")} Chart</button>
   <button class="copy-as quiet" title="Copy the selected cells in another format (${keys("⇧⌘C", "Ctrl+Shift+C")})">${icon("copy")} Copy As…</button>
   <button class="export quiet" title="Write the whole table to a file, filtered and sorted as it is here">${icon("export")} Export…</button>
   <button class="more quiet" hidden>Load More</button>
@@ -130,6 +132,19 @@ const panel = createPanel(find("main"), {
       edited();
     },
   },
+});
+
+createPlot({
+  source: () => source,
+  viewer,
+  button: button("open-chart"),
+  scope: () => ({
+    complete: !hasMore && !loading && ended.rows.outcome === "done",
+    which:
+      (applied.trim() && " that match the filter") +
+      (matches ? `${applied.trim() && " and"} that match your search` : "") +
+      (edits.count > 0 ? ", with your unsaved changes" : ""),
+  }),
 });
 
 const dashboard = createDashboard(find("main"), {
@@ -401,7 +416,9 @@ function showStatus(): void {
   document.body.classList.toggle("working", loading);
   stop.hidden = !loading;
   button("export").hidden = view === "explore" || rows.count === 0;
-  button("copy-as").hidden = button("row-panel").hidden = view === "explore" || source.count === 0;
+  for (const name of ["row-panel", "open-chart", "copy-as"]) {
+    button(name).hidden = view === "explore" || source.count === 0;
+  }
   button("copy-as").disabled = !viewer.area();
   if (view === "explore") {
     more.hidden = true;

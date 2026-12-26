@@ -9,6 +9,7 @@ import copy from "@vscode/codicons/src/icons/copy.svg";
 import undo from "@vscode/codicons/src/icons/discard.svg";
 import error from "@vscode/codicons/src/icons/error.svg";
 import exported from "@vscode/codicons/src/icons/export.svg";
+import graph from "@vscode/codicons/src/icons/graph.svg";
 import busy from "@vscode/codicons/src/icons/loading.svg";
 import panel from "@vscode/codicons/src/icons/layout-sidebar-right.svg";
 import ok from "@vscode/codicons/src/icons/pass.svg";
@@ -28,6 +29,7 @@ const ICONS = {
   down,
   error,
   export: exported,
+  graph,
   ok,
   panel,
   redo,

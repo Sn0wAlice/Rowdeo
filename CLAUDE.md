@@ -26,6 +26,8 @@ The Explore view of the table tab (`webview/explore.ts`) draws what `explore` re
 
 `webview/panel.ts` is the panel with the selected rows as a form or as JSON, for both grids; `webview/record.ts` holds its logic, and is tested alone. The sidecar writes the JSON, as for a copy. A field drops its undo history once its text is kept: VS Code also runs the undo of the browser, which would write in another row.
 
+`webview/plot.ts` is the chart of both grids, SVG by hand; `webview/chart.ts` holds its logic, and is tested alone. It draws the selection or the loaded rows, never asks the server, and always says which rows (`covers`). Numbers become floats to be drawn only: texts are the server's, and sums come from `webview/exact.ts`. Four colours at most, in an order that colour-blind people can tell apart in every theme.
+
 Where there are no rows, the webviews show `webview/empty.ts`: a drawing from `scenes.ts`, what happened, and what to do next. The markup of a scene is its final state and `empty.css` animates the way there, so reduced motion loses nothing. While there is no connection, the `rowdeo.welcome` webview replaces the tree.
 
 ## Security rules
