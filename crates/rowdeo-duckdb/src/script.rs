@@ -7,8 +7,11 @@ use crate::introspect::{ROWID, Table};
 pub fn kind(type_name: &str) -> Kind {
     match type_name {
         "TINYINT" | "SMALLINT" | "INTEGER" | "BIGINT" | "HUGEINT" | "UTINYINT" | "USMALLINT"
-        | "UINTEGER" | "UBIGINT" | "UHUGEINT" | "BIGNUM" | "FLOAT" | "DOUBLE" => Kind::Number,
+        | "UINTEGER" | "UBIGINT" | "UHUGEINT" | "BIGNUM" => Kind::Number,
+        "FLOAT" | "DOUBLE" => Kind::Float,
         "BOOLEAN" => Kind::Boolean,
+        "DATE" => Kind::Date,
+        _ if type_name.starts_with("TIMESTAMP") && !type_name.ends_with(']') => Kind::Timestamp,
         _ if type_name.starts_with("DECIMAL(") && !type_name.ends_with(']') => Kind::Number,
         _ => Kind::Text,
     }
@@ -30,7 +33,7 @@ pub fn literal(type_name: &str, value: &Cell) -> String {
         // Without quotes, 0.1 is a DECIMAL, and long numbers lose digits on their way to a BIGNUM.
         Some(text)
             if kind(type_name) == Kind::Number
-                && !matches!(type_name, "FLOAT" | "DOUBLE" | "BIGNUM" | "UHUGEINT")
+                && !matches!(type_name, "BIGNUM" | "UHUGEINT")
                 && is_plain_number(text) =>
         {
             text.clone()

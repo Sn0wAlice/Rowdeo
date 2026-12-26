@@ -12,9 +12,9 @@ mod source;
 use std::sync::Arc;
 
 use rowdeo_core::{
-    Address, Applied, Capabilities, Cell, Change, ConnectConfig, Dialect, Driver, Editing, Error,
-    Execution, Exploration, ExploreQuery, Kind, Node, Product, Result, Session, Syntax, TableQuery,
-    Target, async_trait, split_statements,
+    ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Dialect, Driver,
+    Editing, Error, Execution, Exploration, ExploreQuery, Kind, Node, Product, Result, Session,
+    Syntax, TableQuery, Target, async_trait, split_statements,
 };
 
 use connection::Connection;
@@ -210,7 +210,7 @@ impl Session for DuckDbSession {
         let table = self.table(&connection, &query.path).await?;
         let key: Vec<_> = table.key.iter().map(|name| quote(name)).collect();
         let mut statement = query.select(&table.name, &key.join(", "), quote);
-        if table.shows_rowid {
+        if table.shows_rowid && query.limit != ALL_ROWS {
             statement = statement.replacen('*', &format!("{}, *", introspect::ROWID), 1);
         }
         Ok((Box::new(connection), statement))

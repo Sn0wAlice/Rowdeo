@@ -1,5 +1,5 @@
 //! Exports from every database, by the real binary. A Parquet file is read again, and must hold
-//! what the grid shows. The servers are those of `testdata/<driver>/compose.yml`.
+//! what the grid shows. The servers and files are those of `testdata`.
 
 use std::{
     fs,
@@ -92,7 +92,7 @@ impl Sidecar {
 /// The test servers, as the debug extension connects to them.
 fn config(product: &str) -> Value {
     let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
-    for folder in ["clickhouse", "mysql", "postgres", "sqlite"] {
+    for folder in ["clickhouse", "duckdb", "mysql", "postgres", "sqlite"] {
         let folder = testdata.join(folder);
         let text = fs::read_to_string(folder.join("connections.json")).unwrap();
         let connections: Vec<Value> = serde_json::from_str(&text).unwrap();
@@ -101,7 +101,8 @@ fn config(product: &str) -> Value {
                 continue;
             }
             if let Some(file) = connection["file"].as_str() {
-                return json!({ "file": folder.join(file), "readOnly": true });
+                let read_only = !matches!(product, "csv" | "parquet");
+                return json!({ "file": folder.join(file), "readOnly": read_only });
             }
             let user = connection["user"].as_str().unwrap_or("rowdeo");
             return json!({
@@ -222,6 +223,12 @@ exports! {
     sqlite: &[&["types"], &["orders"], &["customers"]];
     pocketbase: &[&["_collections"]];
     libsql: &[&["types"]];
+    duckdb: &[&["main", "types"], &["main", "no_key"], &["main", "orders"], &["sales", "regions"]];
+    csv: &[&["customers"]];
+    parquet: &[&["orders"]];
+    excel: &[&["customers"]];
+    avro: &[&["orders"]];
+    arrow: &[&["orders"]];
     postgres: &[&["rowdeo", "public", "types"], &["rowdeo", "public", "contract"], &["rowdeo", "shop", "orders"]];
     clickhouse: &[&["demo", "types"], &["demo", "contract"], &["demo", "events"]];
     mysql: &[&["demo", "types"], &["demo", "contract"], &["shop", "orders"]];

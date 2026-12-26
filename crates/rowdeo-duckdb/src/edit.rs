@@ -1,7 +1,7 @@
 //! Writes the changes of the table tab.
 
 use rowdeo_core::{
-    Applied, Cell, Change, Error, Kind, Result, Values, script::is_plain_number, value_of,
+    Applied, Cell, Change, Error, Result, Values, script::is_plain_number, value_of,
 };
 
 use crate::{
@@ -168,7 +168,7 @@ fn check_stored(type_name: &str, typed: &Cell, stored: &Cell) -> Result<()> {
         return Ok(());
     };
     let trimmed = typed.trim();
-    let same = if kind(type_name) == Kind::Number && is_plain_number(trimmed) {
+    let same = if kind(type_name).is_number() && is_plain_number(trimmed) {
         same_number(trimmed, stored)
     } else if type_name.starts_with("TIME") || type_name == "DATE" {
         // `12:00:00.1234567` is stored as `12:00:00.123456`.

@@ -24,7 +24,8 @@ jobs:
       - run: node scripts/check-wiki.mjs
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test -p rowdeo-core -p rowdeo-sidecar --locked
+      # Not the exports, which need the databases.
+      - run: cargo test -p rowdeo-core -p rowdeo-sidecar --lib --bins --test process --locked
       - id: drivers
         run: echo "list=$(find testdata -name connections.json -printf '%h\n' | xargs -n1 basename | sort | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
     outputs:
@@ -67,5 +68,6 @@ jobs:
       - run: cargo build -p rowdeo-sidecar --locked
       - run: docker compose -f testdata/postgres/compose.yml up -d --wait
         working-directory: .
+      - run: cargo test -p rowdeo-sidecar --test export --locked -- --exact postgres
       - run: npm ci
       - run: npm run check
