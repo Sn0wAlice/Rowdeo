@@ -1,0 +1,91 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Edits } from "../webview/edits.ts";
+
+const columns = ["id", "name"].map((name) => ({ name, typeName: "text" }));
+const loaded = [
+  ["1", "a"],
+  ["2", null],
+  ["3", "c"],
+];
+const start = (): Edits => new Edits((index) => loaded[index] ?? []);
+
+test("lists the changes, deletions first", () => {
+  const edits = start();
+  const id = edits.add([undefined, undefined]);
+  edits.set(id, 1, "new");
+  edits.set(1, 1, "");
+  edits.set(0, 1, "x");
+  edits.delete(2);
+  edits.delete(0);
+  assert.equal(edits.count, 4);
+  assert.deepEqual(edits.changes(columns), [
+    {
+      type: "delete",
+      row: [
+        ["id", "3"],
+        ["name", "c"],
+      ],
+    },
+    // The row as it was read, without the update that came before.
+    {
+      type: "delete",
+      row: [
+        ["id", "1"],
+        ["name", "a"],
+      ],
+    },
+    {
+      type: "update",
+      row: [
+        ["id", "2"],
+        ["name", null],
+      ],
+      values: [["name", ""]],
+    },
+    { type: "insert", values: [["name", "new"]] },
+  ]);
+});
+
+test("a value set back is not a change", () => {
+  const edits = start();
+  edits.set(0, 1, "x");
+  assert.ok(edits.isUpdated(0, 1) && !edits.isUpdated(0, 0));
+  edits.set(0, 1, "a");
+  edits.delete(1);
+  edits.delete(1);
+  assert.equal(edits.count, 0);
+  assert.deepEqual(edits.changes(columns), []);
+});
+
+test("undoes and redoes every step", () => {
+  const edits = start();
+  edits.set(0, 1, "x");
+  edits.add(["9", null]);
+  edits.delete(-1);
+  edits.discard();
+  assert.equal(edits.count, 0);
+  edits.undo();
+  assert.equal(edits.row(0)[1], "x");
+  edits.undo();
+  assert.deepEqual(edits.row(-1), ["9", null]);
+  edits.redo();
+  assert.equal(edits.added, 0);
+  edits.undo();
+  edits.undo();
+  edits.undo();
+  assert.ok(!edits.canUndo && edits.canRedo);
+  assert.deepEqual(edits.row(0), loaded[0]);
+});
+
+test("keeps only the new rows that were not written", () => {
+  const edits = start();
+  for (const id of ["7", "8", "9"]) {
+    edits.add([id, null]);
+  }
+  edits.saved(2);
+  assert.ok(!edits.canUndo);
+  assert.deepEqual(edits.row(-1), ["9", null]);
+  edits.saved();
+  assert.equal(edits.count, 0);
+});

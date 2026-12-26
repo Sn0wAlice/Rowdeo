@@ -62,6 +62,18 @@ pub async fn sorting_key(client: &Client, database: &str, table: &str) -> Result
     Ok(keys.pop().map(|(key, _)| key).unwrap_or_default())
 }
 
+/// Neither a view, a dictionary nor a table of the server itself.
+pub async fn accepts_rows(client: &Client, database: &str, table: &str) -> Result<bool> {
+    let options = QueryOptions::new()
+        .param_string("database", database)
+        .param_string("table", table);
+    let sql = "SELECT engine, '' FROM system.tables
+        WHERE database = {database:String} AND name = {table:String}
+            AND engine NOT LIKE '%View' AND engine != 'Dictionary' AND database != 'system'";
+    let found = text_pairs(&client.with_options(options), sql).await?;
+    Ok(!found.is_empty())
+}
+
 pub async fn columns(client: &Client, database: &str, table: &str) -> Result<Vec<Node>> {
     let options = QueryOptions::new()
         .param_string("database", database)

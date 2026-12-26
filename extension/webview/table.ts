@@ -1,4 +1,5 @@
-import type { FromTable, TableRequest, ToTable } from "../src/messages.ts";
+import type { Editing, FromTable, TableRequest, ToTable } from "../src/messages.ts";
+import { Edits, type Value } from "./edits.ts";
 import { Rows } from "./rows.ts";
 import { createViewer, duration, find, number, plural, type Source } from "./viewer.ts";
 
@@ -14,13 +15,34 @@ document.body.innerHTML = `
   </form>
   <input class="search" type="search" aria-label="Search loaded rows" placeholder="Search loaded rows">
 </header>
+<div class="tools" role="toolbar" aria-label="Edit rows" hidden>
+  <span class="mode">READ-WRITE</span>
+  <button class="add secondary">Add Row</button>
+  <button class="copy secondary">Duplicate Row</button>
+  <button class="delete secondary">Delete Row</button>
+  <button class="set-null secondary">Set NULL</button>
+  <button class="set-default secondary">Set DEFAULT</button>
+  <button class="undo secondary">Undo</button>
+  <button class="redo secondary">Redo</button>
+  <span class="note"></span>
+  <button class="discard secondary">Discard</button>
+  <button class="review"></button>
+</div>
 <div class="error text" role="alert" hidden></div>
 <main></main>
 <footer>
   <span class="status" role="status"></span>
   <button class="more secondary" hidden>Load More</button>
   <button class="stop secondary" hidden>Cancel</button>
-</footer>`;
+</footer>
+<dialog aria-labelledby="review-title">
+  <h2 id="review-title"></h2>
+  <div class="sql text" tabindex="0"></div>
+  <div class="buttons">
+    <button class="back secondary">Back</button>
+    <button class="save">Save Changes</button>
+  </div>
+</dialog>`;
 
 const filter = find<HTMLInputElement>(".filter");
 const search = find<HTMLInputElement>(".search");
@@ -28,8 +50,13 @@ const status = find(".status");
 const more = find(".more");
 const stop = find(".stop");
 const errorBox = find(".error");
+const button = (name: string): HTMLButtonElement => find<HTMLButtonElement>(`.${name}`);
+const dialog = find<HTMLDialogElement>("dialog");
 const viewer = createViewer(find("main"), {
   onSort: (column) => {
+    if (hasUnsaved()) {
+      return;
+    }
     // Ascending, descending, then the order of the table again.
     if (sort?.column !== column) {
       sort = { column, descending: false };
@@ -44,6 +71,14 @@ const viewer = createViewer(find("main"), {
       load(false);
     }
   },
+  onSelect: () => {
+    showTools();
+  },
+  canEdit: (row) => canEdit(idOf(row)),
+  onEdit: (row, column, value) => {
+    edits.set(idOf(row), column, value);
+    edited();
+  },
 });
 
 let rows = new Rows([]);
@@ -57,13 +92,17 @@ let hasMore = false;
 let startedAt = 0;
 let elapsed = 0;
 let matches: number[] | undefined;
+let editing: Editing = { insert: false, key: [], automatic: [] };
+const edits = new Edits((index) => rows.get(index));
+/** Waiting for the review or for the end of the save. */
+let busy = false;
 
-function load(fromStart: boolean): void {
+function load(fromStart: boolean, message = ""): void {
   fresh = fromStart;
   loading = true;
   hasMore = false;
   startedAt = performance.now();
-  errorBox.hidden = true;
+  showError(message);
   const offset = fromStart ? 0 : rows.count;
   vscode.postMessage({ type: "load", id: ++id, filter: applied, sort, offset });
   showStatus();
@@ -84,30 +123,138 @@ function showStatus(): void {
   more.hidden = !hasMore || loading;
 }
 
-/** The rows that contain the searched text, or all of them. */
-function source(): Source {
+function showError(message: string): void {
+  errorBox.textContent = message;
+  errorBox.hidden = message === "";
+}
+
+/** New rows come first, then the loaded rows that contain the searched text. */
+const source: Source = {
+  get columns() {
+    return rows.columns;
+  },
+  get count() {
+    return edits.added + (matches?.length ?? rows.count);
+  },
+  get: (index) => edits.row(idOf(index)),
+  label: (index) => (idOf(index) < 0 ? "new" : number.format(idOf(index) + 1)),
+  rowMark: (index) => edits.mark(idOf(index)),
+  cellMark: (index, column) => (edits.isUpdated(idOf(index), column) ? "updated" : undefined),
+};
+
+/** The row of `edits` on a line of the grid. */
+function idOf(index: number): number {
+  const loaded = index - edits.added;
+  return loaded < 0 ? -1 - index : (matches?.[loaded] ?? loaded);
+}
+
+function searchRows(): void {
   const text = search.value.toLowerCase();
   matches = undefined;
   if (text === "") {
-    return rows;
+    return;
   }
   const found: number[] = [];
   for (let index = 0; index < rows.count; index++) {
-    if (rows.get(index).some((value) => value?.toLowerCase().includes(text))) {
+    if (edits.row(index).some((value) => value?.toLowerCase().includes(text))) {
       found.push(index);
     }
   }
   matches = found;
-  return {
-    columns: rows.columns,
-    count: found.length,
-    get: (index) => rows.get(found[index] ?? -1),
-    position: (index) => found[index] ?? 0,
-  };
+}
+
+function canEdit(id: number): boolean {
+  // What is under review must stay as it is.
+  return !busy && (id < 0 || (editing.key.length > 0 && edits.mark(id) !== "deleted"));
+}
+
+/** Reading the table again would lose the changes. */
+function hasUnsaved(): boolean {
+  if (edits.count > 0) {
+    showError("Save or discard your changes first.");
+  }
+  return edits.count > 0;
+}
+
+function showTools(): void {
+  const at = viewer.selected();
+  const id = at && idOf(at.row);
+  const editable = id !== undefined && canEdit(id);
+  const { count } = edits;
+  find(".tools").inert = busy;
+  button("add").disabled = !editing.insert;
+  button("copy").disabled = !editing.insert || id === undefined;
+  button("delete").disabled = id === undefined || (id >= 0 && editing.key.length === 0);
+  const deleted = id !== undefined && edits.mark(id) === "deleted";
+  button("delete").textContent = deleted ? "Restore Row" : "Delete Row";
+  button("set-null").disabled = !editable;
+  button("set-default").disabled = id === undefined || id >= 0;
+  button("undo").disabled = !edits.canUndo;
+  button("redo").disabled = !edits.canRedo;
+  button("discard").disabled = count === 0;
+  button("review").disabled = count === 0;
+  button("review").textContent = count === 0 ? "No Changes" : `Review ${plural(count, "Change")}`;
+}
+
+function edited(): void {
+  showError("");
+  vscode.postMessage({ type: "pending", count: edits.count });
+  showTools();
+  viewer.draw();
+}
+
+function addRow(row: Value[]): void {
+  viewer.select(-1 - edits.add(row), 0);
+  edited();
+}
+
+/** Runs on the selected cell. */
+function onSelected(name: string, action: (id: number, column: number) => void): void {
+  button(name).addEventListener("click", () => {
+    const at = viewer.selected();
+    if (at) {
+      action(idOf(at.row), at.column);
+      edited();
+      find(".scroller").focus();
+    }
+  });
 }
 
 window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
-  if (data.id !== id || !loading) {
+  switch (data.type) {
+    case "review":
+      find("#review-title").textContent = `Review ${plural(edits.count, "Change")}`;
+      find(".sql").textContent = data.sql;
+      button("save").disabled = false;
+      button("back").disabled = false;
+      dialog.showModal();
+      return;
+    case "saved":
+      edits.saved(data.error === null ? undefined : data.applied);
+      settle();
+      load(true, data.error ?? "");
+      return;
+    case "refused":
+      settle();
+      showError(data.message);
+      return;
+    case "editing":
+      if (data.id === id) {
+        ({ editing } = data);
+        find(".tools").hidden = !editing.insert && editing.key.length === 0;
+        find(".note").textContent =
+          editing.key.length === 0 ? "No primary key: rows can only be added." : "";
+        showTools();
+      }
+      return;
+  }
+  if (data.id !== id) {
+    return;
+  }
+  if (data.type === "error") {
+    showError(data.message);
+  }
+  if (!loading) {
     return;
   }
   if (data.type === "rows") {
@@ -117,28 +264,23 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
       // A server may leave the columns out when there is no row.
       rows = new Rows(data.columns.length > 0 ? data.columns : before);
       rows.add(data.rows, data.count);
+      searchRows();
       if (JSON.stringify(before) === JSON.stringify(rows.columns)) {
-        viewer.replace(source());
+        viewer.replace(source);
       } else {
-        viewer.show(source());
+        viewer.show(source);
       }
       viewer.sorted(sort?.column, sort?.descending ?? false);
     } else {
       rows.add(data.rows, data.count);
-      if (matches) {
-        viewer.replace(source());
-      } else {
-        viewer.draw();
-      }
+      searchRows();
+      viewer.draw();
     }
     showStatus();
     return;
   }
   if (data.type === "done") {
     hasMore = data.more;
-  } else {
-    errorBox.textContent = data.message;
-    errorBox.hidden = false;
   }
   finish();
   viewer.draw();
@@ -146,11 +288,15 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
 
 find("form").addEventListener("submit", (event) => {
   event.preventDefault();
-  applied = filter.value;
-  load(true);
+  if (!hasUnsaved()) {
+    applied = filter.value;
+    load(true);
+  }
 });
 find(".refresh").addEventListener("click", () => {
-  load(true);
+  if (!hasUnsaved()) {
+    load(true);
+  }
 });
 more.addEventListener("click", () => {
   load(false);
@@ -161,7 +307,93 @@ stop.addEventListener("click", () => {
   finish();
 });
 search.addEventListener("input", () => {
-  viewer.replace(source());
+  searchRows();
+  viewer.replace(source);
   showStatus();
+});
+
+button("add").addEventListener("click", () => {
+  addRow(rows.columns.map(() => undefined));
+});
+button("copy").addEventListener("click", () => {
+  const at = viewer.selected();
+  if (at) {
+    const { automatic } = editing;
+    const row = edits.row(idOf(at.row));
+    addRow(rows.columns.map(({ name }, i) => (automatic.includes(name) ? undefined : row[i])));
+  }
+});
+onSelected("delete", (row) => {
+  edits.delete(row);
+});
+onSelected("set-null", (row, column) => {
+  edits.set(row, column, null);
+});
+onSelected("set-default", (row, column) => {
+  edits.set(row, column, undefined);
+});
+for (const [name, action] of [
+  [
+    "undo",
+    () => {
+      edits.undo();
+    },
+  ],
+  [
+    "redo",
+    () => {
+      edits.redo();
+    },
+  ],
+  [
+    "discard",
+    () => {
+      edits.discard();
+    },
+  ],
+] as const) {
+  button(name).addEventListener("click", () => {
+    action();
+    edited();
+  });
+}
+document.addEventListener("keydown", (event) => {
+  const typing = event.target instanceof HTMLInputElement;
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z" && !typing && !busy) {
+    event.preventDefault();
+    // A disabled button does nothing.
+    button(event.shiftKey ? "redo" : "undo").click();
+  }
+});
+
+function settle(): void {
+  busy = false;
+  dialog.close();
+  vscode.postMessage({ type: "pending", count: edits.count });
+  showTools();
+}
+button("review").addEventListener("click", () => {
+  busy = true;
+  showError("");
+  showTools();
+  vscode.postMessage({ type: "review", changes: edits.changes(rows.columns) });
+});
+button("back").addEventListener("click", () => {
+  dialog.close();
+});
+dialog.addEventListener("cancel", (event) => {
+  // Escape does not stop a save.
+  if (button("back").disabled) {
+    event.preventDefault();
+  }
+});
+dialog.addEventListener("close", () => {
+  busy = false;
+  showTools();
+});
+button("save").addEventListener("click", () => {
+  button("save").disabled = true;
+  button("back").disabled = true;
+  vscode.postMessage({ type: "save" });
 });
 load(true);

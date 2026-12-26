@@ -1,5 +1,6 @@
 //! ClickHouse driver, over the native protocol.
 
+mod edit;
 mod execution;
 mod introspect;
 mod text;
@@ -13,8 +14,8 @@ use std::{
 use futures_util::StreamExt;
 use nativeclick::{Client, ClientOptions, NativeclickError, block::Block};
 use rowdeo_core::{
-    Capabilities, ConnectConfig, Dialect, Driver, Error, Execution, Node, READ_ONLY_REFUSAL,
-    Result, Session, TableQuery, Tls, async_trait, tls_config,
+    Applied, Capabilities, Change, ConnectConfig, Dialect, Driver, Editing, Error, Execution, Node,
+    READ_ONLY_REFUSAL, Result, Session, TableQuery, Tls, async_trait, tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{net::TcpStream, sync::Mutex, time::timeout};
@@ -114,14 +115,38 @@ impl Session for ClickHouseSession {
     }
 
     async fn open_table(&self, query: &TableQuery) -> Result<(Box<dyn Execution>, String)> {
-        let [database, table] = &*query.path else {
-            return Err(Error::Unsupported("this is not a table".into()));
-        };
+        let (database, table) = table_path(&query.path)?;
         let browsing = self.browse().await?;
         let key = introspect::sorting_key(&browsing.client, database, table).await?;
         let table = format!("{}.{}", quote(database), quote(table));
         let statement = query.select(&table, &key, quote);
         Ok((self.open().await?, statement))
+    }
+
+    async fn editing(&self, path: &[String]) -> Result<Editing> {
+        let (database, table) = table_path(path)?;
+        let insert = !self.connector.config.read_only
+            && introspect::accepts_rows(&self.browse().await?.client, database, table).await?;
+        Ok(Editing {
+            insert,
+            ..Editing::default()
+        })
+    }
+
+    async fn preview(&self, path: &[String], changes: &[Change]) -> Result<String> {
+        edit::preview(&*self.browse().await?, table_path(path)?, changes).await
+    }
+
+    async fn apply(&self, path: &[String], changes: &[Change]) -> Result<Applied> {
+        edit::apply(&self.connector.connect().await?, table_path(path)?, changes).await
+    }
+}
+
+/// Database and table.
+fn table_path(path: &[String]) -> Result<(&str, &str)> {
+    match path {
+        [database, table] => Ok((database, table)),
+        _ => Err(Error::Unsupported("this is not a table".into())),
     }
 }
 

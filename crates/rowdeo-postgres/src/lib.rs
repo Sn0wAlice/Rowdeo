@@ -1,13 +1,14 @@
 //! PostgreSQL driver.
 
+mod edit;
 mod execution;
 mod introspect;
 
 use std::{collections::HashMap, error::Error as _, sync::Arc, time::Duration};
 
 use rowdeo_core::{
-    Capabilities, ConnectConfig, Dialect, Driver, Error, Execution, Node, READ_ONLY_REFUSAL,
-    Result, Session, TableQuery, Tls, async_trait, tls_config,
+    Applied, Capabilities, Change, ConnectConfig, Dialect, Driver, Editing, Error, Execution, Node,
+    READ_ONLY_REFUSAL, Result, Session, TableQuery, Tls, async_trait, tls_config,
 };
 use tokio::{sync::Mutex, task::JoinHandle, time::timeout};
 use tokio_postgres::{CancelToken, Client, Config, NoTls, config::SslMode};
@@ -118,13 +119,11 @@ impl Session for PostgresSession {
     }
 
     async fn open_table(&self, query: &TableQuery) -> Result<(Box<dyn Execution>, String)> {
-        let [database, schema, relation] = &*query.path else {
-            return Err(Error::Unsupported("this is not a table".into()));
-        };
+        let [database, schema, relation] = table_path(&query.path)?;
         let browsing = self.browse(database).await?;
         let key = introspect::primary_key(&browsing.client, schema, relation).await?;
         let key: Vec<_> = key.iter().map(|name| quote(name)).collect();
-        let table = format!("{}.{}", quote(schema), quote(relation));
+        let table = qualified(schema, relation);
         let statement = query.select(&table, &key.join(", "), quote);
         let connection = self.connector.connect(Some(database)).await?;
         if key.is_empty() {
@@ -138,6 +137,46 @@ impl Session for PostgresSession {
         let execution = execution::PostgresExecution::new(connection, self.connector.clone());
         Ok((Box::new(execution), statement))
     }
+
+    async fn editing(&self, path: &[String]) -> Result<Editing> {
+        let [database, schema, relation] = table_path(path)?;
+        if self.connector.read_only {
+            return Ok(Editing::default());
+        }
+        let browsing = self.browse(database).await?;
+        introspect::editing(&browsing.client, schema, relation).await
+    }
+
+    async fn preview(&self, path: &[String], changes: &[Change]) -> Result<String> {
+        let [database, schema, relation] = table_path(path)?;
+        let browsing = self.browse(database).await?;
+        let key = introspect::primary_key(&browsing.client, schema, relation).await?;
+        let table = qualified(schema, relation);
+        let mut script = "BEGIN;\n".to_owned();
+        for change in changes {
+            script.push_str(&edit::statement(&table, &key, change, edit::literal)?);
+            script.push_str(";\n");
+        }
+        Ok(script + "COMMIT;\n")
+    }
+
+    async fn apply(&self, path: &[String], changes: &[Change]) -> Result<Applied> {
+        let [database, schema, relation] = table_path(path)?;
+        let browsing = self.browse(database).await?;
+        let key = introspect::primary_key(&browsing.client, schema, relation).await?;
+        let connection = self.connector.connect(Some(database)).await?;
+        edit::apply(connection, &qualified(schema, relation), &key, changes).await
+    }
+}
+
+/// Database, schema and table.
+fn table_path(path: &[String]) -> Result<&[String; 3]> {
+    path.try_into()
+        .map_err(|_| Error::Unsupported("this is not a table".into()))
+}
+
+fn qualified(schema: &str, relation: &str) -> String {
+    format!("{}.{}", quote(schema), quote(relation))
 }
 
 fn quote(name: &str) -> String {

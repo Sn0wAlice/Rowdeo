@@ -1,5 +1,6 @@
 //! Shared types, errors and the `Driver` trait. No database-specific code here.
 
+mod edit;
 mod split;
 mod table;
 mod tls;
@@ -7,6 +8,7 @@ mod tls;
 use std::{fmt, sync::Arc};
 
 pub use async_trait::async_trait;
+pub use edit::{Applied, Change, Editing, Values, value_of};
 use serde::{Deserialize, Serialize};
 pub use split::{Dialect, split_statements};
 pub use table::{Sort, TableQuery, size_text};
@@ -174,6 +176,12 @@ pub trait Session: Send + Sync {
     async fn open(&self) -> Result<Box<dyn Execution>>;
     /// Opens a connection where the table is, with the statement that reads it.
     async fn open_table(&self, query: &TableQuery) -> Result<(Box<dyn Execution>, String)>;
+    /// What the table at `path` accepts.
+    async fn editing(&self, path: &[String]) -> Result<Editing>;
+    /// The SQL that `apply` would run, for the user to review. Writes nothing.
+    async fn preview(&self, path: &[String], changes: &[Change]) -> Result<String>;
+    /// An error means that nothing was written.
+    async fn apply(&self, path: &[String], changes: &[Change]) -> Result<Applied>;
 }
 
 /// Statements running one after the other on one server connection, closed on drop.

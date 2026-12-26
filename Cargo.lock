@@ -970,6 +970,7 @@ dependencies = [
 name = "rowdeo-postgres"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "futures-util",
  "rcgen",
  "rowdeo-core",

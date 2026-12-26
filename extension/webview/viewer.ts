@@ -1,5 +1,6 @@
 import type { Column } from "../src/messages.ts";
-import { visibleRows, type Row } from "./rows.ts";
+import type { Value } from "./edits.ts";
+import { visibleRows } from "./rows.ts";
 
 const ROW_HEIGHT = 22;
 /** Of the row numbers. */
@@ -11,9 +12,12 @@ const CELL_CHARS = 300;
 export interface Source {
   readonly columns: Column[];
   readonly count: number;
-  get(index: number): Row;
-  /** Position of the row in the whole result, when some are left out. */
-  position?(index: number): number;
+  get(index: number): readonly Value[];
+  /** Instead of the number of the row. */
+  label?(index: number): string;
+  /** Classes of a row and of a cell with unsaved changes. */
+  rowMark?(index: number): string | undefined;
+  cellMark?(index: number, column: number): string | undefined;
 }
 
 interface Options {
@@ -21,6 +25,9 @@ interface Options {
   onSort?: (column: string) => void;
   /** The last rows are on screen. */
   onEnd?: () => void;
+  onSelect?: () => void;
+  canEdit?: (row: number) => boolean;
+  onEdit?: (row: number, column: number, value: string) => void;
 }
 
 export interface Viewer {
@@ -32,6 +39,8 @@ export interface Viewer {
   replace(source: Source): void;
   /** Arrow next to the sorted column. */
   sorted(column: string | undefined, descending: boolean): void;
+  selected(): { row: number; column: number } | undefined;
+  select(row: number, column: number): void;
 }
 
 export const number = new Intl.NumberFormat("en-US");
@@ -55,6 +64,8 @@ function cell(className: string, text: string): HTMLElement {
   element.textContent = text;
   return element;
 }
+
+const text = (value: Value): string => value ?? (value === null ? "NULL" : "DEFAULT");
 
 /** Fills `main` with a grid that only draws the visible rows, and a side panel for long values. */
 export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
@@ -82,6 +93,7 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
     rows = source;
     selected = undefined;
     aside.hidden = true;
+    options.onSelect?.();
     scroller.hidden = !rows?.columns.length;
     head.replaceChildren();
     if (!rows?.columns.length) {
@@ -153,10 +165,11 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
       const line = cell(index % 2 ? "row odd" : "row", "");
       line.setAttribute("role", "row");
       line.setAttribute("aria-rowindex", String(index + 1));
-      const position = rows.position?.(index) ?? index;
-      line.append(cell("corner", number.format(position + 1)));
+      line.classList.add(...(rows.rowMark?.(index)?.split(" ") ?? []));
+      line.append(cell("corner", rows.label?.(index) ?? number.format(index + 1)));
       rows.get(index).forEach((value, column) => {
-        const element = cell(value === null ? "null" : "", value?.slice(0, CELL_CHARS) ?? "NULL");
+        const element = cell(value == null ? "null" : "", text(value).slice(0, CELL_CHARS));
+        element.classList.add(...(rows?.cellMark?.(index, column)?.split(" ") ?? []));
         element.setAttribute("role", "gridcell");
         element.dataset["row"] = String(index);
         element.dataset["column"] = String(column);
@@ -214,22 +227,81 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
     if (!aside.hidden) {
       showValue();
     }
+    options.onSelect?.();
     draw();
   }
 
-  function selectedValue(): string | null | undefined {
+  function selectedValue(): Value {
     return selected && rows?.get(selected.row)[selected.column];
+  }
+
+  /** Edits the selected cell in place, or shows it when it cannot be. */
+  function edit(): void {
+    if (!selected || !options.canEdit?.(selected.row)) {
+      showValue();
+      return;
+    }
+    const { row, column } = selected;
+    const before = selectedValue();
+    // Not an input: it would drop the line breaks.
+    const editor = document.createElement("textarea");
+    editor.className = "editor";
+    editor.setAttribute("aria-label", rows?.columns[column]?.name ?? "");
+    editor.placeholder = before == null ? text(before) : "";
+    editor.value = before ?? "";
+    const shown = editor.value;
+    const left = widths.slice(0, column).reduce((sum, width) => sum + width, CORNER_WIDTH);
+    const lines = Math.min(shown.split("\n").length, 8);
+    editor.style.left = `${String(left)}px`;
+    editor.style.top = `${String(head.offsetHeight + row * ROW_HEIGHT)}px`;
+    editor.style.width = `${String(Math.max(widths[column] ?? 0, lines > 1 ? 300 : 120))}px`;
+    editor.style.height = `${String(lines * ROW_HEIGHT)}px`;
+    let open = true;
+    const close = (save: boolean): void => {
+      if (!open) {
+        return;
+      }
+      open = false;
+      let value = editor.value;
+      editor.remove();
+      if (save && value !== shown) {
+        // The text area turns every line break into \n.
+        if (before?.includes("\r\n")) {
+          value = value.replaceAll("\n", "\r\n");
+        }
+        options.onEdit?.(row, column, value);
+      }
+    };
+    editor.addEventListener("blur", () => {
+      close(true);
+    });
+    editor.addEventListener("keydown", (event) => {
+      event.stopPropagation();
+      const enter = event.key === "Enter" && !event.shiftKey && !event.altKey;
+      if (event.isComposing || !(enter || event.key === "Tab" || event.key === "Escape")) {
+        return;
+      }
+      event.preventDefault();
+      close(event.key !== "Escape");
+      scroller.focus();
+      if (event.key === "Tab") {
+        select(row, column + (event.shiftKey ? -1 : 1));
+      }
+    });
+    scroller.append(editor);
+    editor.focus({ preventScroll: true });
+    editor.select();
   }
 
   function showValue(): void {
     const value = selectedValue();
-    if (!selected || value === undefined) {
+    if (!selected) {
       return;
     }
     find("aside strong").textContent = rows?.columns[selected.column]?.name ?? "";
-    const text = find(".value");
-    text.textContent = value ?? "NULL";
-    text.classList.toggle("null", value === null);
+    const box = find(".value");
+    box.textContent = text(value);
+    box.classList.toggle("null", value == null);
     aside.hidden = false;
   }
 
@@ -239,13 +311,20 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
   });
   scroller.addEventListener("scroll", draw);
   new ResizeObserver(draw).observe(scroller);
-  body.addEventListener("mousedown", ({ target }) => {
-    const { row, column } = (target as HTMLElement).dataset;
-    if (row !== undefined && column !== undefined) {
-      select(Number(row), Number(column));
+  body.addEventListener("mousedown", (event) => {
+    const { row, column } = (event.target as HTMLElement).dataset;
+    if (row === undefined || column === undefined) {
+      return;
+    }
+    select(Number(row), Number(column));
+    // Not `dblclick`: the first click draws the cells again, and the browser then sees two
+    // clicks on different elements.
+    if (event.detail === 2) {
+      // Or the focus would leave the editor at once.
+      event.preventDefault();
+      edit();
     }
   });
-  body.addEventListener("dblclick", showValue);
   scroller.addEventListener("keydown", (event) => {
     if (event.target !== scroller) {
       return; // A header button.
@@ -268,7 +347,11 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
     if (move) {
       event.preventDefault();
       select(...move);
-    } else if (event.key === "Enter") {
+    } else if (event.key === "Enter" || event.key === "F2") {
+      event.preventDefault();
+      edit();
+    } else if (event.key === " ") {
+      event.preventDefault();
       showValue();
     } else if (event.key === "Escape") {
       aside.hidden = true;
@@ -276,6 +359,9 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
   });
   document.addEventListener("copy", (event) => {
     const value = selectedValue();
+    if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
+      return;
+    }
     // Text selected by hand, in the side panel for instance, is copied as usual.
     if (value !== undefined && getSelection()?.isCollapsed !== false) {
       event.clipboardData?.setData("text/plain", value ?? "");
@@ -289,10 +375,13 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
       draw();
     },
     draw,
+    selected: () => (selected && selected.row < (rows?.count ?? 0) ? selected : undefined),
+    select,
     replace(source) {
       rows = source;
       selected = undefined;
       aside.hidden = true;
+      options.onSelect?.();
       scroller.scrollTop = 0;
       draw();
     },

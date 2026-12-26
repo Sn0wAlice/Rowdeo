@@ -13,6 +13,8 @@ VS Code extension to browse and query databases: PostgreSQL and ClickHouse now, 
 
 The grid asks for each batch (`query`, then `fetch` until done), so the sidecar never holds a whole result. Values travel as text or null: JSON numbers would lose precision. Each run has its own server connection.
 
+Edits in the table tab wait in the webview (`webview/edits.ts`) until the user has reviewed the SQL (`preview`), then `apply` runs the same changes with bound values. The driver finds the key itself, and refuses to write over a row that changed since it was read. ClickHouse silently alters values that do not fit (300 becomes 44 in a UInt8): its driver checks each one on the server first.
+
 ## Security rules
 
 - Passwords live in `SecretStorage` only: never in settings, logs, process arguments or error messages.

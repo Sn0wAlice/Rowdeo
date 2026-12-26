@@ -2,7 +2,15 @@ import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import type { Connections } from "./connections.ts";
 import { errorMessage } from "./form.ts";
-import type { Batch, Connection, FromTable, TableRequest, ToTable } from "./messages.ts";
+import type {
+  Batch,
+  Change,
+  Connection,
+  Editing,
+  FromTable,
+  TableRequest,
+  ToTable,
+} from "./messages.ts";
 import type { Sidecar } from "./sidecar.ts";
 import { webviewHtml, webviewRoot } from "./webview.ts";
 
@@ -76,23 +84,63 @@ export class TableTabs {
         }
         running = undefined;
         post({ type: "done", id, more: count === PAGE_ROWS });
+        if (offset === 0) {
+          const editing = await this.#sidecar.request<Editing>("editing", { sessionId, path });
+          const readOnly = this.#connections.get(connection.id)?.readOnly ?? true;
+          post({ type: "editing", id, readOnly, editing });
+        }
       } catch (error) {
-        if (current()) {
+        // Also after the rows: the webview ignores the errors of an older request.
+        if (current() || running === undefined) {
           running = undefined;
           post({ type: "error", id, message: errorMessage(error) });
         }
       }
     };
 
+    // What runs is what was reviewed, on the server it was reviewed for.
+    let reviewed: { sessionId: string; path: string[]; changes: Change[] } | undefined;
+    const review = async (changes: Change[]): Promise<void> => {
+      reviewed = undefined;
+      const sessionId = await this.#connections.session(connection.id);
+      const params = { sessionId, path, changes };
+      const { sql } = await this.#sidecar.request<{ sql: string }>("preview", params);
+      reviewed = params;
+      post({ type: "review", sql });
+    };
+    const save = async (): Promise<void> => {
+      const params = reviewed;
+      reviewed = undefined;
+      if (params) {
+        type Saved = Omit<Extract<ToTable, { type: "saved" }>, "type">;
+        post({ type: "saved", ...(await this.#sidecar.request<Saved>("apply", params)) });
+      }
+    };
+
     panel.webview.onDidReceiveMessage(async (message: FromTable) => {
-      if (message.type === "load") {
-        await load(message);
-      } else {
-        await replaceBy(undefined).catch((error: unknown) => {
-          void vscode.window.showErrorMessage(
-            `Rowdeo could not cancel the query: ${errorMessage(error)}`,
-          );
-        });
+      const refused = (error: unknown): void => {
+        post({ type: "refused", message: errorMessage(error) });
+      };
+      switch (message.type) {
+        case "load":
+          await load(message);
+          break;
+        case "cancel":
+          await replaceBy(undefined).catch((error: unknown) => {
+            void vscode.window.showErrorMessage(
+              `Rowdeo could not cancel the query: ${errorMessage(error)}`,
+            );
+          });
+          break;
+        case "pending":
+          panel.title = `${message.count > 0 ? "● " : ""}${path.at(-1) ?? ""}`;
+          break;
+        case "review":
+          await review(message.changes).catch(refused);
+          break;
+        case "save":
+          await save().catch(refused);
+          break;
       }
     });
     panel.onDidDispose(() => {

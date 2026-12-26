@@ -1,6 +1,6 @@
 //! Catalog queries behind the tree view: database > schema > tables and views > columns.
 
-use rowdeo_core::{Node, NodeKind, Result, size_text};
+use rowdeo_core::{Editing, Node, NodeKind, Result, size_text};
 use tokio_postgres::{Client, Row, types::ToSql};
 
 use crate::error;
@@ -87,4 +87,32 @@ pub async fn primary_key(client: &Client, schema: &str, relation: &str) -> Resul
         ORDER BY k.position";
     let rows = client.query(sql, &[&schema, &relation]).await;
     Ok(rows.map_err(error)?.iter().map(|row| row.get(0)).collect())
+}
+
+/// Views are left out, even those the server could write through.
+pub async fn editing(client: &Client, schema: &str, relation: &str) -> Result<Editing> {
+    let key = primary_key(client, schema, relation).await?;
+    // Generated and identity columns, and keys with a default.
+    let sql = "SELECT a.attname::text
+        FROM pg_catalog.pg_attribute a
+        JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped
+            AND (a.attgenerated <> '' OR a.attidentity <> '' OR a.atthasdef AND a.attname::text = ANY($3))
+        ORDER BY a.attnum";
+    let automatic = client.query(sql, &[&schema, &relation, &key]).await;
+    let sql = "SELECT EXISTS (
+        SELECT FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = $1 AND c.relname = $2 AND c.relkind IN ('r', 'p', 'f'))";
+    let insert = client.query_one(sql, &[&schema, &relation]).await;
+    Ok(Editing {
+        insert: insert.map_err(error)?.get(0),
+        key,
+        automatic: automatic
+            .map_err(error)?
+            .iter()
+            .map(|row| row.get(0))
+            .collect(),
+    })
 }

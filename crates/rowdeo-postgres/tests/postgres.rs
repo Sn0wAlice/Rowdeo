@@ -3,8 +3,8 @@
 use std::{sync::Arc, time::Duration};
 
 use rowdeo_core::{
-    Batch, Cell, Column, ConnectConfig, Driver, Error, Execution, NodeKind, READ_ONLY_REFUSAL,
-    Secret, Session, Sort, TableQuery, Tls,
+    Batch, Cell, Change, Column, ConnectConfig, Driver, Editing, Error, Execution, NodeKind,
+    READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls,
 };
 use rowdeo_postgres::PostgresDriver;
 use tokio::{
@@ -432,4 +432,207 @@ async fn shows_the_size_of_tables() {
     };
     assert!(detail("orders").unwrap().starts_with("1K rows, "));
     assert_eq!(detail("customer_totals"), None);
+}
+
+/// A table of its own for each test, in a database the other tests do not look at.
+async fn scratch(name: &str, columns: &str) -> (Arc<dyn Session>, Vec<String>) {
+    let config = ConnectConfig {
+        database: Some("postgres".into()),
+        ..config(false)
+    };
+    let session = PostgresDriver.connect(config).await.unwrap();
+    let mut execution = session.open().await.unwrap();
+    let table = format!(r#""edit ""{name}""#);
+    for sql in [
+        format!("DROP TABLE IF EXISTS {table}"),
+        format!("CREATE TABLE {table} ({columns})"),
+    ] {
+        run(&mut execution, &sql).await.unwrap();
+    }
+    let path = ["postgres", "public", &format!("edit \"{name}")];
+    (session, path.map(str::to_owned).to_vec())
+}
+
+async fn all(session: &Arc<dyn Session>, path: &[String]) -> Vec<Vec<(String, Cell)>> {
+    let query = TableQuery {
+        path: path.to_vec(),
+        filter: String::new(),
+        sort: None,
+        limit: 100,
+        offset: 0,
+    };
+    let (mut execution, sql) = session.open_table(&query).await.unwrap();
+    let (columns, rows, _) = run(&mut execution, &sql).await.unwrap();
+    let named = |row: Vec<Cell>| columns.iter().map(|c| c.name.clone()).zip(row).collect();
+    rows.into_iter().map(named).collect()
+}
+
+fn values(values: &[(&str, Option<&str>)]) -> Vec<(String, Cell)> {
+    let owned = |(name, value): &(&str, Option<&str>)| (name.to_string(), value.map(str::to_owned));
+    values.iter().map(owned).collect()
+}
+
+#[tokio::test]
+async fn edits_rows_and_shows_the_sql_first() {
+    let columns = r#"id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        "it's" varchar(8) DEFAULT 'new', n numeric(5, 2)"#;
+    let (session, path) = scratch("rows", columns).await;
+    let editing = session.editing(&path).await.unwrap();
+    assert!(editing.insert);
+    assert_eq!(editing.key, ["id"]);
+    assert_eq!(editing.automatic, ["id"]);
+
+    let insert = |v: &[(&str, Option<&str>)]| Change::Insert { values: values(v) };
+    let added = [
+        insert(&[("it's", Some(r"a'b\")), ("n", Some("1.5"))]),
+        insert(&[("it's", None)]),
+        insert(&[]),
+    ];
+    assert_eq!(session.apply(&path, &added).await.unwrap().count, 3);
+    let rows = all(&session, &path).await;
+    let first = [
+        ("id", Some("1")),
+        ("it's", Some(r"a'b\")),
+        ("n", Some("1.50")),
+    ];
+    assert_eq!(rows[0], values(&first));
+    assert_eq!(rows[1][1].1, None);
+    assert_eq!(rows[2][1].1.as_deref(), Some("new"));
+
+    let changes = [
+        Change::Delete {
+            row: rows[2].clone(),
+        },
+        Change::Update {
+            row: rows[0].clone(),
+            values: values(&[("it's", Some("'); --")), ("n", None)]),
+        },
+    ];
+    let sql = session.preview(&path, &changes).await.unwrap();
+    assert_eq!(
+        sql,
+        r#"BEGIN;
+DELETE FROM "public"."edit ""rows" WHERE "id" = '3';
+UPDATE "public"."edit ""rows" SET "it's" = '''); --', "n" = NULL WHERE "id" = '1';
+COMMIT;
+"#
+    );
+    let unchanged = all(&session, &path).await;
+    assert_eq!(unchanged, rows, "the review writes nothing");
+    session.apply(&path, &changes).await.unwrap();
+    let after = all(&session, &path).await;
+    assert_eq!(after.len(), 2);
+    let first = [("id", Some("1")), ("it's", Some("'); --")), ("n", None)];
+    assert_eq!(after[0], values(&first));
+}
+
+#[tokio::test]
+async fn a_failed_change_undoes_the_others() {
+    let (session, path) = scratch("undo", "id int PRIMARY KEY, name varchar(3)").await;
+    let insert = |id, name| Change::Insert {
+        values: values(&[("id", Some(id)), ("name", name)]),
+    };
+    session.apply(&path, &[insert("1", None)]).await.unwrap();
+    let before = all(&session, &path).await;
+    let rename = |to| Change::Update {
+        row: before[0].clone(),
+        values: values(&[("name", Some(to))]),
+    };
+    // Too long, not a number, and already there.
+    for (bad, expected) in [
+        (insert("2", Some("long")), "22001"),
+        (insert("x", None), "22P02"),
+        (insert("1", None), "23505"),
+    ] {
+        let changes = [rename("a"), bad];
+        let error = session.apply(&path, &changes).await.unwrap_err();
+        assert!(error.to_string().starts_with("Change 2 of 2: "), "{error}");
+        assert_eq!(code(error), expected);
+        assert_eq!(all(&session, &path).await, before);
+    }
+    // Somebody else was faster.
+    session.apply(&path, &[rename("b")]).await.unwrap();
+    let delete = Change::Delete {
+        row: before[0].clone(),
+    };
+    for late in [rename("c"), delete] {
+        let changes = [insert("5", None), late];
+        let error = session.apply(&path, &changes).await.unwrap_err();
+        assert!(error.to_string().contains("changed or deleted"), "{error}");
+        assert_eq!(all(&session, &path).await.len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn edits_rows_of_every_type() {
+    let columns = r#"id int PRIMARY KEY, flag boolean, code char(5), js json, x xml, bits bit(3),
+        at timestamptz, bin bytea, texts text[], spot point, during tstzrange, dbl float8,
+        span interval, cash money, kind pg_catalog."char", empty text,
+        long text GENERATED ALWAYS AS (empty || 'x') STORED"#;
+    let (session, path) = scratch("types", columns).await;
+    let row = values(&[
+        ("id", Some("1")),
+        ("flag", Some("t")),
+        ("code", Some("ab   ")),
+        ("js", Some(r#"{"b": 1.10,  "a": 1}"#)),
+        ("x", Some("<a>é</a>")),
+        ("bits", Some("101")),
+        ("at", Some("2024-02-29 10:34:56.123456+00")),
+        ("bin", Some(r"\x00ff10")),
+        ("texts", Some(r#"{"a,b","NULL",NULL,"","\"q\""}"#)),
+        ("spot", Some("(1.5,-2)")),
+        ("during", Some(r#"["2024-01-01 00:00:00+00",)"#)),
+        ("dbl", Some("0.30000000000000004")),
+        ("span", Some("1 year 2 mons 3 days 04:05:06.789")),
+        ("cash", Some("$1,234.50")),
+        ("kind", Some("r")),
+        ("empty", Some("")),
+    ]);
+    let insert = Change::Insert {
+        values: row.clone(),
+    };
+    session.apply(&path, &[insert]).await.unwrap();
+    let read = all(&session, &path).await.remove(0);
+    assert_eq!(read[..16], row);
+    // Every column takes part in the check that the row is still the same.
+    let update = Change::Update {
+        row: read,
+        values: values(&[("flag", None), ("empty", Some("y"))]),
+    };
+    session.apply(&path, &[update]).await.unwrap();
+    let row = all(&session, &path).await.remove(0);
+    assert_eq!((&row[1].1, row[16].1.as_deref()), (&None, Some("yx")));
+    session
+        .apply(&path, &[Change::Delete { row }])
+        .await
+        .unwrap();
+    assert!(all(&session, &path).await.is_empty());
+    let automatic = session.editing(&path).await.unwrap().automatic;
+    assert_eq!(automatic, ["long"]);
+}
+
+#[tokio::test]
+async fn refuses_edits_where_it_must() {
+    let table = ["rowdeo", "shop", "customers"].map(str::to_owned);
+    let view = ["rowdeo", "shop", "customer_totals"].map(str::to_owned);
+    let no_key = ["rowdeo", "public", "million"].map(str::to_owned);
+    let read_only = connect(true).await;
+    let editing = read_only.editing(&table).await.unwrap();
+    assert_eq!(editing, Editing::default());
+    let insert = Change::Insert {
+        values: values(&[("name", Some("x"))]),
+    };
+    let error = read_only.apply(&table, &[insert]).await.unwrap_err();
+    assert_eq!(code(error), "25006");
+
+    let session = connect(false).await;
+    let editing = session.editing(&view).await.unwrap();
+    assert_eq!(editing, Editing::default());
+    let editing = session.editing(&no_key).await.unwrap();
+    assert!(editing.insert && editing.key.is_empty());
+    let delete = Change::Delete {
+        row: values(&[("id", Some("1"))]),
+    };
+    let error = session.apply(&no_key, &[delete]).await.unwrap_err();
+    assert!(matches!(error, Error::Unsupported(_)));
 }

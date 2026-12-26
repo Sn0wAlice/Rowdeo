@@ -67,10 +67,40 @@ export interface TableRequest {
   offset: number;
 }
 
+/** Values by column name. */
+export type Values = [string, string | null][];
+
+/** `row` is the whole row as it was read: the server refuses if it changed since. */
+export type Change =
+  | { type: "insert"; values: Values }
+  | { type: "update"; row: Values; values: Values }
+  | { type: "delete"; row: Values };
+
+/** What the table accepts on this connection. */
+export interface Editing {
+  insert: boolean;
+  /** Empty when rows can be neither updated nor deleted. */
+  key: string[];
+  /** Left out of a copied row. */
+  automatic: string[];
+}
+
 export type ToTable =
   | { type: "rows"; id: number; columns: Column[] | null; rows: string; count: number }
   /** `more`: the table may have rows after these. */
   | { type: "done"; id: number; more: boolean }
-  | { type: "error"; id: number; message: string };
+  | { type: "error"; id: number; message: string }
+  | { type: "editing"; id: number; readOnly: boolean; editing: Editing }
+  | { type: "review"; sql: string }
+  /** The first `applied` changes are written; `error` says why the others are not. */
+  | { type: "saved"; applied: number; error: string | null }
+  /** Nothing was written. */
+  | { type: "refused"; message: string };
 
-export type FromTable = ({ type: "load" } & TableRequest) | { type: "cancel" };
+export type FromTable =
+  | ({ type: "load" } & TableRequest)
+  | { type: "cancel" }
+  | { type: "pending"; count: number }
+  | { type: "review"; changes: Change[] }
+  /** The changes of the last review. */
+  | { type: "save" };

@@ -4,8 +4,8 @@ use std::{sync::Arc, time::Duration};
 
 use rowdeo_clickhouse::ClickHouseDriver;
 use rowdeo_core::{
-    Cell, Column, ConnectConfig, Driver, Error, Execution, NodeKind, READ_ONLY_REFUSAL, Secret,
-    Session, Sort, TableQuery, Tls,
+    Cell, Change, Column, ConnectConfig, Driver, Editing, Error, Execution, NodeKind,
+    READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls,
 };
 use tokio::time::{sleep, timeout};
 
@@ -401,4 +401,151 @@ async fn shows_the_size_of_tables() {
     let events = detail("events").unwrap();
     assert!(events.starts_with("10K rows, ") && events.ends_with(", MergeTree"));
     assert_eq!(detail("events_by_kind"), None);
+}
+
+/// A table of its own for each test, in a database the other tests do not look at.
+async fn scratch(name: &str, columns: &str) -> (Arc<dyn Session>, Vec<String>) {
+    let session = connect(false).await;
+    let mut execution = session.open().await.unwrap();
+    for sql in [
+        format!(r"DROP TABLE IF EXISTS default.`edit \`{name}`"),
+        format!(r"CREATE TABLE default.`edit \`{name}` {columns}"),
+    ] {
+        run(&mut execution, &sql).await.unwrap();
+    }
+    let path = ["default", &format!("edit `{name}")];
+    (session, path.map(str::to_owned).to_vec())
+}
+
+async fn all(session: &Arc<dyn Session>, path: &[String]) -> Vec<Vec<(String, Cell)>> {
+    let query = TableQuery {
+        path: path.to_vec(),
+        filter: String::new(),
+        sort: None,
+        limit: 100,
+        offset: 0,
+    };
+    let (mut execution, sql) = session.open_table(&query).await.unwrap();
+    let (columns, rows) = run(&mut execution, &sql).await.unwrap();
+    let named = |row: Vec<Cell>| columns.iter().map(|c| c.name.clone()).zip(row).collect();
+    rows.into_iter().map(named).collect()
+}
+
+fn insert(values: &[(&str, Option<&str>)]) -> Change {
+    let owned = |(name, value): &(&str, Option<&str>)| (name.to_string(), value.map(str::to_owned));
+    Change::Insert {
+        values: values.iter().map(owned).collect(),
+    }
+}
+
+#[tokio::test]
+async fn adds_rows_and_shows_the_sql_first() {
+    let columns = "(id UInt8, s String DEFAULT 'new') ENGINE = MergeTree ORDER BY id";
+    let (session, path) = scratch("rows", columns).await;
+    let editing = session.editing(&path).await.unwrap();
+    assert!(editing.insert && editing.key.is_empty());
+    let changes = [
+        insert(&[("id", Some("1")), ("s", Some(r"a'b\n; --"))]),
+        insert(&[("id", Some("2"))]),
+    ];
+    let sql = session.preview(&path, &changes).await.unwrap();
+    assert_eq!(
+        sql,
+        r"INSERT INTO `default`.`edit \`rows` (`id`, `s`) SELECT '1', 'a\'b\\n; --';
+INSERT INTO `default`.`edit \`rows` (`id`) SELECT '2';
+"
+    );
+    let unchanged = all(&session, &path).await;
+    assert!(unchanged.is_empty(), "the review writes nothing");
+    assert_eq!(session.apply(&path, &changes).await.unwrap().count, 2);
+    let rows = all(&session, &path).await;
+    assert_eq!(rows[0][1].1.as_deref(), Some(r"a'b\n; --"));
+    assert_eq!(rows[1][1].1.as_deref(), Some("new"));
+
+    // The reviewed SQL, run as it is, does the same.
+    let mut execution = session.open().await.unwrap();
+    for statement in sql.lines() {
+        let statement = statement.trim_end_matches(';');
+        run(&mut execution, statement).await.unwrap();
+    }
+    let twice = all(&session, &path).await;
+    assert_eq!((&twice[0], &twice[2]), (&twice[1], &twice[3]));
+}
+
+#[tokio::test]
+async fn copies_rows_of_every_type() {
+    let (session, path) = scratch("types", "AS demo.types").await;
+    let mut rows = all(&session, &["demo", "types"].map(str::to_owned)).await;
+    let copy = |values: &Vec<_>| Change::Insert {
+        values: values.clone(),
+    };
+    let error = session.preview(&path, &[copy(&rows[0])]).await.unwrap_err();
+    assert!(error.to_string().contains("cannot write the type Map"));
+
+    let map = rows[0].iter().position(|(name, _)| name == "m").unwrap();
+    rows.iter_mut().for_each(|row| drop(row.remove(map)));
+    let copies: Vec<_> = rows.iter().map(copy).collect();
+    session.preview(&path, &copies).await.unwrap();
+    let applied = session.apply(&path, &copies).await.unwrap();
+    assert!(applied.error.is_none(), "{:?}", applied.error);
+    let mut copied = all(&session, &path).await;
+    copied.iter_mut().for_each(|row| drop(row.remove(map)));
+    assert_eq!(copied, rows);
+}
+
+#[tokio::test]
+async fn never_stores_something_else_than_what_was_typed() {
+    let columns = "(n UInt8, day Date, list Array(UInt8), s String, any Dynamic)
+        ENGINE = MergeTree ORDER BY n";
+    let (session, path) = scratch("exact", columns).await;
+    for (column, value) in [
+        ("n", Some("300")),
+        ("n", Some("x")),
+        ("n", None),
+        ("day", Some("2024-13-45")),
+        ("list", Some("[1,300]")),
+        ("s", Some(r"a\xFF")),
+        ("any", Some("5")),
+        ("nope", Some("5")),
+    ] {
+        let changes = [insert(&[("n", Some("1"))]), insert(&[(column, value)])];
+        for error in [
+            session.preview(&path, &changes).await.unwrap_err(),
+            session.apply(&path, &changes).await.unwrap_err(),
+        ] {
+            assert!(error.to_string().starts_with("Change 2 of 2: "), "{error}");
+            assert!(error.to_string().contains(column), "{error}");
+        }
+    }
+    assert!(all(&session, &path).await.is_empty());
+}
+
+#[tokio::test]
+async fn tells_how_many_rows_were_added_before_an_error() {
+    let columns = "(n UInt8, CONSTRAINT small CHECK n < 10) ENGINE = MergeTree ORDER BY n";
+    let (session, path) = scratch("partial", columns).await;
+    let changes = ["1", "50", "2"].map(|n| insert(&[("n", Some(n))]));
+    let applied = session.apply(&path, &changes).await.unwrap();
+    assert_eq!(applied.count, 1);
+    assert!(applied.error.unwrap().to_string().contains("small"));
+    assert_eq!(all(&session, &path).await.len(), 1);
+}
+
+#[tokio::test]
+async fn refuses_edits_where_it_must() {
+    let events = ["demo", "events"].map(str::to_owned);
+    let read_only = connect(true).await;
+    let editing = read_only.editing(&events).await.unwrap();
+    assert_eq!(editing, Editing::default());
+    let row = [insert(&[("id", Some("1"))])];
+    let applied = read_only.apply(&events, &row).await.unwrap();
+    assert_eq!(applied.count, 0);
+    assert_eq!(code(applied.error.unwrap()), "164");
+
+    let session = connect(false).await;
+    let one = ["system", "one"].map(str::to_owned);
+    assert_eq!(session.editing(&one).await.unwrap(), Editing::default());
+    let delete = Change::Delete { row: vec![] };
+    let error = session.apply(&events, &[delete]).await.unwrap_err();
+    assert!(matches!(error, Error::Unsupported(_)));
 }

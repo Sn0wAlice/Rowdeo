@@ -13,7 +13,8 @@ use std::{
 
 use futures_util::{FutureExt, future::BoxFuture, future::join_all};
 use rowdeo_core::{
-    Canceller, ConnectConfig, Driver, Error, Execution, Session, TableQuery, split_statements,
+    Canceller, Change, ConnectConfig, Driver, Error, Execution, Session, TableQuery,
+    split_statements,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -200,6 +201,14 @@ struct TableParams {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct ChangeParams {
+    session_id: String,
+    path: Vec<String>,
+    changes: Vec<Change>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct FetchParams {
     query_id: String,
     max_rows: usize,
@@ -222,6 +231,9 @@ impl Server {
             "introspect" => rpc::params(params).and_then(|p| self.introspect(p)),
             "query" => rpc::params(params).and_then(|p| server.query(p)),
             "table" => rpc::params(params).and_then(|p| server.table(p)),
+            "editing" => rpc::params(params).and_then(|p| self.editing(p)),
+            "preview" => rpc::params(params).and_then(|p| self.preview(p)),
+            "apply" => rpc::params(params).and_then(|p| self.apply(p)),
             "fetch" => rpc::params(params).and_then(|p| server.fetch(p)),
             "cancel" => rpc::params(params).map(|p| self.cancel(&p)),
             _ => Err(RpcError::unknown_method(method)),
@@ -293,6 +305,30 @@ impl Server {
     fn introspect(&self, params: IntrospectParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
         let session = self.session(&params.session_id)?.session;
         Ok(async move { Ok(json!({ "nodes": session.introspect(&params.path).await? })) }.boxed())
+    }
+
+    fn editing(&self, params: IntrospectParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let session = self.session(&params.session_id)?.session;
+        Ok(async move { Ok(json!(session.editing(&params.path).await?)) }.boxed())
+    }
+
+    fn preview(&self, params: ChangeParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let session = self.session(&params.session_id)?.session;
+        Ok(async move {
+            let sql = session.preview(&params.path, &params.changes).await?;
+            Ok(json!({ "sql": sql }))
+        }
+        .boxed())
+    }
+
+    fn apply(&self, params: ChangeParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let session = self.session(&params.session_id)?.session;
+        Ok(async move {
+            let applied = session.apply(&params.path, &params.changes).await?;
+            let error = applied.error.map(|error| error.to_string());
+            Ok(json!({ "applied": applied.count, "error": error }))
+        }
+        .boxed())
     }
 
     fn query(self: Arc<Self>, params: QueryParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
@@ -471,7 +507,9 @@ impl Query {
 mod tests {
     use std::sync::atomic::AtomicUsize;
 
-    use rowdeo_core::{Batch, Capabilities, Column, Dialect, Node, NodeKind, Result, async_trait};
+    use rowdeo_core::{
+        Applied, Batch, Capabilities, Column, Dialect, Editing, Node, NodeKind, Result, async_trait,
+    };
     use tokio::io::{DuplexStream, Lines, ReadHalf, WriteHalf};
 
     use super::*;
@@ -518,6 +556,18 @@ mod tests {
         }
         async fn open_table(&self, query: &TableQuery) -> Result<(Box<dyn Execution>, String)> {
             Ok((self.open().await?, format!("rows {}", query.limit)))
+        }
+        async fn editing(&self, _: &[String]) -> Result<Editing> {
+            Ok(Editing::default())
+        }
+        async fn preview(&self, _: &[String], changes: &[Change]) -> Result<String> {
+            Ok(format!("{changes:?}"))
+        }
+        async fn apply(&self, _: &[String], changes: &[Change]) -> Result<Applied> {
+            Ok(Applied {
+                count: changes.len() - 1,
+                error: Some(Error::Cancelled),
+            })
         }
     }
 
