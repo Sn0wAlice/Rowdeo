@@ -10,6 +10,12 @@ const POSTGRES: Syntax = {
   hashComments: false,
 };
 const MYSQL: Syntax = { quote: "`", foldsCase: false, backslashEscapes: true, hashComments: true };
+const SQL_SERVER: Syntax = {
+  quote: "[",
+  foldsCase: false,
+  backslashEscapes: false,
+  hashComments: false,
+};
 
 const node = (kind: Node["kind"], name: string, detail: string | null = null): Node => ({
   kind,
@@ -103,6 +109,36 @@ test("quotes are those of the database", async () => {
   assert.equal((await accepted('SELECT "Fu|" FROM users'))[1], 'SELECT "Full Name" FROM users');
   const mysql = { ...catalog, syntax: MYSQL };
   assert.equal((await inserted("SELECT * FROM |", mysql))[1], "`Active Users`");
+});
+
+test("SQL Server has brackets", async () => {
+  const names: Record<string, Node[]> = {
+    app: [node("schema", "dbo")],
+    "app/dbo": [node("table", "users"), node("table", "a]b"), node("table", "plan")],
+    "app/dbo/a]b": [node("column", "id"), node("column", "Full Name")],
+  };
+  const server: Catalog = {
+    syntax: SQL_SERVER,
+    location: ["app", "dbo"],
+    children: (path) => Promise.resolve(names[path.join("/")] ?? []),
+  };
+  const tables = ["users", "[a]]b]", "[plan]", "dbo."];
+  assert.deepEqual(await inserted("SELECT * FROM |", server), tables);
+  assert.deepEqual(await inserted("SELECT x.| FROM [dbo].[a]]b] x", server), ["id", "[Full Name]"]);
+  assert.equal(
+    (await accepted("SELECT [Fu|] FROM [a]]b]", server))[1],
+    "SELECT [Full Name] FROM [a]]b]",
+  );
+  // The bracket just typed goes on to the next one: what is between them stays.
+  assert.equal((await accepted("SELECT x.[| FROM [a]]b] AS x", server))[0], undefined);
+  // " is around names too, and GO ends a statement when it is alone on its line.
+  assert.deepEqual(await inserted('SELECT "a]b".| FROM "a]b"', server), ["id", "[Full Name]"]);
+  for (const go of ["GO", "  go 5 -- twice"]) {
+    assert.deepEqual(await inserted(`SELECT * FROM [a]]b]\n${go}\nSELECT |`, server), [], go);
+  }
+  assert.ok((await inserted("SELECT 1 go, |\nFROM [a]]b]", server)).includes("id"));
+  // Elsewhere, they are for arrays.
+  assert.deepEqual(await inserted("SELECT a[1], | FROM users"), [...USERS, "users."]);
 });
 
 test("nothing in comments and texts", async () => {

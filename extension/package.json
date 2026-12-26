@@ -45,7 +45,8 @@
     "parquet",
     "excel",
     "avro",
-    "arrow"
+    "arrow",
+    "sqlserver"
   ],
   "engines": {
     "vscode": "^1.116.0"

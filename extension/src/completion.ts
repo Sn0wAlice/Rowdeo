@@ -29,7 +29,7 @@ const STANDARD: Syntax = {
 };
 
 export class Completion implements vscode.CompletionItemProvider {
-  static readonly triggers = [".", "'", '"', "`"];
+  static readonly triggers = [".", "'", '"', "`", "["];
 
   readonly #sidecar: Sidecar;
   readonly #connections: Connections;
@@ -65,7 +65,7 @@ export class Completion implements vscode.CompletionItemProvider {
     if (!range.isSingleLine) {
       return [];
     }
-    const quoted = /^['"`]/.test(sql.slice(start, end));
+    const quoted = /^['"`[]/.test(sql.slice(start, end));
     return items.map((suggestion, index) => {
       const { kind, label, insert, detail, from } = suggestion;
       const item = new vscode.CompletionItem(

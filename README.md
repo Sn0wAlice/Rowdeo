@@ -16,6 +16,7 @@
   <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/PostgreSQL"><img src="extension/media/drivers/postgres.svg" height="28" alt="PostgreSQL" title="PostgreSQL"></a>&nbsp;
   <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/MySQL"><img src="extension/media/drivers/mysql.svg" height="28" alt="MySQL" title="MySQL"></a>&nbsp;
   <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/MySQL"><img src="extension/media/drivers/mariadb.svg" height="28" alt="MariaDB" title="MariaDB"></a>&nbsp;
+  <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/SQL-Server"><img src="extension/media/drivers/sqlserver.svg" height="28" alt="SQL Server" title="SQL Server"></a>&nbsp;
   <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/ClickHouse"><img src="extension/media/drivers/clickhouse.svg" height="28" alt="ClickHouse" title="ClickHouse"></a>&nbsp;
   <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/SQLite"><img src="extension/media/drivers/sqlite.svg" height="28" alt="SQLite" title="SQLite"></a>&nbsp;
   <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/PostgreSQL-Family"><img src="extension/media/drivers/timescaledb.svg" height="28" alt="TimescaleDB" title="TimescaleDB"></a>&nbsp;
@@ -43,7 +44,7 @@
 
 Rowdeo puts your databases in the side bar of VS Code, next to your code. Open a connection, walk through its schemas and tables, and click one to see its rows: filter them, sort them, search them, or switch to a dashboard that shows what each column holds. On a connection that can write, change cells as in a spreadsheet, then read the SQL before anything is saved.
 
-It also turns your `.sql` files into a place to work. Run a whole file or just a selection, with your own tables and columns suggested as you type, and get the results in a grid that stays quick with a million rows. Copy what you need as CSV, JSON, Markdown or SQL, or export it to Excel or Parquet. It works the same way with PostgreSQL, MySQL, ClickHouse, SQLite, DuckDB and [their cousins](https://github.com/Sn0wAlice/Rowdeo/wiki#databases), and with CSV, Parquet or Excel files. Each one only shows what it can really do.
+It also turns your `.sql` files into a place to work. Run a whole file or just a selection, with your own tables and columns suggested as you type, and get the results in a grid that stays quick with a million rows. Copy what you need as CSV, JSON, Markdown or SQL, or export it to Excel or Parquet. It works the same way with PostgreSQL, MySQL, SQL Server, ClickHouse, SQLite, DuckDB and [their cousins](https://github.com/Sn0wAlice/Rowdeo/wiki#databases), and with CSV, Parquet or Excel files. Each one only shows what it can really do.
 
 ## Why Rowdeo
 

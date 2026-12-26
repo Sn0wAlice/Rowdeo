@@ -42,6 +42,7 @@ Rowdeo is in preview. It is not on the Marketplace yet: [build it from source](G
 | [TiDB, SingleStore](MySQL) | yes | add, update, delete | no |
 | [Apache Doris](MySQL#editing) | yes | add; update and delete on some tables | no |
 | [StarRocks](MySQL#editing) | yes | no | no |
+| [SQL Server](SQL-Server) | yes | add, update, delete | yes |
 | [ClickHouse](ClickHouse) | yes | add only | yes |
 | [SQLite](SQLite) | yes | add, update, delete | yes |
 | [PocketBase](SQLite#pocketbase) | yes | add, update, delete | yes |

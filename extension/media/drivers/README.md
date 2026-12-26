@@ -1,6 +1,7 @@
 Logos from [Simple Icons](https://simpleicons.org) (CC0), except:
 
 - Apache Doris: there too, under Apache-2.0;
+- SQL Server: there too, up to version 11;
 - YugabyteDB and RisingWave: [gilbarbara/logos](https://github.com/gilbarbara/logos) (CC0);
 - QuestDB: [Dashboard Icons](https://github.com/homarr-labs/dashboard-icons) (Apache-2.0), with a
   flat colour;

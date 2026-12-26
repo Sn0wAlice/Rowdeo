@@ -19,6 +19,7 @@
 - [PostgreSQL](PostgreSQL)
 - [Its cousins: TimescaleDB, CockroachDB…](PostgreSQL-Family)
 - [MySQL, MariaDB, TiDB…](MySQL)
+- [SQL Server](SQL-Server)
 - [ClickHouse](ClickHouse)
 - [SQLite, PocketBase, libSQL](SQLite)
 - [DuckDB, CSV, Parquet, Excel…](DuckDB)

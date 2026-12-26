@@ -92,7 +92,14 @@ impl Sidecar {
 /// The test servers, as the debug extension connects to them.
 fn config(product: &str) -> Value {
     let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
-    for folder in ["clickhouse", "duckdb", "mysql", "postgres", "sqlite"] {
+    for folder in [
+        "clickhouse",
+        "duckdb",
+        "mysql",
+        "postgres",
+        "sqlite",
+        "sqlserver",
+    ] {
         let folder = testdata.join(folder);
         let text = fs::read_to_string(folder.join("connections.json")).unwrap();
         let connections: Vec<Value> = serde_json::from_str(&text).unwrap();
@@ -234,6 +241,7 @@ exports! {
     mysql: &[&["demo", "types"], &["demo", "contract"], &["shop", "orders"]];
     mariadb: &[&["demo", "types"], &["demo", "contract"], &["shop", "orders"]];
     tidb: &[&["demo", "types"], &["demo", "contract"], &["shop", "orders"]];
+    sqlserver: &[&["demo", "dbo", "types"], &["demo", "dbo", "contract"], &["demo", "shop", "orders"]];
     #[ignore = "its server is not started by default"]
     timescaledb: &[&["rowdeo", "public", "contract"]];
     #[ignore = "its server is not started by default"]

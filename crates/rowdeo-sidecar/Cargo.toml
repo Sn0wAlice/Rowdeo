@@ -16,6 +16,7 @@ rowdeo-mysql = { path = "../rowdeo-mysql" }
 rowdeo-postgres = { path = "../rowdeo-postgres" }
 rowdeo-sqlite = { path = "../rowdeo-sqlite" }
 rust_xlsxwriter.workspace = true
+rowdeo-sqlserver = { path = "../rowdeo-sqlserver" }
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true

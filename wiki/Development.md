@@ -9,6 +9,7 @@ You need Rust 1.89, Node 24, Docker and VS Code.
 docker compose -f testdata/postgres/compose.yml up -d --wait
 docker compose -f testdata/mysql/compose.yml up -d --wait  # MySQL, MariaDB and TiDB
 docker compose -f testdata/clickhouse/compose.yml up -d --wait
+docker compose -f testdata/sqlserver/compose.yml up -d --wait  # SQL Server takes 2 GB of memory
 docker compose -f testdata/sqlite/compose.yml up -d --wait # libSQL and PocketBase
 cargo run -p rowdeo-sqlite --example testdata              # the SQLite file
 cargo run -p rowdeo-duckdb --example testdata              # the DuckDB, CSV, Parquet, Excel, Avro and Arrow files
