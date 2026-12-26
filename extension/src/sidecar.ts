@@ -1,8 +1,9 @@
 // Client of the Rust process that talks to the databases: JSON-RPC 2.0, one message per line.
 
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { Product } from "./messages.ts";
 
-const PROTOCOL_VERSION = 1;
+const PROTOCOL_VERSION = 2;
 const STOP_TIMEOUT_MS = 3000;
 
 export class SidecarError extends Error {
@@ -26,6 +27,7 @@ interface Options {
 export class Sidecar {
   readonly #options: Options;
   #running: Promise<Process> | undefined;
+  #products: Product[] = [];
   #stopped = false;
 
   constructor(options: Options) {
@@ -33,12 +35,22 @@ export class Sidecar {
   }
 
   async request<T>(method: string, params: object): Promise<T> {
+    const process = await this.#ready();
+    return (await process.request(method, params)) as T;
+  }
+
+  /** The databases it can connect to. */
+  async products(): Promise<Product[]> {
+    await this.#ready();
+    return this.#products;
+  }
+
+  async #ready(): Promise<Process> {
     if (this.#stopped) {
       throw new SidecarError("connection", "Rowdeo is shutting down");
     }
     this.#running ??= this.#start();
-    const process = await this.#running;
-    return (await process.request(method, params)) as T;
+    return this.#running;
   }
 
   #start(): Promise<Process> {
@@ -50,8 +62,9 @@ export class Sidecar {
       }
     });
     return process.request("initialize", { protocolVersion: PROTOCOL_VERSION }).then(
-      () => {
+      (result) => {
         ready = true;
+        this.#products = (result as { products: Product[] }).products;
         return process;
       },
       async (error: unknown) => {

@@ -14,7 +14,6 @@ use std::{
 use futures_util::{FutureExt, future::BoxFuture, future::join_all};
 use rowdeo_core::{
     Canceller, Change, ConnectConfig, Driver, Error, Execution, Session, TableQuery,
-    split_statements,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -28,7 +27,7 @@ use tokio_util::sync::CancellationToken;
 use crate::rpc::{self, RpcError};
 
 /// Changes with every incompatible change of the messages; the extension must have the same.
-const PROTOCOL_VERSION: u32 = 1;
+const PROTOCOL_VERSION: u32 = 2;
 const MAX_ROWS: usize = 10_000;
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -164,7 +163,7 @@ struct InitializeParams {
 
 #[derive(Deserialize)]
 struct ConnectParams {
-    driver: String,
+    product: String,
     config: ConnectConfig,
 }
 
@@ -252,25 +251,29 @@ impl Server {
                 ),
             ));
         }
-        let drivers = self
-            .drivers
-            .iter()
-            .map(|driver| json!({ "id": driver.id(), "capabilities": driver.capabilities() }));
+        let products = self.drivers.iter().flat_map(|driver| driver.products());
         Ok(json!({
             "protocolVersion": PROTOCOL_VERSION,
             "version": env!("CARGO_PKG_VERSION"),
-            "drivers": drivers.collect::<Vec<_>>(),
+            "products": products.collect::<Vec<_>>(),
         }))
     }
 
     async fn connect(self: Arc<Self>, params: ConnectParams) -> Reply {
-        let driver = self
+        let (driver, product) = self
             .drivers
             .iter()
-            .find(|driver| driver.id() == params.driver)
-            .ok_or_else(|| RpcError::app("unknownDriver", "unknown driver"))?
-            .clone();
-        let session = driver.connect(params.config).await?;
+            .flat_map(|driver| {
+                driver
+                    .products()
+                    .iter()
+                    .map(move |product| (driver, product))
+            })
+            .find(|(_, product)| product.id == params.product)
+            .ok_or_else(|| RpcError::app("unknownProduct", "unknown database type"))?;
+        product.check(&params.config)?;
+        let driver = driver.clone();
+        let session = driver.connect(product, params.config).await?;
         let server_version = session.server_version();
         let id = self
             .next_session
@@ -333,7 +336,8 @@ impl Server {
 
     fn query(self: Arc<Self>, params: QueryParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
         let OpenSession { driver, session } = self.session(&params.session_id)?;
-        let statements: Vec<_> = split_statements(&params.sql, driver.dialect())
+        let statements: Vec<_> = driver
+            .split(&params.sql)
             .into_iter()
             .map(str::to_owned)
             .collect();
@@ -508,7 +512,8 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use rowdeo_core::{
-        Applied, Batch, Capabilities, Column, Dialect, Editing, Node, NodeKind, Result, async_trait,
+        Address, Applied, Batch, Capabilities, Column, Dialect, Editing, Node, NodeKind, Product,
+        Result, async_trait, split_statements,
     };
     use tokio::io::{DuplexStream, Lines, ReadHalf, WriteHalf};
 
@@ -525,16 +530,31 @@ mod tests {
 
     #[async_trait]
     impl Driver for Fake {
-        fn id(&self) -> &'static str {
-            "fake"
+        fn products(&self) -> &'static [Product] {
+            const {
+                &[Product {
+                    id: "fake",
+                    name: "Fake",
+                    address: Address::Server {
+                        port: 1,
+                        tls_port: Some(2),
+                        user: true,
+                    },
+                    read_only: false,
+                    hint: None,
+                    capabilities: Capabilities {
+                        foreign_keys: false,
+                        explain: false,
+                        locks: false,
+                        replication: false,
+                    },
+                }]
+            }
         }
-        fn capabilities(&self) -> Capabilities {
-            Capabilities::default()
+        fn split<'a>(&self, text: &'a str) -> Vec<&'a str> {
+            split_statements(text, Dialect::default())
         }
-        fn dialect(&self) -> Dialect {
-            Dialect::default()
-        }
-        async fn connect(&self, _: ConnectConfig) -> Result<Arc<dyn Session>> {
+        async fn connect(&self, _: &'static Product, _: ConnectConfig) -> Result<Arc<dyn Session>> {
             Ok(Arc::new(self.clone()))
         }
     }
@@ -638,11 +658,11 @@ mod tests {
         async fn connected() -> Self {
             let mut client = Self::start();
             client
-                .ok("initialize", json!({ "protocolVersion": 1 }))
+                .ok("initialize", json!({ "protocolVersion": 2 }))
                 .await;
-            let config = json!({ "host": "h", "port": 1, "user": "u", "password": "hunter2" });
+            let config = json!({ "host": "h", "port": 1, "user": "u", "password": "hunter2", "readOnly": false });
             let reply = client
-                .ok("connect", json!({ "driver": "fake", "config": config }))
+                .ok("connect", json!({ "product": "fake", "config": config }))
                 .await;
             assert_eq!(reply, json!({ "sessionId": "1", "serverVersion": "1.0" }));
             client
@@ -705,9 +725,12 @@ mod tests {
             "notInitialized"
         );
         let reply = client
-            .ok("initialize", json!({ "protocolVersion": 1 }))
+            .ok("initialize", json!({ "protocolVersion": 2 }))
             .await;
-        assert_eq!(reply["drivers"][0]["id"], "fake");
+        assert_eq!(reply["products"][0]["id"], "fake");
+        // Read-only is the default, and this product cannot enforce it.
+        let params = json!({ "product": "fake", "config": { "host": "h" } });
+        assert_eq!(client.error_kind("connect", params).await, "unsupported");
     }
 
     #[tokio::test]
@@ -723,7 +746,7 @@ mod tests {
         );
         let config = json!({ "host": "h", "port": "hunter2", "user": "u", "password": "hunter2" });
         let reply = client
-            .call("connect", json!({ "driver": "fake", "config": config }))
+            .call("connect", json!({ "product": "fake", "config": config }))
             .await;
         assert_eq!(reply["error"]["code"], -32602);
         assert!(!reply.to_string().contains("hunter2"));

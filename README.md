@@ -9,22 +9,26 @@ What it does for its users is in [extension/README.md](extension/README.md), whi
 You need Rust 1.89, Node 24, Docker and VS Code.
 
 ```bash
-docker compose up -d --wait   # test databases, on this machine only
+# Test databases, on this machine only.
+docker compose -f testdata/postgres/compose.yml up -d --wait
+docker compose -f testdata/clickhouse/compose.yml up -d --wait
 cd extension
 npm ci
 npm run build:dev             # Rust binary, webviews and extension
 ```
 
-Open the repository in VS Code and press F5. The debug window already has connections to the two test databases, and `testdata/samples` has queries to try.
+Open the repository in VS Code and press F5. The debug window already has connections to the test databases, and `testdata/samples` has queries to try.
 
 ## Check
 
 ```bash
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace        # needs the test databases
+cargo test --workspace        # needs the test databases of every driver
 cd extension && npm run check # needs `cargo build` too
 ```
+
+A new database starts with [docs/drivers.md](docs/drivers.md).
 
 ## Package
 

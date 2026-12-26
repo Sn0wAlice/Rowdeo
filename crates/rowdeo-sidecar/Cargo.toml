@@ -7,9 +7,9 @@ publish.workspace = true
 
 [dependencies]
 futures-util.workspace = true
-rowdeo-clickhouse.workspace = true
+rowdeo-clickhouse = { path = "../rowdeo-clickhouse" }
 rowdeo-core.workspace = true
-rowdeo-postgres.workspace = true
+rowdeo-postgres = { path = "../rowdeo-postgres" }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

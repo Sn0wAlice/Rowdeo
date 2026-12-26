@@ -14,8 +14,9 @@ use std::{
 use futures_util::StreamExt;
 use nativeclick::{Client, ClientOptions, NativeclickError, block::Block};
 use rowdeo_core::{
-    Applied, Capabilities, Change, ConnectConfig, Dialect, Driver, Editing, Error, Execution, Node,
-    READ_ONLY_REFUSAL, Result, Session, TableQuery, Tls, async_trait, tls_config,
+    Address, Applied, Capabilities, Change, ConnectConfig, Dialect, Driver, Editing, Error,
+    Execution, Node, Product, READ_ONLY_REFUSAL, Result, Session, TableQuery, Tls, async_trait,
+    split_statements, tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{net::TcpStream, sync::Mutex, time::timeout};
@@ -35,33 +36,48 @@ const SESSION_SETTINGS: [&str; 5] = [
     "date_time_input_format = 'best_effort'",
 ];
 
+const PRODUCTS: &[Product] = &[Product {
+    id: "clickhouse",
+    name: "ClickHouse",
+    address: Address::Server {
+        port: 9000,
+        tls_port: Some(9440),
+        user: true,
+    },
+    read_only: true,
+    hint: Some("The port of the native protocol, not the HTTP one (8123 or 8443)."),
+    capabilities: Capabilities {
+        foreign_keys: false,
+        explain: true,
+        locks: false,
+        replication: true,
+    },
+}];
+
+const DIALECT: Dialect = Dialect {
+    backslash_escapes: true,
+    backtick_quotes: true,
+    nested_comments: true,
+    hash_comments: true,
+};
+
 pub struct ClickHouseDriver;
 
 #[async_trait]
 impl Driver for ClickHouseDriver {
-    fn id(&self) -> &'static str {
-        "clickhouse"
+    fn products(&self) -> &'static [Product] {
+        PRODUCTS
     }
 
-    fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            foreign_keys: false,
-            explain: true,
-            locks: false,
-            replication: true,
-        }
+    fn split<'a>(&self, text: &'a str) -> Vec<&'a str> {
+        split_statements(text, DIALECT)
     }
 
-    fn dialect(&self) -> Dialect {
-        Dialect {
-            backslash_escapes: true,
-            backtick_quotes: true,
-            nested_comments: true,
-            hash_comments: true,
-        }
-    }
-
-    async fn connect(&self, config: ConnectConfig) -> Result<Arc<dyn Session>> {
+    async fn connect(
+        &self,
+        _product: &'static Product,
+        config: ConnectConfig,
+    ) -> Result<Arc<dyn Session>> {
         let connector = Connector::new(config)?;
         let connection = connector.connect().await?;
         let server = connection.client.server_info();

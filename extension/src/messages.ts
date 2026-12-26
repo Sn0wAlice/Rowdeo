@@ -1,9 +1,24 @@
 // What the extension and its webviews tell each other.
 
+/** A type of database, as its driver describes it (`Product` in rowdeo-core). */
+export interface Product {
+  id: string;
+  name: string;
+  /** `tlsPort` is null when the server cannot do TLS. `user`: a user name is always needed. */
+  address:
+    { type: "server"; port: number; tlsPort: number | null; user: boolean } | { type: "file" };
+  /** Otherwise nothing can keep the connection from writing. */
+  readOnly: boolean;
+  hint: string | null;
+}
+
 export interface Connection {
   id: string;
   name: string;
+  /** Id of a `Product`. */
   driver: string;
+  /** Path of the database when it is a file. Then the host and user are empty and the port is 0. */
+  file?: string;
   host: string;
   port: number;
   user: string;
@@ -24,10 +39,12 @@ export interface FormValues {
 }
 
 export type ToForm =
-  | { type: "edit"; connection: Connection | undefined }
+  | { type: "edit"; products: Product[]; connection: Connection | undefined }
+  | { type: "file"; path: string }
   | { type: "result"; ok: boolean; message: string };
 
-export type FromForm = { type: "ready" } | ({ type: "save" | "test" } & FormValues);
+export type FromForm =
+  { type: "ready" } | { type: "browse" } | ({ type: "save" | "test" } & FormValues);
 
 /** Answer of the sidecar to `fetch`. */
 export interface Batch {

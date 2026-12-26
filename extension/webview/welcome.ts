@@ -9,7 +9,7 @@ document.body.append(main);
 createEmpty(main)({
   scene: "logo",
   title: "Nothing in the pen yet",
-  text: "Add a connection to browse a PostgreSQL or ClickHouse database. It stays read-only unless you say otherwise.",
+  text: "Add a connection to browse a database. It stays read-only unless you say otherwise.",
   actions: [
     {
       label: "Add Connection",

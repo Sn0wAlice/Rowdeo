@@ -7,8 +7,9 @@ mod introspect;
 use std::{collections::HashMap, error::Error as _, sync::Arc, time::Duration};
 
 use rowdeo_core::{
-    Applied, Capabilities, Change, ConnectConfig, Dialect, Driver, Editing, Error, Execution, Node,
-    READ_ONLY_REFUSAL, Result, Session, TableQuery, Tls, async_trait, tls_config,
+    Address, Applied, Capabilities, Change, ConnectConfig, Dialect, Driver, Editing, Error,
+    Execution, Node, Product, READ_ONLY_REFUSAL, Result, Session, TableQuery, Tls, async_trait,
+    split_statements, tls_config,
 };
 use tokio::{sync::Mutex, task::JoinHandle, time::timeout};
 use tokio_postgres::{CancelToken, Client, Config, NoTls, config::SslMode};
@@ -16,33 +17,48 @@ use tokio_postgres_rustls::MakeRustlsConnect;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
+const PRODUCTS: &[Product] = &[Product {
+    id: "postgres",
+    name: "PostgreSQL",
+    address: Address::Server {
+        port: 5432,
+        tls_port: Some(5432),
+        user: true,
+    },
+    read_only: true,
+    hint: None,
+    capabilities: Capabilities {
+        foreign_keys: true,
+        explain: true,
+        locks: true,
+        replication: true,
+    },
+}];
+
+const DIALECT: Dialect = Dialect {
+    backslash_escapes: false,
+    backtick_quotes: false,
+    nested_comments: true,
+    hash_comments: false,
+};
+
 pub struct PostgresDriver;
 
 #[async_trait]
 impl Driver for PostgresDriver {
-    fn id(&self) -> &'static str {
-        "postgres"
+    fn products(&self) -> &'static [Product] {
+        PRODUCTS
     }
 
-    fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            foreign_keys: true,
-            explain: true,
-            locks: true,
-            replication: true,
-        }
+    fn split<'a>(&self, text: &'a str) -> Vec<&'a str> {
+        split_statements(text, DIALECT)
     }
 
-    fn dialect(&self) -> Dialect {
-        Dialect {
-            backslash_escapes: false,
-            backtick_quotes: false,
-            nested_comments: true,
-            hash_comments: false,
-        }
-    }
-
-    async fn connect(&self, config: ConnectConfig) -> Result<Arc<dyn Session>> {
+    async fn connect(
+        &self,
+        _product: &'static Product,
+        config: ConnectConfig,
+    ) -> Result<Arc<dyn Session>> {
         let connector = Connector::new(config)?;
         let connection = connector.connect(None).await?;
         let row = connection

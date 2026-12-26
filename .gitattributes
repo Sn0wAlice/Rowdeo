@@ -1,0 +1,3 @@
+# One line per driver: branches that each add one merge without a conflict.
+crates/rowdeo-sidecar/src/drivers.rs merge=union
+crates/rowdeo-sidecar/Cargo.toml merge=union

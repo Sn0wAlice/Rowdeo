@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
-import type { Connection } from "./messages.ts";
+import type { Connection, Product } from "./messages.ts";
 import type { Sidecar } from "./sidecar.ts";
 
 const KEY = "connections";
@@ -24,6 +24,11 @@ export class Connections {
     this.#sidecar = sidecar;
     this.#state = state;
     this.#secrets = secrets;
+  }
+
+  /** The types of databases a connection can be for. */
+  products(): Promise<Product[]> {
+    return this.#sidecar.products();
   }
 
   list(): Connection[] {
@@ -130,12 +135,17 @@ export class Connections {
       password === "" && savedId !== undefined
         ? await this.#secrets.get(secretKey(savedId))
         : undefined;
-    const { driver, host, port, user, database, tls, readOnly } = connection;
+    const { driver, file, host, port, user, database, tls, readOnly } = connection;
     return this.#sidecar.request<Connected>("connect", {
-      driver,
-      config: { host, port, user, password: saved ?? password, database, tls, readOnly },
+      product: driver,
+      config: { file, host, port, user, password: saved ?? password, database, tls, readOnly },
     });
   }
+}
+
+/** Where a connection goes, to show it. */
+export function addressOf({ file, user, host, port }: Connection): string {
+  return file ?? `${user === "" ? "" : `${user}@`}${host}:${String(port)}`;
 }
 
 function secretKey(id: string): string {

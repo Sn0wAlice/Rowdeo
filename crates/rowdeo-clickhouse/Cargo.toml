@@ -14,5 +14,8 @@ rustls.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
 
+[dev-dependencies]
+rowdeo-testkit.workspace = true
+
 [lints]
 workspace = true

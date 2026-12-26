@@ -1,0 +1,12 @@
+use std::sync::Arc;
+
+use rowdeo_core::Driver;
+
+/// One line per driver: see docs/drivers.md.
+#[rustfmt::skip]
+pub fn all() -> Vec<Arc<dyn Driver>> {
+    vec![
+        Arc::new(rowdeo_clickhouse::ClickHouseDriver),
+        Arc::new(rowdeo_postgres::PostgresDriver),
+    ]
+}

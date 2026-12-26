@@ -69,6 +69,11 @@ INSERT INTO demo.types VALUES
     '1970-01-01 00:00:00', 'sad', NULL, NULL, [], [], {}, (0, ''), (0, []), '0.0.0.0', '::'
 );
 
+-- What rowdeo-testkit expects of every database.
+CREATE TABLE demo.contract (id Int64, name Nullable(String)) ENGINE = MergeTree ORDER BY id;
+INSERT INTO demo.contract VALUES
+    (1, 'Ada'), (2, NULL), (9007199254740993, '<b>é🦀</b> \'q\' "d" \\ ` ;--');
+
 CREATE TABLE demo.million
 (
     id UInt64,

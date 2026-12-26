@@ -1,6 +1,7 @@
 //! Shared types, errors and the `Driver` trait. No database-specific code here.
 
 mod edit;
+mod product;
 mod split;
 mod table;
 mod tls;
@@ -9,6 +10,7 @@ use std::{fmt, sync::Arc};
 
 pub use async_trait::async_trait;
 pub use edit::{Applied, Change, Editing, Values, value_of};
+pub use product::{Address, Capabilities, Product};
 use serde::{Deserialize, Serialize};
 pub use split::{Dialect, split_statements};
 pub use table::{Sort, TableQuery, size_text};
@@ -78,9 +80,17 @@ fn enabled() -> bool {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConnectConfig {
+    /// Empty for a file, like the port and the user.
+    #[serde(default)]
     pub host: String,
+    #[serde(default)]
     pub port: u16,
+    /// May be empty when the server accepts that.
+    #[serde(default)]
     pub user: String,
+    /// Path of the database, for the products that are files.
+    #[serde(default)]
+    pub file: Option<String>,
     #[serde(default)]
     pub password: Secret,
     /// The server's default database when absent.
@@ -90,16 +100,6 @@ pub struct ConnectConfig {
     /// Enforced by the server, not by reading the SQL.
     #[serde(default = "enabled")]
     pub read_only: bool,
-}
-
-/// What a database can do; the UI adapts to it.
-#[derive(Debug, Clone, Copy, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Capabilities {
-    pub foreign_keys: bool,
-    pub explain: bool,
-    pub locks: bool,
-    pub replication: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -159,11 +159,16 @@ impl Batch {
 
 #[async_trait]
 pub trait Driver: Send + Sync {
-    /// Stable identifier, saved in the user's connections.
-    fn id(&self) -> &'static str;
-    fn capabilities(&self) -> Capabilities;
-    fn dialect(&self) -> Dialect;
-    async fn connect(&self, config: ConnectConfig) -> Result<Arc<dyn Session>>;
+    /// The databases it connects to.
+    fn products(&self) -> &'static [Product];
+    /// Cuts what the user runs into statements, usually with `split_statements`.
+    fn split<'a>(&self, text: &'a str) -> Vec<&'a str>;
+    /// `product` is one of its own, and accepts `config`.
+    async fn connect(
+        &self,
+        product: &'static Product,
+        config: ConnectConfig,
+    ) -> Result<Arc<dyn Session>>;
 }
 
 /// A saved connection the user opened.

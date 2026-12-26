@@ -94,6 +94,11 @@ INSERT INTO public.types VALUES
 );
 INSERT INTO public.types (id) VALUES (3);
 
+-- What rowdeo-testkit expects of every database.
+CREATE TABLE public.contract (id bigint PRIMARY KEY, name text);
+INSERT INTO public.contract VALUES
+    (1, 'Ada'), (2, NULL), (9007199254740993, '<b>é🦀</b> ''q'' "d" \ ` ;--');
+
 CREATE TABLE public.million AS
 SELECT i AS id, md5(i::text) AS hash, (i * 1.000001)::numeric(20, 6) AS amount,
        timestamptz '2024-01-01 00:00:00+00' + i * interval '1 second' AS at

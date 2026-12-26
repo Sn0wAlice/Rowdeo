@@ -1,4 +1,4 @@
-import type { Connection, FromForm, FormValues, ToForm } from "../src/messages.ts";
+import type { Connection, FromForm, FormValues, Product, ToForm } from "../src/messages.ts";
 
 declare function acquireVsCodeApi(): { postMessage(message: FromForm): void };
 const vscode = acquireVsCodeApi();
@@ -8,30 +8,31 @@ document.body.innerHTML = `
   <h1></h1>
   <label>Name <input name="name" required autofocus></label>
   <label>Database type
-    <select name="driver">
-      <option value="postgres">PostgreSQL</option>
-      <option value="clickhouse">ClickHouse</option>
-    </select>
+    <select name="driver" required></select>
   </label>
-  <div class="row">
-    <label>Host <input name="host" required value="localhost" spellcheck="false"></label>
-    <label class="port">Port <input name="port" type="number" min="1" max="65535" required value="5432"></label>
+  <div class="row file">
+    <label>File <input name="file" required spellcheck="false"></label>
+    <button type="button" class="browse secondary">Browse…</button>
   </div>
-  <p class="hint" id="native" hidden>The port of the native protocol, not the HTTP one (8123 or 8443).</p>
-  <div class="row">
-    <label>User <input name="user" required spellcheck="false" autocomplete="off"></label>
+  <div class="row server">
+    <label>Host <input name="host" required value="localhost" spellcheck="false"></label>
+    <label class="port">Port <input name="port" type="number" min="1" max="65535" required></label>
+  </div>
+  <p class="hint about"></p>
+  <div class="row server">
+    <label>User <input name="user" spellcheck="false" autocomplete="off"></label>
     <label>Password <input name="password" type="password" autocomplete="off"></label>
   </div>
-  <p class="hint">The password goes to your system's secret storage, never to the settings.</p>
-  <label>Database <input name="database" spellcheck="false" placeholder="server default"></label>
-  <label>Encryption
+  <p class="hint server">The password goes to your system's secret storage, never to the settings.</p>
+  <label class="server">Database <input name="database" spellcheck="false" placeholder="server default"></label>
+  <label class="server">Encryption
     <select name="tls">
       <option value="verify">TLS, certificate verified</option>
       <option value="disable">None: the password and data travel in clear</option>
     </select>
   </label>
-  <label class="check"><input name="readOnly" type="checkbox" checked> Read-only, enforced by the server</label>
-  <p class="warning" role="alert" hidden>Queries on this connection will be able to change data.</p>
+  <label class="check"><input name="readOnly" type="checkbox" checked> <span></span></label>
+  <p class="warning" role="alert" hidden></p>
   <div class="buttons">
     <button type="submit" value="save">Save</button>
     <button type="submit" value="test" class="secondary">Test Connection</button>
@@ -52,53 +53,100 @@ const input = (name: string): HTMLInputElement => find(`[name="${name}"]`);
 const result = find<HTMLElement>(".result");
 const buttons = document.querySelectorAll("button");
 
+let products: Product[] = [];
+const product = (): Product | undefined => products.find(({ id }) => id === input("driver").value);
+
 function showWarning(): void {
-  find<HTMLElement>(".warning").hidden = input("readOnly").checked;
+  const warning = find<HTMLElement>(".warning");
+  const chosen = product();
+  warning.hidden = input("readOnly").checked;
+  warning.textContent =
+    chosen?.readOnly === false
+      ? `${chosen.name} has no read-only connections: queries on this one will be able to change data. To be safe, use an account that cannot write.`
+      : "Queries on this connection will be able to change data.";
 }
 
-/** Usual ports, with and without TLS. */
-const PORTS: Record<string, { verify: string; disable: string }> = {
-  postgres: { verify: "5432", disable: "5432" },
-  clickhouse: { verify: "9440", disable: "9000" },
-};
+/** Asks only for what the chosen database needs. */
+function showFields(): void {
+  const chosen = product();
+  if (!chosen) {
+    return;
+  }
+  const { address } = chosen;
+  const isFile = address.type === "file";
+  for (const element of document.querySelectorAll<HTMLElement>(".file, .server")) {
+    element.hidden = isFile === element.classList.contains("server");
+    // A hidden field must not stop the form.
+    for (const field of element.querySelectorAll("input, select")) {
+      (field as HTMLInputElement).disabled = element.hidden;
+    }
+  }
+  if (address.type === "server") {
+    input("user").required = address.user;
+    const encrypts = address.tlsPort !== null;
+    const verify = find<HTMLOptionElement>('[value="verify"]');
+    if (!encrypts) {
+      input("tls").value = "disable";
+    } else if (verify.disabled) {
+      // The user did not turn encryption off: the database chosen before did.
+      input("tls").value = "verify";
+    }
+    verify.disabled = !encrypts;
+  }
+  const about = find<HTMLElement>(".about");
+  about.textContent = chosen.hint;
+  about.hidden = chosen.hint === null;
+  const readOnly = input("readOnly");
+  readOnly.disabled = !chosen.readOnly;
+  readOnly.checked &&= chosen.readOnly;
+  find(".check span").textContent = `Read-only, enforced by the ${isFile ? "database" : "server"}`;
+  showWarning();
+}
 
 /** Follows the database type and the encryption, unless the user typed a port of their own. */
 function suggestPort(): void {
-  const driver = input("driver").value;
   const port = input("port");
-  if (
-    Object.values(PORTS).some(({ verify, disable }) => [verify, disable, ""].includes(port.value))
-  ) {
-    port.value = PORTS[driver]?.[input("tls").value === "disable" ? "disable" : "verify"] ?? "";
+  const usual = products.flatMap(({ address }) =>
+    address.type === "server" ? [address.port, address.tlsPort] : [],
+  );
+  const address = product()?.address;
+  if (address?.type === "server" && (port.value === "" || usual.includes(port.valueAsNumber))) {
+    const plain = input("tls").value === "disable";
+    port.value = String(plain ? address.port : (address.tlsPort ?? address.port));
   }
-  find<HTMLElement>("#native").hidden = driver !== "clickhouse";
 }
 
 function fill(connection: Connection): void {
   for (const name of ["name", "driver", "host", "user", "tls"] as const) {
     input(name).value = connection[name];
   }
-  input("port").value = String(connection.port);
+  input("file").value = connection.file ?? "";
+  input("port").value = connection.port === 0 ? "" : String(connection.port);
   input("database").value = connection.database ?? "";
   input("readOnly").checked = connection.readOnly;
   input("password").placeholder = "unchanged";
-  find<HTMLElement>("#native").hidden = connection.driver !== "clickhouse";
-  showWarning();
 }
 
 function values(): FormValues {
   const text = (name: string): string => input(name).value.trim();
+  const common = {
+    name: text("name"),
+    driver: text("driver"),
+    readOnly: input("readOnly").checked,
+  };
+  if (product()?.address.type === "file") {
+    const file = { file: text("file"), host: "", port: 0, user: "", tls: "disable" as const };
+    return { connection: { ...common, ...file }, password: "" };
+  }
   const database = text("database");
   return {
     connection: {
-      name: text("name"),
-      driver: text("driver"),
+      ...common,
       host: text("host"),
       port: input("port").valueAsNumber,
       user: text("user"),
       ...(database === "" ? {} : { database }),
       tls: text("tls") === "disable" ? "disable" : "verify",
-      readOnly: input("readOnly").checked,
     },
     password: input("password").value,
   };
@@ -111,7 +159,15 @@ function busy(isBusy: boolean): void {
 }
 
 input("readOnly").addEventListener("change", showWarning);
-input("driver").addEventListener("change", suggestPort);
+input("driver").addEventListener("change", () => {
+  // Read-only again, if the database chosen before could not be.
+  input("readOnly").checked ||= input("readOnly").disabled;
+  showFields();
+  suggestPort();
+});
+find(".browse").addEventListener("click", () => {
+  vscode.postMessage({ type: "browse" });
+});
 input("tls").addEventListener("change", suggestPort);
 form.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -125,9 +181,24 @@ form.addEventListener("submit", (event) => {
 window.addEventListener("message", ({ data }: MessageEvent<ToForm>) => {
   if (data.type === "edit") {
     find("h1").textContent = data.connection ? "Edit connection" : "New connection";
+    ({ products } = data);
+    const names = products.map(({ id, name }) => new Option(name, id));
+    names.sort((a, b) => a.text.localeCompare(b.text));
+    find<HTMLSelectElement>("select").replaceChildren(...names);
     if (data.connection) {
       fill(data.connection);
+      showFields();
+      return;
     }
+    if (products.some(({ id }) => id === "postgres")) {
+      input("driver").value = "postgres";
+    }
+    showFields();
+    suggestPort();
+    return;
+  }
+  if (data.type === "file") {
+    input("file").value = data.path;
     return;
   }
   busy(false);

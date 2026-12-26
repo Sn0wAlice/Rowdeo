@@ -1,11 +1,11 @@
-//! Against the real server of docker-compose.yml: `docker compose up -d --wait` first.
+//! Against the real server of testdata/clickhouse/compose.yml, which must be running.
 
 use std::{sync::Arc, time::Duration};
 
 use rowdeo_clickhouse::ClickHouseDriver;
 use rowdeo_core::{
-    Cell, Change, Column, ConnectConfig, Driver, Editing, Error, Execution, NodeKind,
-    READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls,
+    Cell, Change, Column, ConnectConfig, Editing, Error, Execution, NodeKind, READ_ONLY_REFUSAL,
+    Secret, Session, Sort, TableQuery, Tls,
 };
 use tokio::time::{sleep, timeout};
 
@@ -14,6 +14,7 @@ fn config(read_only: bool) -> ConnectConfig {
         host: "127.0.0.1".into(),
         port: 59000,
         user: "rowdeo".into(),
+        file: None,
         password: Secret::new("rowdeo_dev"),
         database: Some("demo".into()),
         tls: Tls::Disable,
@@ -22,10 +23,9 @@ fn config(read_only: bool) -> ConnectConfig {
 }
 
 async fn connect(read_only: bool) -> Arc<dyn Session> {
-    ClickHouseDriver
-        .connect(config(read_only))
+    rowdeo_testkit::connect(&ClickHouseDriver, "clickhouse", config(read_only))
         .await
-        .expect("the databases of docker-compose.yml must be running")
+        .expect("the databases of testdata/clickhouse/compose.yml must be running")
 }
 
 /// Runs one statement to its end.
@@ -318,7 +318,10 @@ async fn reads_a_million_rows() {
 async fn connection_errors_are_clear_and_hold_no_secret() {
     let mut wrong = config(true);
     wrong.password = Secret::new("hunter2");
-    let error = ClickHouseDriver.connect(wrong).await.err().unwrap();
+    let error = rowdeo_testkit::connect(&ClickHouseDriver, "clickhouse", wrong)
+        .await
+        .err()
+        .unwrap();
     let message = error.to_string();
     assert!(
         !message.contains("hunter2") && !message.contains("0x"),
@@ -328,7 +331,10 @@ async fn connection_errors_are_clear_and_hold_no_secret() {
     // This port has no TLS: falling back to plaintext would leak the password.
     let mut secure = config(true);
     secure.tls = Tls::Verify;
-    let error = ClickHouseDriver.connect(secure).await.err().unwrap();
+    let error = rowdeo_testkit::connect(&ClickHouseDriver, "clickhouse", secure)
+        .await
+        .err()
+        .unwrap();
     assert!(error.to_string().contains("TLS"), "{error}");
 }
 
@@ -548,4 +554,18 @@ async fn refuses_edits_where_it_must() {
     let delete = Change::Delete { row: vec![] };
     let error = session.apply(&events, &[delete]).await.unwrap_err();
     assert!(matches!(error, Error::Unsupported(_)));
+}
+
+#[tokio::test]
+async fn keeps_the_common_contract() {
+    rowdeo_testkit::check(rowdeo_testkit::Sample {
+        driver: &ClickHouseDriver,
+        product: "clickhouse",
+        config: config(false),
+        table: &["demo", "contract"],
+        select: "SELECT id, name FROM demo.contract ORDER BY id",
+        write: "INSERT INTO demo.contract VALUES (5, 'no')",
+        slow: Some("SELECT sleepEachRow(1) FROM numbers(30) SETTINGS max_block_size = 1"),
+    })
+    .await;
 }

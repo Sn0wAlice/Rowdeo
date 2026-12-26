@@ -950,6 +950,7 @@ dependencies = [
  "futures-util",
  "nativeclick",
  "rowdeo-core",
+ "rowdeo-testkit",
  "rustls",
  "tokio",
  "tokio-rustls",
@@ -963,6 +964,7 @@ dependencies = [
  "rustls",
  "rustls-platform-verifier",
  "serde",
+ "serde_json",
  "thiserror",
 ]
 
@@ -974,6 +976,7 @@ dependencies = [
  "futures-util",
  "rcgen",
  "rowdeo-core",
+ "rowdeo-testkit",
  "rustls",
  "tokio",
  "tokio-postgres",
@@ -994,6 +997,14 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-util",
+]
+
+[[package]]
+name = "rowdeo-testkit"
+version = "0.1.0"
+dependencies = [
+ "rowdeo-core",
+ "tokio",
 ]
 
 [[package]]

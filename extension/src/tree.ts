@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import type { Connections } from "./connections.ts";
+import { addressOf, type Connections } from "./connections.ts";
 import { errorMessage } from "./form.ts";
 import { connectionUri, driverIcon } from "./icons.ts";
 import type { Connection } from "./messages.ts";
@@ -92,7 +92,7 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
       item.contextValue = connected ? "connection:on" : "connection:off";
       item.description = connection.readOnly ? "read-only" : "read-write";
       // Also what screen readers say instead of the label, hence the name.
-      item.tooltip = `${connection.name}: ${connection.user}@${connection.host}:${String(connection.port)}, ${item.description}`;
+      item.tooltip = `${connection.name}: ${addressOf(connection)}, ${item.description}`;
       item.iconPath = driverIcon(this.#extensionUri, connection.driver, connected);
       item.resourceUri = connectionUri(connection);
       return item;

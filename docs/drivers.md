@@ -1,0 +1,69 @@
+# Adding a driver
+
+A driver is one crate for one protocol. It serves one or more products: the databases that speak that protocol, each with its own entry in the connection form. The extension knows none of them by name. It builds the form, the tree and the test connections from what the driver declares.
+
+`crates/rowdeo-postgres` is the model to follow, `crates/rowdeo-clickhouse` the one for a database without row keys.
+
+## What to write
+
+| Where | What |
+|---|---|
+| `crates/rowdeo-<driver>/` | The `Driver`, `Session`, `Execution` and `Canceller` traits, and `PRODUCTS`. Dependencies that only this driver needs go in its own `Cargo.toml`. |
+| `crates/rowdeo-<driver>/tests/` | `rowdeo_testkit::check` once per product, plus tests for its own types and oddities. |
+| `testdata/<driver>/compose.yml` | The real servers. Project name `rowdeo-<driver>`, ports on 127.0.0.1 from the range below, a healthcheck that waits for the test data. A driver for files needs none. |
+| `testdata/<driver>/connections.json` | The connections of the debug window: `driver` (the product id), `name`, `port`, `database`, or `file` relative to this folder. User `rowdeo` and password `rowdeo_dev`, unless the server imposes others: `user` can be set. |
+| `testdata/samples/<driver>.sql` | A few queries to try by hand. |
+| `extension/media/drivers/<product>.svg` and `-off.svg` | The logo, and its grey version. Free sources only, noted in the README of that folder. |
+
+Two lists get one line each: `crates/rowdeo-sidecar/src/drivers.rs` and the dependencies in `crates/rowdeo-sidecar/Cargo.toml`.
+
+Nothing else is shared, so nothing else should change. If the core, the test bench or the extension is in the way, say what is missing and why instead of changing it: other drivers are being written at the same time. The READMEs, `CLAUDE.md` and `package.json` are updated when the driver is merged.
+
+## Rules
+
+- **Say what is true.** `read_only: false` when the server cannot refuse writes for a connection, `tls_port: None` when it cannot do TLS. Never look for writes in the text of a query. A read-only mode that a statement can turn off must be backed by something that statement cannot undo, or it does not count.
+- **Test every product on a real server.** A compatible protocol is not proof: a product is in `PRODUCTS` only if its own server passes `check`. One that cannot is left out, with the reason.
+- **Do not weaken `check`** to let a product through.
+- **Rows come in batches** from the server. Never read a whole result first.
+- **Cancelling stops the query on the server**, not only the wait for it.
+- **Values travel as text**, with every digit. Test the largest integers and decimals, NULL against the empty text, dates out of the usual range, and binary data.
+- **Errors never hold a password**, an address with a password in it included.
+- Prefer a client written in Rust. One that needs a library installed by the user is not acceptable; one that bundles C or C++ is, if there is nothing else. Check its licence, its last release and its version before choosing it.
+
+## Test servers
+
+Docker has about 8 GB here, shared by everyone. Start one product at a time and stop it afterwards:
+
+```bash
+docker compose -f testdata/<driver>/compose.yml up -d --wait <service>
+cargo test -p rowdeo-<driver>
+docker compose -f testdata/<driver>/compose.yml stop <service>
+```
+
+Only touch the containers of your own project.
+
+| Driver | Products | Ports |
+|---|---|---|
+| `postgres` | PostgreSQL, TimescaleDB, YugabyteDB, CockroachDB, Greenplum, QuestDB, RisingWave, PGlite, H2, immudb | 55400-55499 |
+| `mysql` | MySQL, MariaDB, TiDB, SingleStore, Doris, StarRocks | 55500-55599 |
+| `sqlite` | SQLite, libSQL, PocketBase | 55600-55699 |
+| `sqlserver` | SQL Server | 55700-55799 |
+| `duckdb` | DuckDB, DuckLake, Iceberg, CSV, Excel, Parquet, Avro, Arrow | 55800-55899 |
+| `oracle` | Oracle | 55900-55999 |
+| `firebird` | Firebird | 56000-56099 |
+| `exasol` | Exasol | 56100-56199 |
+| `http` | Trino, Hudi (through Trino), Druid, Pinot, InfluxDB | 56200-56299 |
+| `hive` | Hive, Impala | 56300-56399 |
+| `spanner` | Google Spanner | 56400-56499 |
+| `ignite` | Ignite, GridGain | 56500-56599 |
+| `db2` | IBM DB2, Derby | 56600-56699 |
+| `clickhouse` | ClickHouse, Timeplus Proton | 59000-59099 |
+
+This is the plan, not what works today: that is in `PRODUCTS`. The databases that are not SQL come after these. They need a decision first on what a query, a filter and a table are for them.
+
+## Done when
+
+- `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test -p rowdeo-<driver>` pass, with each product started.
+- `npm run check` passes in `extension/`.
+- Each product was opened in VS Code: tree, table tab, query, cancel, and an edit if it can write.
+- The report says what works, what was tested on which version, what was left out and why.

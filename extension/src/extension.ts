@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { Connections } from "./connections.ts";
+import { addressOf, Connections } from "./connections.ts";
 import { errorMessage, openConnectionForm } from "./form.ts";
 import { driverIcon, writableBadge } from "./icons.ts";
 import type { Connection } from "./messages.ts";
@@ -35,7 +35,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   sidecar = started;
   const connections = new Connections(started, context.globalState, context.secrets);
   if (DEV) {
-    await saveTestConnections(connections);
+    await saveTestConnections(connections, vscode.Uri.joinPath(extensionUri, "..", "testdata"));
   }
   const tree = new ConnectionTree(extensionUri, started, connections);
   const results = new ResultsView(extensionUri, started, connections);
@@ -87,7 +87,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         label: connection.name,
         iconPath: driverIcon(extensionUri, connection.driver),
         description: connection.readOnly ? "read-only" : "read-write",
-        detail: `${connection.user}@${connection.host}:${String(connection.port)}`,
+        detail: addressOf(connection),
         connection,
       })),
       { title: "Run this file on" },
@@ -208,20 +208,30 @@ export async function deactivate(): Promise<void> {
   await sidecar?.stop();
 }
 
-/** The databases of docker-compose.yml. */
-async function saveTestConnections(connections: Connections): Promise<void> {
-  const servers = [
-    { driver: "postgres", label: "PostgreSQL", port: 55432, database: "rowdeo" },
-    { driver: "clickhouse", label: "ClickHouse", port: 59000, database: "demo" },
-  ];
+type TestConnection = Pick<Connection, "name" | "driver"> & Partial<Omit<Connection, "id">>;
+
+/** The databases of testdata, which each driver describes in a file of its own. */
+async function saveTestConnections(connections: Connections, testdata: vscode.Uri): Promise<void> {
   const known = new Set(connections.list().map(({ driver }) => driver));
-  for (const { label, ...server } of servers.filter(({ driver }) => !known.has(driver))) {
-    const common = { ...server, host: "127.0.0.1", user: "rowdeo", tls: "disable" } as const;
-    const name = `Docker ${label}`;
-    await connections.save({ ...common, name, readOnly: true }, "rowdeo_dev");
-    await connections.save(
-      { ...common, name: `${name} (writable)`, readOnly: false },
-      "rowdeo_dev",
-    );
+  const products = await connections.products();
+  for (const [folder] of await vscode.workspace.fs.readDirectory(testdata)) {
+    const file = vscode.Uri.joinPath(testdata, folder, "connections.json");
+    const text = await vscode.workspace.fs.readFile(file).then(String, () => "[]");
+    for (const { name, ...server } of JSON.parse(text) as TestConnection[]) {
+      if (known.has(server.driver)) {
+        continue;
+      }
+      if (server.file !== undefined) {
+        server.file = vscode.Uri.joinPath(testdata, folder, server.file).fsPath;
+      }
+      const where = server.file === undefined ? { host: "127.0.0.1", user: "rowdeo" } : {};
+      const common = { host: "", port: 0, user: "", tls: "disable" as const, ...where, ...server };
+      const password = server.file === undefined ? "rowdeo_dev" : "";
+      if (products.find(({ id }) => id === server.driver)?.readOnly) {
+        await connections.save({ ...common, name: `Test ${name}`, readOnly: true }, password);
+      }
+      const writable = `Test ${name} (writable)`;
+      await connections.save({ ...common, name: writable, readOnly: false }, password);
+    }
   }
 }

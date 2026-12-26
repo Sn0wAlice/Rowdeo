@@ -25,6 +25,12 @@ label {
   display: flex;
   gap: 12px;
 }
+.row.file {
+  align-items: end;
+}
+.browse {
+  height: 28px;
+}
 .port {
   flex: 0 0 110px;
 }
@@ -61,8 +67,8 @@ input::placeholder {
   border-left: 3px solid var(--vscode-editorWarning-foreground);
   background: var(--vscode-inputValidation-warningBackground);
 }
-.warning[hidden] {
-  display: none;
+[hidden] {
+  display: none !important;
 }
 .buttons {
   display: flex;

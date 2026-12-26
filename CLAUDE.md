@@ -8,7 +8,8 @@ VS Code extension to browse and query databases: PostgreSQL and ClickHouse now, 
   - `src/`: extension host. `sidecar.ts` talks to the Rust process, `connections.ts` stores connections, `results.ts` runs queries.
   - `webview/`: connection form and results grid. `src/messages.ts` holds the messages both sides exchange.
 - `crates/rowdeo-core`: the `Driver` trait, shared types and errors, the statement splitter. Nothing specific to one database.
-- `crates/rowdeo-<database>`: one crate per driver. Each declares its capabilities; never simulate what a database lacks (ClickHouse has no foreign keys).
+- `crates/rowdeo-<driver>`: one crate per protocol, for one or more databases (`Product`). It declares them with their capabilities, and the extension builds its form from that; never simulate what a database lacks (ClickHouse has no foreign keys).
+- `crates/rowdeo-testkit`: what every database must pass, against a real server.
 - `crates/rowdeo-sidecar`: the process the extension starts. JSON-RPC 2.0 over stdio, one message per line; logs go to stderr only.
 
 The grid asks for each batch (`query`, then `fetch` until done), so the sidecar never holds a whole result. Values travel as text or null: JSON numbers would lose precision. Each run has its own server connection.
@@ -20,7 +21,7 @@ Where there are no rows, the webviews show `webview/empty.ts`: a drawing from `s
 ## Security rules
 
 - Passwords live in `SecretStorage` only: never in settings, logs, process arguments or error messages.
-- Read-only is the default and the server enforces it. Never decide it by reading the SQL.
+- Read-only is the default and the server enforces it. Never decide it by reading the SQL. A database that cannot enforce it says so (`Product::read_only`) and its connections are shown as read-write.
   - PostgreSQL: `default_transaction_read_only`, plus an open read-only transaction.
   - ClickHouse: `readonly = 1`. With 2, `INSERT INTO FUNCTION file(...)` goes through.
 - Write access is explicit, set per connection and visible in the interface.
@@ -32,7 +33,8 @@ Where there are no rows, the webviews show `webview/empty.ts`: a drawing from `s
 ## Ways of working
 
 - Everything is written from scratch. Do not read or copy the code, texts or assets of DBCode.
-- Test drivers against the real databases of `docker-compose.yml`, not mocks.
+- Read `docs/drivers.md` before writing or changing a driver.
+- Test drivers against the real databases of `testdata/<driver>/compose.yml`, not mocks.
 - No stubs or buttons for features that do not exist yet.
 - Interface texts are in English: short and lively where nothing is at stake, plain for errors, warnings and buttons.
 - Brand: white lasso R on `#C8102E`. Sources are in `branding/`; `extension/media/icon.png` is exported from `icon.svg`.

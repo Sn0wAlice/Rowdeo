@@ -13,9 +13,8 @@ async-trait = "0.1.92"
 chrono = { version = "0.4", default-features = false }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 nativeclick = { version = "0.26.11", default-features = false, features = ["bfloat16", "lz4"] }
-rowdeo-clickhouse = { path = "crates/rowdeo-clickhouse" }
 rowdeo-core = { path = "crates/rowdeo-core" }
-rowdeo-postgres = { path = "crates/rowdeo-postgres" }
+rowdeo-testkit = { path = "crates/rowdeo-testkit" }
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 rustls-platform-verifier = "0.7.1"
 serde = { version = "1", features = ["derive"] }

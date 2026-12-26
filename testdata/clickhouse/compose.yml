@@ -1,21 +1,7 @@
 # Local test databases. Throwaway credentials, reachable from this machine only.
-name: rowdeo
+name: rowdeo-clickhouse
 
 services:
-  postgres:
-    image: postgres:17-alpine
-    environment:
-      POSTGRES_USER: rowdeo
-      POSTGRES_PASSWORD: rowdeo_dev
-      POSTGRES_DB: rowdeo
-    ports: ["127.0.0.1:55432:5432"]
-    volumes: ["./testdata/postgres.sql:/docker-entrypoint-initdb.d/init.sql:ro"]
-    healthcheck:
-      # Over TCP: the server used during initialization only listens on its unix socket.
-      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "rowdeo"]
-      interval: 1s
-      retries: 60
-
   clickhouse:
     image: clickhouse/clickhouse-server:26.3
     environment:
@@ -23,7 +9,7 @@ services:
       CLICKHOUSE_PASSWORD: rowdeo_dev
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
     ports: ["127.0.0.1:59000:9000"]
-    volumes: ["./testdata/clickhouse.sql:/docker-entrypoint-initdb.d/init.sql:ro"]
+    volumes: ["./init.sql:/docker-entrypoint-initdb.d/init.sql:ro"]
     ulimits:
       nofile: 262144
     healthcheck:

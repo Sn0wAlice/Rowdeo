@@ -25,7 +25,18 @@ export function openConnectionForm(
 
   panel.webview.onDidReceiveMessage(async (message: FromForm) => {
     if (message.type === "ready") {
-      post({ type: "edit", connection });
+      try {
+        post({ type: "edit", products: await connections.products(), connection });
+      } catch (error) {
+        post({ type: "result", ok: false, message: errorMessage(error) });
+      }
+      return;
+    }
+    if (message.type === "browse") {
+      const [file] = (await vscode.window.showOpenDialog({ title: "Choose the database" })) ?? [];
+      if (file) {
+        post({ type: "file", path: file.fsPath });
+      }
       return;
     }
     try {

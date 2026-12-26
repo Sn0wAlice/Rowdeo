@@ -1,9 +1,9 @@
-//! Against the real server of docker-compose.yml: `docker compose up -d --wait` first.
+//! Against the real server of testdata/postgres/compose.yml, which must be running.
 
 use std::{sync::Arc, time::Duration};
 
 use rowdeo_core::{
-    Batch, Cell, Change, Column, ConnectConfig, Driver, Editing, Error, Execution, NodeKind,
+    Batch, Cell, Change, Column, ConnectConfig, Editing, Error, Execution, NodeKind,
     READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls,
 };
 use rowdeo_postgres::PostgresDriver;
@@ -18,6 +18,7 @@ fn config(read_only: bool) -> ConnectConfig {
         host: "127.0.0.1".into(),
         port: 55432,
         user: "rowdeo".into(),
+        file: None,
         password: Secret::new("rowdeo_dev"),
         database: Some("rowdeo".into()),
         tls: Tls::Disable,
@@ -26,10 +27,9 @@ fn config(read_only: bool) -> ConnectConfig {
 }
 
 async fn connect(read_only: bool) -> Arc<dyn Session> {
-    PostgresDriver
-        .connect(config(read_only))
+    rowdeo_testkit::connect(&PostgresDriver, "postgres", config(read_only))
         .await
-        .expect("the databases of docker-compose.yml must be running")
+        .expect("the databases of testdata/postgres/compose.yml must be running")
 }
 
 /// Runs one statement to its end.
@@ -302,13 +302,19 @@ async fn reads_a_million_rows() {
 async fn connection_errors_are_clear_and_hold_no_secret() {
     let mut wrong = config(true);
     wrong.password = Secret::new("hunter2");
-    let error = PostgresDriver.connect(wrong).await.err().unwrap();
+    let error = rowdeo_testkit::connect(&PostgresDriver, "postgres", wrong)
+        .await
+        .err()
+        .unwrap();
     assert!(!error.to_string().contains("hunter2"));
     assert_eq!(code(error), "28P01");
     // This server has no TLS: falling back to plaintext would leak the password.
     let mut secure = config(true);
     secure.tls = Tls::Verify;
-    let error = PostgresDriver.connect(secure).await.err().unwrap();
+    let error = rowdeo_testkit::connect(&PostgresDriver, "postgres", secure)
+        .await
+        .err()
+        .unwrap();
     assert!(error.to_string().contains("TLS"), "{error}");
 }
 
@@ -337,7 +343,10 @@ async fn untrusted_certificates_are_refused() {
     });
     let mut secure = config(true);
     (secure.host, secure.port, secure.tls) = ("localhost".into(), port, Tls::Verify);
-    let error = PostgresDriver.connect(secure).await.err().unwrap();
+    let error = rowdeo_testkit::connect(&PostgresDriver, "postgres", secure)
+        .await
+        .err()
+        .unwrap();
     assert!(error.to_string().contains("certificate"), "{error}");
     assert!(!accepted.await.unwrap());
 }
@@ -440,7 +449,9 @@ async fn scratch(name: &str, columns: &str) -> (Arc<dyn Session>, Vec<String>) {
         database: Some("postgres".into()),
         ..config(false)
     };
-    let session = PostgresDriver.connect(config).await.unwrap();
+    let session = rowdeo_testkit::connect(&PostgresDriver, "postgres", config)
+        .await
+        .unwrap();
     let mut execution = session.open().await.unwrap();
     let table = format!(r#""edit ""{name}""#);
     for sql in [
@@ -635,4 +646,18 @@ async fn refuses_edits_where_it_must() {
     };
     let error = session.apply(&no_key, &[delete]).await.unwrap_err();
     assert!(matches!(error, Error::Unsupported(_)));
+}
+
+#[tokio::test]
+async fn keeps_the_common_contract() {
+    rowdeo_testkit::check(rowdeo_testkit::Sample {
+        driver: &PostgresDriver,
+        product: "postgres",
+        config: config(false),
+        table: &["rowdeo", "public", "contract"],
+        select: "SELECT id, name FROM contract ORDER BY id",
+        write: "INSERT INTO contract VALUES (5, 'no')",
+        slow: Some("SELECT pg_sleep(30)"),
+    })
+    .await;
 }

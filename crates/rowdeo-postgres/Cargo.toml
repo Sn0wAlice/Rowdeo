@@ -14,6 +14,7 @@ tokio-postgres.workspace = true
 tokio-postgres-rustls.workspace = true
 
 [dev-dependencies]
+rowdeo-testkit.workspace = true
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 rustls.workspace = true
 tokio-rustls.workspace = true

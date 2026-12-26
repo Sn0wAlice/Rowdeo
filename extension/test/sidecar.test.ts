@@ -1,7 +1,8 @@
-// With the real sidecar (`cargo build`) and the PostgreSQL of docker-compose.yml.
+// With the real sidecar (`cargo build`) and the PostgreSQL of testdata/postgres/compose.yml.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { Sidecar } from "../src/sidecar.ts";
@@ -29,7 +30,7 @@ async function connect(sidecar: Sidecar): Promise<string> {
     database: "rowdeo",
     tls: "disable",
   };
-  const params = { driver: "postgres", config };
+  const params = { product: "postgres", config };
   return (await sidecar.request<{ sessionId: string }>("connect", params)).sessionId;
 }
 
@@ -48,6 +49,19 @@ test("runs a query, line separators included", async () => {
   await sidecar.stop();
   assert.equal(crashes(), 0);
   await assert.rejects(sidecar.request("introspect", {}), { kind: "connection" });
+});
+
+test("every database has its logos", async () => {
+  const { sidecar } = start();
+  const products = await sidecar.products();
+  assert.equal(new Set(products.map(({ id }) => id)).size, products.length);
+  for (const { id } of products) {
+    for (const file of [`${id}.svg`, `${id}-off.svg`]) {
+      const svg = readFileSync(new URL(`../media/drivers/${file}`, import.meta.url), "utf8");
+      assert.match(svg, /^<svg /, file);
+    }
+  }
+  await sidecar.stop();
 });
 
 test("reads a table", async () => {
