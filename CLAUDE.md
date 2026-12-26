@@ -30,6 +30,8 @@ Links between tables come from `Session::relations` (`rowdeo-core/src/relations.
 
 `webview/plot.ts` is the chart of both grids, SVG by hand; `webview/chart.ts` holds its logic, and is tested alone. It draws the selection or the loaded rows, never asks the server, and always says which rows (`covers`). Numbers become floats to be drawn only: texts are the server's, and sums come from `webview/exact.ts`. Four colours at most, in an order that colour-blind people can tell apart in every theme.
 
+`.rdeo` documents are Markdown whose `rowdeo` blocks are queries to draw. The text stays in the editor of VS Code, and `src/documents.ts` shows the preview next to it (a custom editor) and runs the blocks, one at a time, only when the user asks. `src/rdeo.ts` reads the blocks and finds the answer of each one; `webview/picture.ts` says what to draw, `webview/calendar.ts` where days go: these three are tested alone. The charts are `createChart` of `plot.ts`, as in the dialog of the grids. marked reads the Markdown in the extension host, and `webview/markdown.ts` turns its tokens into elements: no HTML string ever exists.
+
 Where there are no rows, the webviews show `webview/empty.ts`: a drawing from `scenes.ts`, what happened, and what to do next. The markup of a scene is its final state and `empty.css` animates the way there, so reduced motion loses nothing. While there is no connection, the `rowdeo.welcome` webview replaces the tree.
 
 ## Security rules
@@ -43,6 +45,7 @@ Where there are no rows, the webviews show `webview/empty.ts`: a drawing from `s
   - SQL Server: each statement is opened as a read-only cursor (`sp_cursoropen`), which only accepts one `SELECT`. A login or a transaction cannot be made read-only, and `ApplicationIntent` is only a hint.
   - SQLite: the file is opened read-only, and `VACUUM INTO` is refused while it runs. libSQL cannot enforce it.
   - DuckDB: the file is opened read-only, then external access, extensions and the settings themselves are locked. CSV and Parquet cannot enforce it: `COPY` may write over the file it may read. Rowdeo reads Excel, Avro and Arrow itself (`reader.rs`, `sheets.rs`), so DuckDB has no file at all and the same lock holds.
+- A document may come from anyone. Its blocks run in a read-only session (`Connections.openReadOnly`), even on a read-write connection. Where nothing enforces it, the user confirms each run. The answers are production data: `src/cache.ts` keeps them in the storage of the extension, never in the project.
 - Write access is explicit, set per connection and visible in the interface.
 - Values are bound parameters; the driver escapes identifiers.
 - TLS is verified by default. No silent fallback to plaintext.

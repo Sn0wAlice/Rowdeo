@@ -22,6 +22,7 @@ Rowdeo is in preview. It is not on the Marketplace yet: [build it from source](G
 | [Run queries](Run-Queries) | SQL files, several statements, big results, cancelling. |
 | [Charts](Charts) | Bars, lines, areas, pies and points, from any grid. |
 | [Pivot tables](Pivot-Tables) | Group, cross and add up the rows of any grid, by drag and drop or with the keyboard. |
+| [Documents](Documents) | Markdown files with charts of your own data, in `.rdeo`. |
 | [Copy rows](Copy-Rows) | Select cells, and copy them as CSV, JSON, SQL and more. |
 | [Export rows](Export-Rows) | Write a table or a query to CSV, Excel, JSON, Parquet, SQL or a web page. |
 | [Shortcuts and settings](Shortcuts-and-Settings) | Everything the keyboard does, and the settings. |

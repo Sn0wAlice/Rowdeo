@@ -1,5 +1,7 @@
 // What the extension and its webviews tell each other.
 
+import type { Token } from "marked";
+
 /** A type of database, as its driver describes it (`Product` in rowdeo-core). */
 export interface Product {
   id: string;
@@ -260,3 +262,59 @@ export type FromTable =
   | Focus
   | JsonRequest
   | CopyRequest;
+
+/** What a block of a document can draw. */
+export type Picture =
+  "bars" | "lines" | "areas" | "pie" | "donut" | "points" | "calendar" | "number" | "table";
+
+/** A `rowdeo` block of a document, as it is written. */
+export interface Block {
+  /** The same for the same query on the same connection. */
+  key: string;
+  connection: string;
+  sql: string;
+  title: string;
+  /** Without one, Rowdeo chooses. */
+  chart: Picture | null;
+  /** Names of columns. */
+  x: string | null;
+  y: string | null;
+  order: "largest" | "rows" | null;
+  /** What is wrong in the text of the block. */
+  error: string | null;
+}
+
+/** What a block returned the last time it ran, without its rows. */
+export interface Answer {
+  id: string;
+  connection: string;
+  /** Milliseconds. */
+  at: number;
+  /** False when there were more rows than a document reads. */
+  complete: boolean;
+}
+
+export interface BlockState extends Block {
+  /** Nothing keeps its connection from writing. */
+  writes: boolean;
+  /** Why it cannot run now, whatever its text. */
+  refusal: string | null;
+  running: "now" | "waiting" | null;
+  /** How its last run ended, when it did not give rows. */
+  failure: { cancelled: boolean; message: string } | null;
+  /** `changed`: the query is not the one that gave these rows. */
+  answer: (Answer & { changed: boolean }) | null;
+}
+
+export type ToDocument =
+  /** In `content`, a block is a token of type `rowdeo` with its index in `blocks`. */
+  | { type: "document"; content: Token[]; blocks: BlockState[]; error: string | null }
+  /** Once for each answer, before the first document that refers to it. */
+  | { type: "rows"; id: string; columns: string[]; rows: (string | null)[][] };
+
+/** Blocks go by their key: what runs is what the user was looking at. */
+export type FromDocument =
+  | { type: "ready" }
+  | { type: "run"; keys: string[] }
+  | { type: "cancel"; keys: string[] }
+  | { type: "clear" };

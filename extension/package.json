@@ -71,7 +71,7 @@
     "package": "node scripts/package.ts",
     "build:dev": "cargo build -p rowdeo-sidecar && npm run build:webview && npm run build:extension -- --define:DEV=true --sourcemap",
     "build:extension": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node22 --external:vscode --outfile=dist/extension.js",
-    "build:webview": "esbuild webview/form.ts webview/form.css webview/grid.ts webview/grid.css webview/table.ts webview/table.css webview/welcome.ts webview/welcome.css --bundle --loader:.svg=text --format=iife --target=chrome140 --minify --outdir=dist/webview"
+    "build:webview": "esbuild webview/form.ts webview/form.css webview/grid.ts webview/grid.css webview/table.ts webview/table.css webview/document.ts webview/document.css webview/welcome.ts webview/welcome.css --bundle --loader:.svg=text --format=iife --target=chrome140 --minify --outdir=dist/webview"
   },
   "devDependencies": {
     "@types/node": "22.20.8",
@@ -79,6 +79,7 @@
     "@vscode/codicons": "0.0.46-24",
     "esbuild": "0.28.2",
     "eslint": "10.17.0",
+    "marked": "18.4.4",
     "prettier": "3.10.3",
     "typescript": "6.0.3",
     "typescript-eslint": "8.77.0"
@@ -107,6 +108,23 @@
       {
         "command": "rowdeo.selectConnection",
         "title": "Select Connection for This File",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.previewDocument",
+        "title": "Open Document Preview to the Side",
+        "category": "Rowdeo",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "rowdeo.documentText",
+        "title": "Open Document Text to the Side",
+        "category": "Rowdeo",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "rowdeo.clearDocuments",
+        "title": "Clear the Results of All Documents",
         "category": "Rowdeo"
       },
       {
@@ -168,6 +186,44 @@
         "command": "rowdeo.copyAs",
         "title": "Copy As…",
         "category": "Rowdeo"
+      }
+    ],
+    "languages": [
+      {
+        "id": "rdeo",
+        "aliases": [
+          "Rowdeo Document"
+        ],
+        "extensions": [
+          ".rdeo"
+        ],
+        "icon": {
+          "light": "./media/rdeo.svg",
+          "dark": "./media/rdeo.svg"
+        },
+        "configuration": "./media/rdeo.language.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "rdeo",
+        "scopeName": "text.html.rdeo",
+        "path": "./media/rdeo.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.block.sql": "sql"
+        }
+      }
+    ],
+    "customEditors": [
+      {
+        "viewType": "rowdeo.document",
+        "displayName": "Rowdeo Document Preview",
+        "selector": [
+          {
+            "filenamePattern": "*.rdeo"
+          }
+        ],
+        "priority": "option"
       }
     ],
     "viewsContainers": {
@@ -273,6 +329,18 @@
           "group": "4_refresh@1"
         }
       ],
+      "editor/title": [
+        {
+          "command": "rowdeo.previewDocument",
+          "when": "editorLangId == rdeo && activeEditor == workbench.editors.files.textFileEditor",
+          "group": "navigation@1"
+        },
+        {
+          "command": "rowdeo.documentText",
+          "when": "activeCustomEditorId == rowdeo.document",
+          "group": "navigation@1"
+        }
+      ],
       "editor/title/run": [
         {
           "command": "rowdeo.runQuery",
@@ -286,6 +354,14 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "rowdeo.previewDocument",
+          "when": "editorLangId == rdeo"
+        },
+        {
+          "command": "rowdeo.documentText",
+          "when": "activeCustomEditorId == rowdeo.document"
+        },
         {
           "command": "rowdeo.runQuery",
           "when": "editorLangId == sql"
@@ -345,6 +421,12 @@
       ]
     },
     "keybindings": [
+      {
+        "command": "rowdeo.previewDocument",
+        "key": "ctrl+k v",
+        "mac": "cmd+k v",
+        "when": "editorTextFocus && editorLangId == rdeo"
+      },
       {
         "command": "rowdeo.runQuery",
         "key": "ctrl+alt+enter",

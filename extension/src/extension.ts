@@ -1,7 +1,9 @@
 import * as vscode from "vscode";
+import { AnswerCache } from "./cache.ts";
 import { Completion } from "./completion.ts";
 import { addressOf, Connections } from "./connections.ts";
 import { askSelection } from "./copy.ts";
+import { Documents } from "./documents.ts";
 import { exportQuery, exportTable } from "./export.ts";
 import { openConnectionForm, showError } from "./form.ts";
 import { driverIcon, writableBadge } from "./icons.ts";
@@ -43,6 +45,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const tree = new ConnectionTree(extensionUri, started, connections);
   const results = new ResultsView(extensionUri, started, connections);
   const tables = new TableTabs(extensionUri, started, connections);
+  const cache = new AnswerCache(vscode.Uri.joinPath(context.globalStorageUri, "documents").fsPath);
+  const documents = new Documents({ extensionUri, sidecar: started, connections, cache });
   const status = vscode.window.createStatusBarItem(
     "rowdeo.connection",
     vscode.StatusBarAlignment.Right,
@@ -179,6 +183,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       webviewOptions: { retainContextWhenHidden: true },
     }),
     vscode.window.registerFileDecorationProvider(writableBadge),
+    vscode.window.registerCustomEditorProvider(Documents.id, documents),
     vscode.languages.registerCompletionItemProvider("sql", completion, ...Completion.triggers),
     tree.onDidChangeTreeData(() => {
       completion.forget();
@@ -205,6 +210,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       const uri = vscode.window.activeTextEditor?.document.uri;
       return uri && selectConnection(uri);
     }),
+    command("previewDocument", async (uri?: vscode.Uri) => {
+      const file = uri ?? vscode.window.activeTextEditor?.document.uri;
+      const { Beside } = vscode.ViewColumn;
+      return file && vscode.commands.executeCommand("vscode.openWith", file, Documents.id, Beside);
+    }),
+    command("documentText", async (uri?: vscode.Uri) => {
+      const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+      const file = uri ?? (input instanceof vscode.TabInputCustom ? input.uri : undefined);
+      return file && vscode.window.showTextDocument(file, { viewColumn: vscode.ViewColumn.Beside });
+    }),
+    command("clearDocuments", () => documents.clear()),
     command("cancelQuery", () => results.cancel()),
     command("copyAs", () => {
       askSelection();

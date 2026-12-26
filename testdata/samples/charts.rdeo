@@ -1,0 +1,120 @@
+# Charts in a document
+
+This file is **Markdown**. Its blocks of type `rowdeo` hold a query, and what to draw with the rows it returns. Open the preview from the top right corner of the editor, then run a block, or all of them.
+
+Nothing runs by itself, and the results are not written here.
+
+## Compare
+
+```rowdeo
+connection: Test PostgreSQL
+chart: bars
+title: Best customers
+
+SELECT name, total
+FROM shop.customer_totals
+ORDER BY total DESC
+LIMIT 10
+```
+
+```rowdeo
+connection: Test ClickHouse
+chart: donut
+title: Events by kind
+
+SELECT kind, count() AS events
+FROM demo.events
+GROUP BY kind
+```
+
+```rowdeo
+connection: Test SQLite
+chart: pie
+title: Orders by size
+order: rows
+
+SELECT CASE WHEN amount < 50 THEN 'Small' WHEN amount < 150 THEN 'Medium' ELSE 'Large' END AS size,
+       count(*) AS orders
+FROM orders
+GROUP BY size
+```
+
+## Follow
+
+```rowdeo
+connection: Test MySQL
+chart: lines
+title: Smallest and largest order of each day
+
+SELECT date(created_at) AS day, min(amount) AS smallest, max(amount) AS largest
+FROM shop.orders
+GROUP BY day
+ORDER BY day
+```
+
+```rowdeo
+connection: Test MariaDB
+chart: areas
+title: Sales of each day
+
+SELECT date(created_at) AS day, sum(amount) AS sales
+FROM shop.orders
+GROUP BY day
+ORDER BY day
+```
+
+A calendar has a square for each day. It adds up the rows of a day, or counts them when there is no number.
+
+```rowdeo
+connection: Test PostgreSQL
+chart: calendar
+title: Sales, day by day
+
+SELECT created_at, amount FROM shop.orders
+```
+
+## Look closer
+
+```rowdeo
+connection: Test PostgreSQL
+chart: points
+title: Amount by hour of the day
+x: hour
+y: amount
+
+SELECT id, extract(hour FROM created_at) AS hour, amount FROM shop.orders
+```
+
+```rowdeo
+connection: Test PostgreSQL
+chart: number
+title: Sales
+
+SELECT sum(amount) AS total FROM shop.orders
+```
+
+```rowdeo
+connection: Test SQLite
+chart: table
+title: Last orders
+
+SELECT id, customer_id, amount, created_at
+FROM orders
+ORDER BY created_at DESC, id DESC
+LIMIT 10
+```
+
+## The rest is Markdown
+
+1. Lists, with [links](https://github.com/Sn0wAlice/Rowdeo/wiki/Documents) and `code`.
+2. ~~Pictures~~: a document loads nothing, so ![this one](https://example.com/picture.png) stays a text.
+
+- [x] Tasks
+- [ ] <b>HTML</b> stays a text too
+
+| Chart | Needs |
+| --- | --- |
+| `bars`, `pie`, `donut` | a name and a number |
+| `calendar` | a date |
+
+> The page [Documents](https://github.com/Sn0wAlice/Rowdeo/wiki/Documents) of the wiki has every setting.

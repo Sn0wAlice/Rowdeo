@@ -3,6 +3,8 @@
 !dist/**/*.css
 !media/**/*.svg
 !media/icon.png
+!media/*.json
+!licenses/**
 !bin/**
 !package.json
 !README.md

@@ -1,0 +1,288 @@
+@import "./base.css";
+@import "./empty.css";
+@import "./plot.css";
+
+body {
+  --surface: var(--vscode-editor-background);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+}
+header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 38px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+.status {
+  color: var(--muted);
+}
+.status b {
+  color: var(--vscode-foreground);
+}
+.actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+body > .message {
+  padding: 12px;
+}
+main {
+  position: relative;
+  container-type: size;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+article {
+  box-sizing: border-box;
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 16px 28px 48px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+article > :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.4em 0 0.5em;
+  font-weight: 600;
+  line-height: 1.25;
+}
+h1 {
+  font-size: 1.8em;
+}
+h2 {
+  font-size: 1.4em;
+}
+h3 {
+  font-size: 1.15em;
+}
+:is(h4, h5, h6) {
+  font-size: 1em;
+}
+article > :first-child {
+  margin-top: 0;
+}
+a {
+  color: var(--vscode-textLink-foreground);
+}
+hr {
+  margin: 24px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+blockquote {
+  margin: 1em 0;
+  padding-left: 14px;
+  color: var(--muted);
+  border-left: 2px solid var(--line);
+}
+code,
+pre {
+  font-family: var(--code);
+  font-size: 12px;
+}
+:not(pre) > code {
+  padding: 1px 4px;
+  background: var(--vscode-textCodeBlock-background);
+  border-radius: var(--radius);
+}
+pre {
+  overflow: auto;
+  margin: 1em 0;
+  padding: 10px 12px;
+  background: var(--vscode-textCodeBlock-background);
+  border-radius: var(--radius);
+  line-height: 18px;
+}
+.task {
+  list-style: none;
+}
+.task p {
+  display: inline;
+}
+.task input {
+  width: 13px;
+  height: 13px;
+  margin: 0 6px 0 -19px;
+  vertical-align: -2px;
+}
+.absent,
+.quietly {
+  color: var(--muted);
+}
+
+.wide {
+  overflow: auto;
+}
+.wide:focus-visible {
+  outline-offset: 2px;
+}
+table {
+  border-collapse: collapse;
+}
+th,
+td {
+  padding: 4px 14px 4px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+th {
+  font-weight: 600;
+}
+.right {
+  text-align: right;
+}
+.center {
+  text-align: center;
+}
+
+/* A block: its name and what it runs on, then its drawing. */
+figure {
+  margin: 20px 0;
+  padding: 10px 0 12px;
+  border: solid var(--line);
+  border-width: 1px 0;
+  line-height: 1.4;
+}
+/* One line between two of them. */
+figure + figure {
+  margin-top: -21px;
+}
+figure > .head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-height: 26px;
+}
+.head strong {
+  font-weight: 600;
+}
+.untitled,
+.connection {
+  color: var(--muted);
+}
+.head button {
+  height: 22px;
+  margin-left: auto;
+  padding: 0 10px;
+}
+.mode {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--warning);
+}
+figure > .message {
+  margin-top: 8px;
+}
+figure :is(.quietly, .when, .drawn) {
+  margin: 8px 0 0;
+  color: var(--muted);
+}
+.when {
+  font-variant-numeric: tabular-nums;
+}
+details {
+  margin-top: 6px;
+}
+summary {
+  width: max-content;
+  color: var(--muted);
+  cursor: pointer;
+}
+details pre {
+  max-height: 320px;
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+}
+.big {
+  margin-top: 6px;
+  font-size: 34px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.drawing.table .wide {
+  max-height: 420px;
+  margin-top: 6px;
+}
+.drawing.table table {
+  font-family: var(--code);
+  font-size: 12px;
+}
+.drawing.table th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+}
+.drawing.table td {
+  max-width: 420px;
+  white-space: pre-wrap;
+}
+.null {
+  color: var(--vscode-disabledForeground);
+  font-style: italic;
+}
+
+/* The chart of the grids, in the page rather than in a dialog. */
+.drawing.plotter {
+  --paper: var(--surface);
+  width: auto;
+  height: auto;
+  max-height: none;
+}
+.plotter .drawn {
+  margin: 8px 0 0;
+}
+.plotter .legend {
+  margin: 6px 0 0;
+}
+.plotter .canvas {
+  height: 280px;
+  margin: 8px 0 0;
+}
+.plotter:is(.pie, .donut) .canvas {
+  height: 240px;
+}
+.plotter:is(.bars, .calendar) .canvas {
+  height: auto;
+  max-height: 460px;
+}
+/* One colour, darker with the number. */
+.day {
+  --c: var(--s0);
+}
+.day.l0 {
+  --c: color-mix(in srgb, var(--vscode-foreground) 10%, transparent);
+}
+.day.l1 {
+  --c: color-mix(in srgb, var(--s0) 30%, var(--paper));
+}
+.day.l2 {
+  --c: color-mix(in srgb, var(--s0) 55%, var(--paper));
+}
+.day.l3 {
+  --c: color-mix(in srgb, var(--s0) 78%, var(--paper));
+}
+.calendar .legend {
+  gap: 2px 0;
+}
+.calendar .legend li {
+  gap: 0;
+}
+.calendar .legend li:first-child {
+  flex-direction: row-reverse;
+}
+.cursor .here {
+  fill: none;
+  stroke: var(--vscode-foreground);
+  stroke-width: 2;
+  opacity: 1;
+}

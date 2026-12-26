@@ -1,0 +1,32 @@
+{
+  "scopeName": "text.html.rdeo",
+  "patterns": [{ "include": "#rowdeo" }, { "include": "text.html.markdown" }],
+  "repository": {
+    "rowdeo": {
+      "begin": "^(\\s*)(`{3,}|~{3,})\\s*(rowdeo)(?=\\s|$).*$",
+      "beginCaptures": {
+        "2": { "name": "punctuation.definition.markdown" },
+        "3": { "name": "fenced_code.block.language" }
+      },
+      "end": "^\\s*\\2\\s*$",
+      "endCaptures": { "0": { "name": "punctuation.definition.markdown" } },
+      "name": "markup.fenced_code.block.markdown",
+      "patterns": [
+        {
+          "match": "^\\s*(\\w+)\\s*(:)\\s*(.*)$",
+          "captures": {
+            "1": { "name": "entity.name.tag.yaml" },
+            "2": { "name": "punctuation.separator.key-value.mapping.yaml" },
+            "3": { "name": "string.unquoted.plain.out.yaml" }
+          }
+        },
+        {
+          "begin": "^\\s*$",
+          "end": "(?=^\\s*(`{3,}|~{3,})\\s*$)",
+          "name": "meta.embedded.block.sql",
+          "patterns": [{ "include": "source.sql" }]
+        }
+      ]
+    }
+  }
+}
