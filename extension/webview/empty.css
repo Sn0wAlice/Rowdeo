@@ -1,0 +1,347 @@
+.empty {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: safe center;
+  justify-content: safe center;
+  gap: 10px;
+  overflow: auto;
+  padding: 12px 16px;
+  text-align: center;
+  animation: appear 0.25s ease-out backwards;
+}
+/* A fast answer must not flash a waiting screen. */
+.empty.waiting {
+  animation-delay: 0.3s;
+}
+/* The names of the columns stay visible. */
+.scroller:not([hidden]) ~ .empty {
+  top: 28px;
+}
+.empty .scene {
+  flex: none;
+  width: 176px;
+  overflow: visible;
+}
+.empty h2 {
+  margin: 0;
+  font-size: 1.2em;
+  font-weight: 600;
+}
+.empty p {
+  max-width: 46ch;
+  margin: 6px 0 0;
+  color: var(--vscode-descriptionForeground);
+  line-height: 1.45;
+  text-wrap: balance;
+}
+.empty p:empty,
+.empty .actions:empty {
+  display: none;
+}
+.empty .actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+.empty .actions button {
+  padding: 4px 12px;
+}
+/* The panel is often low: the drawing goes to the side, then away. */
+@container (height < 270px) and (width > 380px) {
+  .empty {
+    flex-direction: row;
+    gap: 24px;
+    text-align: start;
+  }
+  .empty .scene {
+    width: 132px;
+  }
+  .empty .actions {
+    justify-content: start;
+  }
+}
+@container (height < 120px) {
+  .empty .scene,
+  .empty p {
+    display: none;
+  }
+  .empty .words {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 16px;
+  }
+  .empty .actions {
+    margin: 0;
+  }
+}
+
+.scene * {
+  /* The coordinates of the drawing. */
+  transform-box: view-box;
+}
+.scene path,
+.scene ellipse {
+  fill: none;
+}
+.rope {
+  stroke: #c8102e;
+  stroke-width: 6.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.twist {
+  stroke: #fff;
+  stroke-opacity: 0.32;
+  stroke-width: 6.5;
+  stroke-dasharray: 1.2 4.8;
+}
+.thin .rope,
+.thin .twist {
+  stroke-width: 3;
+}
+.knot,
+.badge {
+  fill: #c8102e;
+}
+.scene .shadow {
+  fill: var(--vscode-foreground);
+  opacity: 0.12;
+}
+.dust circle {
+  fill: var(--vscode-foreground);
+  opacity: 0;
+}
+.ground {
+  stroke: var(--vscode-foreground);
+  stroke-linecap: round;
+  stroke-opacity: 0.25;
+  stroke-width: 1.5;
+}
+.card {
+  fill: var(--vscode-editorWidget-background);
+  stroke: var(--vscode-foreground);
+  stroke-opacity: 0.45;
+  stroke-width: 1.5;
+}
+.ink {
+  stroke: var(--vscode-foreground);
+  stroke-linecap: round;
+  stroke-opacity: 0.45;
+  stroke-width: 2.5;
+}
+.fray {
+  stroke: #c8102e;
+  stroke-linecap: round;
+  stroke-width: 2;
+}
+.check {
+  stroke: #fff;
+  stroke-dasharray: 1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 3;
+}
+
+.draw .rope {
+  stroke-dasharray: 1;
+  animation: draw 0.7s ease-in-out backwards;
+}
+.draw .twist {
+  animation: appear 0.4s 1.3s backwards;
+}
+.draw.two .rope {
+  animation-duration: 0.3s;
+  animation-delay: 0.65s;
+}
+.draw.three .rope {
+  animation-duration: 0.35s;
+  animation-delay: 0.95s;
+}
+.spin .twist {
+  animation: slide 0.35s linear infinite;
+}
+.swing {
+  transform-origin: 80px 98px;
+  animation: swing 1.4s ease-in-out infinite alternate;
+}
+.roll {
+  animation: roll 1.8s cubic-bezier(0.2, 0.7, 0.3, 1) backwards;
+}
+.turn {
+  transform-origin: 80px 74px;
+  animation: turn 1.8s cubic-bezier(0.2, 0.7, 0.3, 1) backwards;
+}
+.roll-shadow {
+  animation: roll-shadow 1.8s cubic-bezier(0.2, 0.7, 0.3, 1) backwards;
+}
+.dust circle {
+  animation: dust 0.9s 0.5s ease-out;
+}
+.throw {
+  transform-origin: 4px 74px;
+  animation: throw 0.8s cubic-bezier(0.5, 0, 0.8, 0.6) backwards;
+}
+.escape {
+  animation: escape 0.6s 0.45s cubic-bezier(0.2, 0.8, 0.4, 1.3) backwards;
+}
+.marks {
+  animation: appear 0.2s 0.9s backwards;
+}
+.tighten {
+  transform-origin: 80px 74px;
+  animation: tighten 0.7s cubic-bezier(0.3, 0, 0.3, 1.3) backwards;
+}
+.pop {
+  transform-origin: 80px 27px;
+  animation: pop 0.35s 0.6s cubic-bezier(0.3, 0, 0.4, 1.6) backwards;
+}
+.check {
+  animation: draw 0.25s 0.85s ease-out backwards;
+}
+.left,
+.right {
+  animation: snap-left 0.5s cubic-bezier(0.2, 0.8, 0.3, 1.4) backwards;
+}
+.right {
+  animation-name: snap-right;
+}
+.drop {
+  animation: drop 0.35s cubic-bezier(0.4, 0, 0.6, 1.3) backwards;
+}
+.drop.second {
+  animation-delay: 0.12s;
+}
+.drop.first {
+  animation-delay: 0.24s;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes draw {
+  from {
+    stroke-dashoffset: 1;
+    /* A round cap would show as a dot. */
+    stroke-opacity: 0;
+  }
+  1% {
+    stroke-opacity: 1;
+  }
+}
+@keyframes slide {
+  to {
+    stroke-dashoffset: -6;
+  }
+}
+@keyframes swing {
+  from {
+    transform: rotate(-6deg);
+  }
+  to {
+    transform: rotate(6deg);
+  }
+}
+@keyframes roll {
+  from {
+    transform: translate(-150px, 0);
+  }
+  25% {
+    transform: translate(-75px, -12px);
+  }
+  45% {
+    transform: translate(-32px, 0);
+  }
+  60% {
+    transform: translate(-14px, -4px);
+  }
+  75% {
+    transform: translate(-5px, 0);
+  }
+}
+@keyframes turn {
+  from {
+    transform: rotate(-400deg);
+  }
+}
+@keyframes roll-shadow {
+  from {
+    transform: translate(-150px, 0);
+  }
+}
+@keyframes dust {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    transform: translate(-6px, -10px);
+    opacity: 0;
+  }
+}
+@keyframes throw {
+  from {
+    transform: translate(-30px, -50px) rotate(-40deg);
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+}
+@keyframes escape {
+  from {
+    transform: translate(-62px, 30px) rotate(0);
+  }
+  50% {
+    transform: translate(-20px, -14px);
+  }
+}
+@keyframes tighten {
+  from {
+    transform: translate(0, -50px) scale(1.5);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.35);
+    opacity: 1;
+  }
+}
+@keyframes pop {
+  from {
+    transform: scale(0);
+  }
+}
+@keyframes snap-left {
+  from {
+    transform: translate(19px, 0);
+  }
+}
+@keyframes snap-right {
+  from {
+    transform: translate(-19px, 0);
+  }
+}
+@keyframes drop {
+  from {
+    transform: translate(0, -45px);
+    opacity: 0;
+  }
+}
+
+/* The setting of the system, then the one of VS Code. */
+@media (prefers-reduced-motion: reduce) {
+  .empty,
+  .empty * {
+    animation: none !important;
+  }
+}
+.vscode-reduce-motion .empty,
+.vscode-reduce-motion .empty * {
+  animation: none !important;
+}

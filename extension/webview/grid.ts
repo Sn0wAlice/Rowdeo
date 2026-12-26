@@ -1,4 +1,5 @@
 import type { FromResults, ToResults } from "../src/messages.ts";
+import { createEmpty, type Empty } from "./empty.ts";
 import { Rows } from "./rows.ts";
 import { createViewer, duration, find, plural } from "./viewer.ts";
 
@@ -9,7 +10,7 @@ document.body.innerHTML = `
 <header>
   <span class="mode" hidden></span>
   <select aria-label="Statement" hidden></select>
-  <span class="status" role="status">Run a query to rope in some rows.</span>
+  <span class="status" role="status"></span>
   <span class="actions">
     <button class="more" hidden>Continue</button>
     <button class="stop secondary" hidden>Cancel</button>
@@ -25,6 +26,9 @@ const more = find(".more");
 const stop = find(".stop");
 const errorBox = find(".error");
 const viewer = createViewer(find("main"));
+const showEmpty = createEmpty(find("main"));
+
+const RUN_KEYS = navigator.platform.startsWith("Mac") ? "⌘⌥Enter" : "Ctrl+Alt+Enter";
 
 let statements: Rows[] = [];
 let shown = 0;
@@ -37,7 +41,58 @@ let limit = 0;
 let startedAt = 0;
 let elapsed = 0;
 
+/** What stands in for the rows of the statement on screen, when it has none. */
+function empty(): Empty | undefined {
+  const rows = statements[shown];
+  if (rows?.count) {
+    return undefined;
+  }
+  // A later statement has started, or all are over.
+  if (rows && (state === "done" || shown < statements.length - 1)) {
+    if (rows.columns.length > 0) {
+      return { scene: "tumbleweed", title: "No rows", text: "The query ran, and found nothing." };
+    }
+    // PostgreSQL also counts 0 rows for a SET or a CREATE.
+    return rows.affected
+      ? { scene: "caught", title: `${plural(rows.affected, "row")} affected` }
+      : { scene: "caught", title: "Done", text: "The statement ran, and has no rows to show." };
+  }
+  switch (state) {
+    case "idle":
+      return {
+        scene: "logo",
+        title: "Run a query to rope in some rows",
+        text: `Open a SQL file and press ${RUN_KEYS}. With a selection, only the selection runs.`,
+        actions: [
+          {
+            label: "New Query",
+            run: () => {
+              vscode.postMessage({ type: "newQuery" });
+            },
+          },
+        ],
+      };
+    case "running":
+      return { scene: "twirl", title: "Rounding up your rows…" };
+    case "failed":
+      return {
+        scene: "broken",
+        title: "The query failed",
+        text: "The error is above. Fix the query and run it again.",
+      };
+    case "cancelled":
+      return {
+        scene: "coil",
+        title: "Query cancelled",
+        text: "It was stopped before its first row.",
+      };
+    default:
+      return undefined;
+  }
+}
+
 function showStatus(): void {
+  showEmpty(empty());
   const rows = statements[shown];
   const parts = [connection];
   const time = duration(elapsed);
@@ -163,4 +218,5 @@ setInterval(() => {
   }
 }, 100);
 
+showEmpty(empty());
 vscode.postMessage({ type: "ready" });

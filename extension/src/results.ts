@@ -41,6 +41,8 @@ export class ResultsView implements vscode.WebviewViewProvider {
         this.#ready.resolve(undefined);
       } else if (message.type === "fetch") {
         await this.#fetch();
+      } else if (message.type === "newQuery") {
+        await vscode.commands.executeCommand("rowdeo.newQuery");
       } else {
         await this.cancel();
       }

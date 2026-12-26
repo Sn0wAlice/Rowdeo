@@ -6,6 +6,7 @@ import type { Connection } from "./messages.ts";
 import { ResultsView } from "./results.ts";
 import { Sidecar } from "./sidecar.ts";
 import { TableTabs } from "./table.ts";
+import { welcomeView } from "./welcome.ts";
 import { ConnectionTree, type Element } from "./tree.ts";
 
 /** True in `npm run build:dev` only; the code it guards is left out of the published bundle. */
@@ -70,6 +71,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     status.show();
   };
 
+  const showWelcome = (): void => {
+    const empty = connections.list().length === 0;
+    void vscode.commands.executeCommand("setContext", "rowdeo.empty", empty);
+  };
+
   const selectConnection = async (uri: vscode.Uri): Promise<Connection | undefined> => {
     const list = connections.list();
     if (list.length === 0) {
@@ -106,9 +112,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
   };
 
-  const newQuery = async (connection: Connection): Promise<void> => {
+  /** Without a connection, the first run asks for one. */
+  const newQuery = async (connection?: Connection): Promise<void> => {
     const document = await vscode.workspace.openTextDocument({ language: "sql" });
-    await workspaceState.update(fileKey(document.uri), connection.id);
+    await workspaceState.update(fileKey(document.uri), connection?.id);
     await vscode.window.showTextDocument(document);
     showStatus();
   };
@@ -162,6 +169,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.window.onDidChangeActiveTextEditor(showStatus),
     vscode.workspace.onDidOpenTextDocument(showStatus),
     connections.onDidChange(showStatus),
+    vscode.window.registerWebviewViewProvider("rowdeo.welcome", welcomeView(extensionUri)),
+    connections.onDidChange(showWelcome),
     command("runQuery", runQuery),
     command("selectConnection", async () => {
       const uri = vscode.window.activeTextEditor?.document.uri;
@@ -184,12 +193,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       openConnectionForm(extensionUri, connections, connection);
       return undefined;
     }),
-    onConnection("newQuery", newQuery),
+    command("newQuery", (element?: Element) =>
+      newQuery(element?.type === "connection" ? element.connection : undefined),
+    ),
     onConnection("testConnection", testConnection),
     onConnection("deleteConnection", deleteConnection),
     onConnection("disconnect", (connection) => connections.disconnect(connection.id)),
   );
   showStatus();
+  showWelcome();
 }
 
 export async function deactivate(): Promise<void> {

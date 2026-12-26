@@ -300,8 +300,9 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
     }
     find("aside strong").textContent = rows?.columns[selected.column]?.name ?? "";
     const box = find(".value");
-    box.textContent = text(value);
-    box.classList.toggle("null", value == null);
+    // An empty text would look like a broken panel.
+    box.textContent = value === "" ? "Empty text" : text(value);
+    box.classList.toggle("null", !value);
     aside.hidden = false;
   }
 

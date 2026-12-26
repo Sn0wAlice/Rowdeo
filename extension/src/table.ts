@@ -11,7 +11,7 @@ import type {
   TableRequest,
   ToTable,
 } from "./messages.ts";
-import type { Sidecar } from "./sidecar.ts";
+import { SidecarError, type Sidecar } from "./sidecar.ts";
 import { webviewHtml, webviewRoot } from "./webview.ts";
 
 /** Each page is a query of its own: an open tab holds no lock and no transaction. */
@@ -90,8 +90,10 @@ export class TableTabs {
           post({ type: "editing", id, readOnly, editing });
         }
       } catch (error) {
+        // The tab knows about its own Cancel.
+        const asked = !current() && error instanceof SidecarError && error.kind === "cancelled";
         // Also after the rows: the webview ignores the errors of an older request.
-        if (current() || running === undefined) {
+        if (!asked && (current() || running === undefined)) {
           running = undefined;
           post({ type: "error", id, message: errorMessage(error) });
         }

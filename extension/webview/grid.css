@@ -1,3 +1,5 @@
+@import "./empty.css";
+
 html,
 body {
   height: 100%;
@@ -71,6 +73,8 @@ select {
   background: var(--vscode-inputValidation-errorBackground);
 }
 main {
+  position: relative;
+  container-type: size;
   flex: 1;
   min-height: 0;
   display: flex;

@@ -57,7 +57,13 @@ export type ToResults =
   | { type: "error"; message: string }
   | { type: "cancelled" };
 
-export type FromResults = { type: "ready" } | { type: "fetch" } | { type: "cancel" };
+/** Names of commands. */
+export interface FromWelcome {
+  type: "addConnection";
+}
+
+export type FromResults =
+  { type: "ready" } | { type: "newQuery" } | { type: "fetch" } | { type: "cancel" };
 
 /** Which rows of the table to read; `id` comes back with the answers. */
 export interface TableRequest {

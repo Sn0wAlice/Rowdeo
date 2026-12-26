@@ -35,6 +35,20 @@ const GROUPS: Partial<Record<NodeKind, string>> = {
   materializedView: "Materialized Views",
 };
 
+/** What is missing below an element. A database holds schemas or tables: it depends on the server. */
+function emptyText(parent: Element): string {
+  switch (parent.type === "node" ? parent.node.kind : undefined) {
+    case "database":
+      return "Nothing in this database yet";
+    case "schema":
+      return "No tables or views in this schema yet";
+    case undefined:
+      return "No database to show";
+    default:
+      return "No columns";
+  }
+}
+
 export class ConnectionTree implements vscode.TreeDataProvider<Element> {
   readonly #extensionUri: vscode.Uri;
   readonly #sidecar: Sidecar;
@@ -60,7 +74,7 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
     if (element.type === "message") {
       const item = new vscode.TreeItem(element.text, None);
       item.tooltip = element.text;
-      item.iconPath = new vscode.ThemeIcon(element.failed ? "error" : "info");
+      item.iconPath = new vscode.ThemeIcon(element.failed ? "error" : "circle-slash");
       return item;
     }
     if (element.type === "group") {
@@ -122,7 +136,7 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
         path,
       });
       if (nodes.length === 0) {
-        return [{ type: "message", text: "Empty", failed: false }];
+        return [{ type: "message", text: emptyText(element), failed: false }];
       }
       const children = nodes.map((node) => ({
         type: "node" as const,

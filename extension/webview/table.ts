@@ -1,5 +1,6 @@
 import type { Editing, FromTable, TableRequest, ToTable } from "../src/messages.ts";
 import { Edits, type Value } from "./edits.ts";
+import { createEmpty, type Empty } from "./empty.ts";
 import { Rows } from "./rows.ts";
 import { createViewer, duration, find, number, plural, type Source } from "./viewer.ts";
 
@@ -81,6 +82,8 @@ const viewer = createViewer(find("main"), {
   },
 });
 
+const showEmpty = createEmpty(find("main"));
+
 let rows = new Rows([]);
 let sort: TableRequest["sort"] = null;
 /** The filter of the rows on screen: a half-typed one waits for Apply. */
@@ -89,6 +92,8 @@ let id = 0;
 let loading = false;
 let fresh = false;
 let hasMore = false;
+/** How the last load ended. */
+let outcome: "done" | "failed" | "cancelled" = "done";
 let startedAt = 0;
 let elapsed = 0;
 let matches: number[] | undefined;
@@ -108,13 +113,96 @@ function load(fromStart: boolean, message = ""): void {
   showStatus();
 }
 
-function finish(): void {
+function finish(how: typeof outcome): void {
+  outcome = how;
   loading = false;
   elapsed = performance.now() - startedAt;
   showStatus();
 }
 
+/** What stands in for the rows, when there is none to show. */
+function empty(): Empty | undefined {
+  if (source.count > 0) {
+    return undefined;
+  }
+  const again = {
+    label: "Try Again",
+    run: () => {
+      load(true);
+    },
+  };
+  if (loading) {
+    return { scene: "twirl", title: "Rounding up your rows…" };
+  }
+  if (rows.count > 0) {
+    const clear = {
+      label: "Clear Search",
+      run: () => {
+        search.value = "";
+        search.dispatchEvent(new Event("input"));
+        search.focus();
+      },
+    };
+    const title = "No loaded row matches your search";
+    return hasMore
+      ? {
+          scene: "miss",
+          title,
+          text: `Only the ${number.format(rows.count)} loaded rows were searched. To search the whole table, use WHERE.`,
+          actions: [clear, { label: "Load More", run: loadMore }],
+        }
+      : { scene: "miss", title, actions: [clear] };
+  }
+  if (outcome === "failed") {
+    return {
+      scene: "broken",
+      title: "The rows could not be read",
+      text: "The error is above.",
+      actions: [again],
+    };
+  }
+  if (outcome === "cancelled") {
+    return {
+      scene: "coil",
+      title: "Loading cancelled",
+      text: "It was stopped before the first row.",
+      actions: [again],
+    };
+  }
+  if (applied.trim() !== "") {
+    const clear = {
+      label: "Clear Filter",
+      run: () => {
+        filter.value = "";
+        find<HTMLFormElement>("form").requestSubmit();
+        filter.focus();
+      },
+    };
+    return { scene: "miss", title: "No row matches this filter", actions: [clear] };
+  }
+  return {
+    scene: "tumbleweed",
+    title: "Nothing but tumbleweed",
+    text: "There are no rows here yet.",
+    actions: editing.insert
+      ? [
+          {
+            label: "Add Row",
+            run: () => {
+              button("add").click();
+            },
+          },
+        ]
+      : [],
+  };
+}
+
+function loadMore(): void {
+  load(false);
+}
+
 function showStatus(): void {
+  showEmpty(empty());
   const loaded = `${plural(rows.count, "row")}${hasMore || loading ? " loaded" : ""}`;
   const found =
     matches && `${number.format(matches.length)} of ${number.format(rows.count)} loaded rows match`;
@@ -200,6 +288,7 @@ function edited(): void {
   showError("");
   vscode.postMessage({ type: "pending", count: edits.count });
   showTools();
+  showStatus();
   viewer.draw();
 }
 
@@ -245,6 +334,7 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
         find(".note").textContent =
           editing.key.length === 0 ? "No primary key: rows can only be added." : "";
         showTools();
+        showStatus();
       }
       return;
   }
@@ -282,7 +372,7 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
   if (data.type === "done") {
     hasMore = data.more;
   }
-  finish();
+  finish(data.type === "error" ? "failed" : "done");
   viewer.draw();
 });
 
@@ -298,13 +388,11 @@ find(".refresh").addEventListener("click", () => {
     load(true);
   }
 });
-more.addEventListener("click", () => {
-  load(false);
-});
+more.addEventListener("click", loadMore);
 stop.addEventListener("click", () => {
   vscode.postMessage({ type: "cancel" });
   hasMore = false;
-  finish();
+  finish("cancelled");
 });
 search.addEventListener("input", () => {
   searchRows();

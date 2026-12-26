@@ -48,7 +48,7 @@
     "package": "node scripts/package.ts",
     "build:dev": "cargo build -p rowdeo-sidecar && npm run build:webview && npm run build:extension -- --define:DEV=true --sourcemap",
     "build:extension": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node22 --external:vscode --outfile=dist/extension.js",
-    "build:webview": "esbuild webview/form.ts webview/form.css webview/grid.ts webview/grid.css webview/table.ts webview/table.css --bundle --format=iife --target=chrome140 --minify --outdir=dist/webview"
+    "build:webview": "esbuild webview/form.ts webview/form.css webview/grid.ts webview/grid.css webview/table.ts webview/table.css webview/welcome.ts webview/welcome.css --bundle --format=iife --target=chrome140 --minify --outdir=dist/webview"
   },
   "devDependencies": {
     "@types/node": "22.20.8",
@@ -140,7 +140,14 @@
       "rowdeo": [
         {
           "id": "rowdeo.connections",
-          "name": "Connections"
+          "name": "Connections",
+          "when": "!rowdeo.empty"
+        },
+        {
+          "id": "rowdeo.welcome",
+          "name": "Connections",
+          "type": "webview",
+          "when": "rowdeo.empty"
         }
       ],
       "rowdeo-results": [
@@ -151,17 +158,11 @@
         }
       ]
     },
-    "viewsWelcome": [
-      {
-        "view": "rowdeo.connections",
-        "contents": "Nothing in the pen yet. Add a connection to get started.\n[Add Connection](command:rowdeo.addConnection)"
-      }
-    ],
     "menus": {
       "view/title": [
         {
           "command": "rowdeo.addConnection",
-          "when": "view == rowdeo.connections",
+          "when": "view =~ /^rowdeo\\.(connections|welcome)$/",
           "group": "navigation@1"
         },
         {
@@ -237,10 +238,6 @@
         },
         {
           "command": "rowdeo.disconnect",
-          "when": "false"
-        },
-        {
-          "command": "rowdeo.newQuery",
           "when": "false"
         }
       ]
