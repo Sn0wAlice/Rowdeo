@@ -3,6 +3,7 @@
 mod edit;
 mod file;
 mod introspect;
+mod script;
 mod server;
 mod split;
 mod value;
@@ -10,8 +11,8 @@ mod value;
 use std::{sync::Arc, time::Duration};
 
 use rowdeo_core::{
-    Address, Applied, Capabilities, Change, ConnectConfig, Driver, Editing, Error, Execution, Node,
-    Product, Result, Session, TableQuery, async_trait,
+    Address, Applied, Capabilities, Cell, Change, ConnectConfig, Driver, Editing, Error, Execution,
+    Kind, Node, Product, Result, Session, TableQuery, Target, async_trait,
 };
 use rusqlite::types::Value;
 use tokio::time::timeout;
@@ -74,6 +75,14 @@ impl Driver for SqliteDriver {
 
     fn split<'a>(&self, text: &'a str) -> Vec<&'a str> {
         split::split(text)
+    }
+
+    fn kind(&self, type_name: &str) -> Kind {
+        script::kind(type_name)
+    }
+
+    fn literal(&self, type_name: &str, value: &Cell) -> Result<String> {
+        script::literal(type_name, value)
     }
 
     async fn connect(
@@ -174,6 +183,12 @@ impl Session for SqliteSession {
             statement = statement.replacen('*', &format!("{rowid}, *"), 1);
         }
         Ok((connection, statement))
+    }
+
+    async fn target(&self, path: &[String]) -> Result<Target> {
+        let mut connection = self.connector.connect().await?;
+        let table = introspect::table(&mut *connection, table_name(path)?).await?;
+        Ok(script::target(table))
     }
 
     async fn editing(&self, path: &[String]) -> Result<Editing> {

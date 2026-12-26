@@ -828,3 +828,21 @@ async fn a_failed_change_undoes_the_others() {
     let journal = once(&session, "SELECT message FROM journal").await.unwrap();
     assert_eq!(journal, [row(&[Some("Customer 1 is now Ada")])]);
 }
+
+#[tokio::test]
+async fn copies_every_type_as_sql() {
+    let folder = Folder::new();
+    let session = folder.connect(false).await;
+    for (from, columns) in [
+        (
+            "types",
+            "id INTEGER PRIMARY KEY, i INTEGER, r REAL, n NUMERIC, t TEXT, b BLOB, u",
+        ),
+        // The rows are told apart by their `rowid`.
+        ("no_key", "a INTEGER, b TEXT"),
+    ] {
+        let create = format!("DROP TABLE IF EXISTS copied; CREATE TABLE copied ({columns})");
+        let (from, to) = ([from.to_owned()], ["copied".to_owned()]);
+        rowdeo_testkit::copy_types(&SqliteDriver, session.as_ref(), &from, (&to, &create)).await;
+    }
+}

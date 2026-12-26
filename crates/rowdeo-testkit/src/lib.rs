@@ -6,7 +6,7 @@ use std::{sync::Arc, time::Duration};
 use rowdeo_core::{
     Address, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, Exploration,
     ExploreQuery, NodeKind, Product, READ_ONLY_REFUSAL, Result, Secret, Session, Sort, TableQuery,
-    Values, explore::Scope,
+    Values, explore::Scope, script,
 };
 use tokio::time::timeout;
 
@@ -121,6 +121,7 @@ pub async fn check(sample: Sample<'_>) {
         cancel(session.as_ref(), slow).await;
     }
     edit(session.as_ref(), &path).await;
+    copy(*driver, session.as_ref(), &path, &columns).await;
 }
 
 fn contract() -> Vec<Vec<Cell>> {
@@ -284,6 +285,10 @@ async fn read_only(sample: &Sample<'_>, product: &Product, path: &[String]) {
         other => panic!("a read-only connection could write: {other:?}"),
     }
     assert_eq!(session.editing(path).await.unwrap(), Default::default());
+    // Copying as UPDATE only needs to read.
+    let writing = connect(sample.driver, product.id, sample.config.clone()).await;
+    let target = writing.unwrap().target(path).await.unwrap();
+    assert_eq!(session.target(path).await.unwrap(), target);
     let rows = read(session.as_ref(), all(path)).await.unwrap();
     assert_eq!(rows, contract(), "a refused statement still wrote");
 }
@@ -342,4 +347,113 @@ async fn edit(session: &dyn Session, path: &[String]) {
     let delete = Change::Delete { row: row(hostile) };
     assert_eq!(apply(delete).await.unwrap(), 1);
     assert_eq!(read(session, all(path)).await.unwrap(), contract());
+}
+
+/// The SQL that "Copy As" writes finds, adds and changes the very rows it was made from.
+/// `columns` are those of the table, as a query returns them.
+async fn copy(driver: &dyn Driver, session: &dyn Session, path: &[String], columns: &[Column]) {
+    let target = session.target(path).await.unwrap();
+    let mut execution = session.open().await.unwrap();
+    for index in 0..2 {
+        let (column, rows) = (&columns[index..=index], contract());
+        let values: Vec<_> = rows.iter().map(|row| vec![row[index].clone()]).collect();
+        let list = script::list(driver, column, &values).unwrap();
+        let name = driver.quote(&column[0].name);
+        let sql = format!(
+            "SELECT id, name FROM {} WHERE {name} IN {list} ORDER BY id",
+            target.name
+        );
+        let found = run(&mut execution, &sql).await.unwrap().1;
+        let expected = rows.into_iter().filter(|row| row[index].is_some());
+        assert_eq!(found, expected.collect::<Vec<_>>(), "{sql}");
+    }
+
+    let editing = session.editing(path).await.unwrap();
+    if !editing.insert || editing.key.is_empty() {
+        return;
+    }
+    assert_eq!(target.key, editing.key);
+    let row = |id: &str, name: &str| vec![Some(id.to_owned()), Some(name.to_owned())];
+    let clean = async || {
+        let rows = read(session, all(path)).await.unwrap();
+        for row in rows.into_iter().filter(|row| !contract().contains(row)) {
+            let row = ["id", "name"].map(str::to_owned).into_iter().zip(row);
+            let changes = [Change::Delete { row: row.collect() }];
+            assert_eq!(session.apply(path, &changes).await.unwrap().count, 1);
+        }
+    };
+    // Left by a run that failed halfway.
+    clean().await;
+    let hostile = CONTRACT[2].1.unwrap();
+    let added = [row("101", "a"), row("102", hostile)];
+    let insert = script::insert(driver, &target, columns, &added).unwrap();
+    let changed = [row("101", hostile), row("102", "")];
+    let update = script::update(driver, &target, columns, &changed).unwrap();
+    for (sql, expected) in [(insert, added), (update, changed)] {
+        for statement in driver.split(&sql) {
+            run(&mut execution, statement).await.unwrap();
+        }
+        let rows = read(session, all(path)).await.unwrap();
+        assert_eq!(rows[2..4], expected, "{sql}");
+    }
+    clean().await;
+    assert_eq!(read(session, all(path)).await.unwrap(), contract());
+}
+
+/// Rows of every type go into the table `to` through the SQL that "Copy As" writes, and read the
+/// same there. `create` makes this table, empty.
+pub async fn copy_types(
+    driver: &dyn Driver,
+    session: &dyn Session,
+    from: &[String],
+    (to, create): (&[String], &str),
+) {
+    let mut execution = session.open().await.unwrap();
+    for statement in driver.split(create) {
+        run(&mut execution, statement).await.unwrap();
+    }
+    let table = |path: &[String]| TableQuery {
+        sort: None,
+        ..all(path)
+    };
+    let (mut reading, sql) = session.open_table(&table(from)).await.unwrap();
+    let (columns, mut rows) = run(&mut reading, &sql).await.unwrap();
+    rows.sort();
+    let target = session.target(to).await.unwrap();
+    if !target.ambiguous.is_empty() {
+        assert!(script::insert(driver, &target, &columns, &rows).is_err());
+        for row in &mut rows {
+            for (cell, column) in row.iter_mut().zip(&columns) {
+                if target.ambiguous.contains(&column.name) {
+                    *cell = None;
+                }
+            }
+        }
+        rows.sort();
+    }
+    let mut scripts = vec![(
+        script::insert(driver, &target, &columns, &rows).unwrap(),
+        rows.clone(),
+    )];
+    if let [key] = &target.key[..] {
+        // Each row takes the values of the next one.
+        let key = columns.iter().position(|column| column.name == *key);
+        let mut moved = rows.clone();
+        moved.rotate_left(1);
+        for (row, old) in moved.iter_mut().zip(&rows) {
+            row[key.unwrap()] = old[key.unwrap()].clone();
+        }
+        let update = script::update(driver, &target, &columns, &moved).unwrap();
+        scripts.push((update, moved));
+    }
+    for (sql, mut expected) in scripts {
+        for statement in driver.split(&sql) {
+            let done = run(&mut execution, statement).await;
+            done.unwrap_or_else(|error| panic!("{error}: {statement}"));
+        }
+        let mut found = read(session, table(to)).await.unwrap();
+        found.sort();
+        expected.sort();
+        assert_eq!(found, expected, "{sql}");
+    }
 }

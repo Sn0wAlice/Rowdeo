@@ -5,6 +5,7 @@ mod client;
 mod edit;
 mod execution;
 mod introspect;
+mod script;
 mod split;
 mod value;
 
@@ -12,8 +13,9 @@ use std::{sync::Arc, time::Duration};
 
 use client::{Client, Protocol};
 use rowdeo_core::{
-    Address, Applied, Capabilities, Change, ConnectConfig, Driver, Editing, Error, Execution, Node,
-    Product, READ_ONLY_REFUSAL, Result, Session, Syntax, TableQuery, Tls, async_trait, tls_config,
+    Address, Applied, Capabilities, Cell, Change, ConnectConfig, Driver, Editing, Error, Execution,
+    Kind, Node, Product, READ_ONLY_REFUSAL, Result, Session, Syntax, TableQuery, Target, Tls,
+    async_trait, tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{
@@ -130,6 +132,14 @@ impl Driver for MysqlDriver {
         }
     }
 
+    fn kind(&self, type_name: &str) -> Kind {
+        script::kind(type_name)
+    }
+
+    fn literal(&self, type_name: &str, value: &Cell) -> Result<String> {
+        script::literal(type_name, value)
+    }
+
     async fn connect(
         &self,
         product: &'static Product,
@@ -226,6 +236,11 @@ impl Session for MysqlSession {
             return Err(Error::Unsupported("a filter cannot hold a \";\"".into()));
         }
         Ok((self.execution(client), statement))
+    }
+
+    async fn target(&self, path: &[String]) -> Result<Target> {
+        let (database, table) = table_path(path)?;
+        script::target(&mut *self.browse().await?, database, table).await
     }
 
     async fn editing(&self, path: &[String]) -> Result<Editing> {

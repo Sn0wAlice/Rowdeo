@@ -672,3 +672,17 @@ async fn explores_a_view_by_its_first_rows_and_a_big_table_by_a_sample() {
     assert_eq!(exploration.scope, Scope::First { rows: 1_000_000 });
     assert_eq!(part(&columns[0], "max")[0][0].as_deref(), Some("999999"));
 }
+
+#[tokio::test]
+async fn copies_every_type_as_sql() {
+    let (session, to) = scratch("copied", "AS demo.types").await;
+    let from = ["demo", "types"].map(str::to_owned);
+    rowdeo_testkit::copy_types(&ClickHouseDriver, session.as_ref(), &from, (&to, "")).await;
+    let column = Column {
+        name: "s".into(),
+        type_name: "String".into(),
+    };
+    let raw = [vec![Some(r"a\xFF".to_owned())]];
+    let refused = rowdeo_core::script::list(&ClickHouseDriver, &[column], &raw);
+    assert!(refused.unwrap_err().to_string().contains("raw bytes"));
+}

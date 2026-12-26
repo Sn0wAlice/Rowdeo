@@ -798,3 +798,26 @@ async fn finds_columns_that_move_together() {
         Some("1000000")
     );
 }
+
+#[tokio::test]
+async fn copies_every_type_as_sql() {
+    let session = connect(false).await;
+    let [from, to] =
+        ["types", "copied types"].map(|name| ["rowdeo", "public", name].map(str::to_owned));
+    let create = r#"DROP TABLE IF EXISTS "copied types";
+        CREATE TABLE "copied types" (LIKE types INCLUDING ALL)"#;
+    rowdeo_testkit::copy_types(&PostgresDriver, session.as_ref(), &from, (&to, create)).await;
+
+    // The server fills `twice` itself, and asks for special words to write `id`.
+    let [from, to] =
+        ["copied from", "copied to"].map(|name| ["rowdeo", "public", name].map(str::to_owned));
+    let create = r#"DROP TABLE IF EXISTS "copied from", "copied to";
+        CREATE TABLE "copied from" (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, n real,
+            twice real GENERATED ALWAYS AS (n * 2) STORED);
+        INSERT INTO "copied from" (n) VALUES (0.1), (NULL), ('NaN');
+        CREATE TABLE "copied to" (LIKE "copied from" INCLUDING ALL)"#;
+    rowdeo_testkit::copy_types(&PostgresDriver, session.as_ref(), &from, (&to, create)).await;
+    let mut execution = session.open().await.unwrap();
+    let drop = r#"DROP TABLE "copied types", "copied from", "copied to""#;
+    run(&mut execution, drop).await.unwrap();
+}

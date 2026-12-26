@@ -159,7 +159,7 @@ async fn check_value(connection: &Connection, type_name: &str, value: &Cell) -> 
 }
 
 /// The grid shows a byte that is not UTF-8 as `\xNN`: writing this text would change the value.
-fn has_raw_byte(text: &str) -> bool {
+pub fn has_raw_byte(text: &str) -> bool {
     text.match_indices("\\x").any(|(at, _)| {
         let digits = text.as_bytes().get(at + 2..at + 4);
         digits

@@ -78,6 +78,13 @@ pub struct Field {
     pub unique: bool,
 }
 
+impl Field {
+    /// Nobody else can write it.
+    pub fn is_computed(&self) -> bool {
+        self.automatic && !self.counter
+    }
+}
+
 pub async fn fields(client: &mut Client, database: &str, table: &str) -> Result<Vec<Field>> {
     let sql = "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, EXTRA, COLUMN_DEFAULT IS NOT NULL, COLUMN_KEY
         FROM information_schema.COLUMNS

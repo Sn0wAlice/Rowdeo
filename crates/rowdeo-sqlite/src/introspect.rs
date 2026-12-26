@@ -15,6 +15,8 @@ pub struct Table {
     /// Without a declared key, SQLite's own number for each row, shown as a first column. This is
     /// the name it answers to.
     pub rowid: Option<&'static str>,
+    /// Columns made from the others.
+    pub computed: Vec<String>,
     accepts_rows: bool,
     automatic: Vec<String>,
 }
@@ -116,11 +118,15 @@ pub async fn table(connection: &mut dyn Connection, relation: &str) -> Result<Ta
     let rows = connection.query(COLUMNS, name()).await?;
     let mut key = vec![];
     let mut automatic = vec![];
+    let mut computed = vec![];
     let mut columns = vec![];
     for row in &rows {
         let name = text(&row[0]);
         if let Value::Integer(place @ 1..) = row[4] {
             key.push((place, name.clone()));
+        }
+        if row[5] != Value::Integer(0) {
+            computed.push(name.clone());
         }
         // Generated, or a key with a default.
         if row[5] != Value::Integer(0) || (row[4] != Value::Integer(0) && row[3] != Value::Null) {
@@ -155,6 +161,7 @@ pub async fn table(connection: &mut dyn Connection, relation: &str) -> Result<Ta
         columns,
         key,
         rowid,
+        computed,
         accepts_rows: is_table,
         automatic,
     })
