@@ -42,6 +42,7 @@ From a row, [follow its foreign keys](Follow-Relations) to the rows of other tab
 - Press `Space`, or double-click where cells cannot be edited, to open the value in a side panel.
 - **Row**, or `Shift+Enter`, opens [the whole row on the side](Row-Panel).
 - **Chart** draws the loaded rows, or the selected cells, [as bars, lines and more](Charts).
+- **Pivot** groups and crosses them in a [pivot table](Pivot-Tables).
 - `NULL` is written differently from a text, so it cannot be mistaken for one.
 
 Values are shown as the server writes them, with every digit: large integers and decimals are never rounded.

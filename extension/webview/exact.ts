@@ -29,6 +29,28 @@ export function add(a: Exact, b: Exact): Exact {
   return { digits: at(a) + at(b), scale };
 }
 
+/** Which of two is the largest, as `sort` wants it. */
+export function compare(a: Exact, b: Exact): number {
+  const { digits } = add(a, { digits: -b.digits, scale: b.scale });
+  return digits > 0n ? 1 : digits < 0n ? -1 : 0;
+}
+
+/** Rounded to six decimals more than what is divided, without the zeros at the end. */
+export function divide({ digits, scale }: Exact, by: number): Exact {
+  const [top, bottom] = [digits * 10n ** 6n * 2n, BigInt(by) * 2n];
+  const half = BigInt(digits < 0n ? -by : by);
+  return trim({ digits: (top + half) / bottom, scale: scale + 6 });
+}
+
+/** The same number, always written in the same way. */
+export function trim({ digits, scale }: Exact): Exact {
+  while (scale > 0 && digits % 10n === 0n) {
+    digits /= 10n;
+    scale--;
+  }
+  return { digits, scale };
+}
+
 /** As many decimals as the most precise of what was added. */
 export function write({ digits, scale }: Exact): string {
   const text = String(digits < 0n ? -digits : digits).padStart(scale + 1, "0");
