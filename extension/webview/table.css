@@ -1,4 +1,5 @@
 @import "./grid.css";
+@import "./explore.css";
 
 body {
   --surface: var(--vscode-editor-background);

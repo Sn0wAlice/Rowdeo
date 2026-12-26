@@ -15,6 +15,7 @@ Rowdeo is in preview. It is not on the Marketplace yet: [build it from source](G
 | [Getting started](Getting-Started) | Install, first connection, first query. |
 | [Connections](Connections) | Every field of the form, read-only and read-write, passwords. |
 | [Browse tables](Browse-Tables) | The tree, the table tab, filters, sorting and search. |
+| [Explore a table](Explore-Tables) | A table as a dashboard: totals, charts, and filters in a click. |
 | [Edit rows](Edit-Rows) | Change, add and delete rows, and review the SQL before it runs. |
 | [Run queries](Run-Queries) | SQL files, several statements, big results, cancelling. |
 | [Shortcuts and settings](Shortcuts-and-Settings) | Everything the keyboard does, and the settings. |

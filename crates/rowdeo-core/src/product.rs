@@ -46,6 +46,8 @@ pub struct Capabilities {
     pub explain: bool,
     pub locks: bool,
     pub replication: bool,
+    /// `Session::explore` works.
+    pub explore: bool,
 }
 
 impl Product {

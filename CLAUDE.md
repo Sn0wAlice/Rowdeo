@@ -16,6 +16,8 @@ The grid asks for each batch (`query`, then `fetch` until done), so the sidecar 
 
 Edits in the table tab wait in the webview (`webview/edits.ts`) until the user has reviewed the SQL (`preview`), then `apply` runs the same changes with bound values. The driver finds the key itself, and refuses to write over a row that changed since it was read. ClickHouse silently alters values that do not fit (300 becomes 44 in a UInt8): its driver checks each one on the server first.
 
+The Explore view of the table tab (`webview/explore.ts`) draws what `explore` returns: the driver writes one statement per column, `rowdeo-core/src/explore.rs` says what they return, and they run like any query. `Scope` says which rows were read, and the page always shows it. `webview/stats.ts` turns the answers into words, and is tested alone.
+
 Where there are no rows, the webviews show `webview/empty.ts`: a drawing from `scenes.ts`, what happened, and what to do next. The markup of a scene is its final state and `empty.css` animates the way there, so reduced motion loses nothing. While there is no connection, the `rowdeo.welcome` webview replaces the tree.
 
 ## Security rules

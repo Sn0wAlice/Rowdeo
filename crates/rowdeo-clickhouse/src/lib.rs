@@ -2,6 +2,7 @@
 
 mod edit;
 mod execution;
+mod explore;
 mod introspect;
 mod text;
 
@@ -15,8 +16,8 @@ use futures_util::StreamExt;
 use nativeclick::{Client, ClientOptions, NativeclickError, block::Block};
 use rowdeo_core::{
     Address, Applied, Capabilities, Change, ConnectConfig, Dialect, Driver, Editing, Error,
-    Execution, Node, Product, READ_ONLY_REFUSAL, Result, Session, TableQuery, Tls, async_trait,
-    split_statements, tls_config,
+    Execution, Exploration, ExploreQuery, Node, Product, READ_ONLY_REFUSAL, Result, Session,
+    TableQuery, Tls, async_trait, split_statements, tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{net::TcpStream, sync::Mutex, time::timeout};
@@ -51,6 +52,7 @@ const PRODUCTS: &[Product] = &[Product {
         explain: true,
         locks: false,
         replication: true,
+        explore: true,
     },
 }];
 
@@ -137,6 +139,13 @@ impl Session for ClickHouseSession {
         let table = format!("{}.{}", quote(database), quote(table));
         let statement = query.select(&table, &key, quote);
         Ok((self.open().await?, statement))
+    }
+
+    async fn explore(&self, query: &ExploreQuery) -> Result<(Box<dyn Execution>, Exploration)> {
+        let (database, table) = table_path(&query.path)?;
+        let browsing = self.browse().await?;
+        let exploration = explore::plan(&browsing.client, database, table, query).await?;
+        Ok((self.open().await?, exploration))
     }
 
     async fn editing(&self, path: &[String]) -> Result<Editing> {

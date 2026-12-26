@@ -34,6 +34,7 @@ const MYSQL: Product = Product {
         explain: true,
         locks: true,
         replication: true,
+        explore: false,
     },
 };
 
@@ -66,6 +67,7 @@ const PRODUCTS: &[Product] = &[
             explain: true,
             locks: true,
             replication: false,
+            explore: false,
         },
     },
     // Accepts `transaction_read_only`, and ignores it.
@@ -80,6 +82,7 @@ const PRODUCTS: &[Product] = &[
             explain: true,
             locks: false,
             replication: true,
+            explore: false,
         },
     },
     DORIS,
@@ -102,6 +105,7 @@ const DORIS: Product = Product {
         explain: true,
         locks: false,
         replication: false,
+        explore: false,
     },
 };
 

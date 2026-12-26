@@ -2,14 +2,16 @@
 
 mod edit;
 mod execution;
+mod explore;
 mod introspect;
 mod products;
 
 use std::{collections::HashMap, error::Error as _, sync::Arc, time::Duration};
 
 use rowdeo_core::{
-    Applied, Change, ConnectConfig, Dialect, Driver, Editing, Error, Execution, Node, Product,
-    READ_ONLY_REFUSAL, Result, Session, TableQuery, Tls, async_trait, split_statements, tls_config,
+    Applied, Change, ConnectConfig, Dialect, Driver, Editing, Error, Execution, Exploration,
+    ExploreQuery, Node, Product, READ_ONLY_REFUSAL, Result, Session, TableQuery, Tls, async_trait,
+    explore::Scope, split_statements, tls_config,
 };
 use tokio::{sync::Mutex, task::JoinHandle, time::timeout};
 use tokio_postgres::{CancelToken, Client, Config, NoTls, SimpleQueryMessage, config::SslMode};
@@ -173,6 +175,22 @@ impl Session for PostgresSession {
         }
         let execution = execution::PostgresExecution::new(connection, self.connector.clone());
         Ok((Box::new(execution), statement))
+    }
+
+    async fn explore(&self, query: &ExploreQuery) -> Result<(Box<dyn Execution>, Exploration)> {
+        let [database, schema, relation] = table_path(&query.path)?;
+        let browsing = self.browse(database).await?;
+        let exploration = explore::plan(&browsing.client, schema, relation, query).await?;
+        let connection = self.connector.connect(Some(database)).await?;
+        if let Some(settings) = self.connector.flavor.storage_order
+            && matches!(exploration.scope, Scope::First { .. })
+        {
+            // So that every statement reads the same first rows.
+            let set = connection.client.batch_execute(settings).await;
+            set.map_err(error)?;
+        }
+        let execution = execution::PostgresExecution::new(connection, self.connector.clone());
+        Ok((Box::new(execution), exploration))
     }
 
     async fn editing(&self, path: &[String]) -> Result<Editing> {

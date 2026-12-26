@@ -15,11 +15,11 @@ interface Node {
 
 export type Element =
   | { type: "connection"; connection: Connection }
-  | { type: "node"; connection: Connection; path: string[]; node: Node }
+  | { type: "node"; connection: Connection; path: string[]; node: Node; canExplore: boolean }
   | { type: "group"; label: string; children: Element[] }
   | { type: "message"; text: string; failed: boolean };
 
-const ICONS: Record<NodeKind, string> = {
+export const ICONS: Record<NodeKind, string> = {
   database: "database",
   schema: "symbol-namespace",
   table: "table",
@@ -105,7 +105,8 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
     }
     const { node } = element;
     const item = new vscode.TreeItem(node.name, node.kind === "column" ? None : Collapsed);
-    item.contextValue = node.kind;
+    const canExplore = element.canExplore && node.kind in GROUPS;
+    item.contextValue = canExplore ? `${node.kind}:explore` : node.kind;
     item.iconPath = new vscode.ThemeIcon(ICONS[node.kind]);
     if (node.detail !== null) {
       item.description = node.detail;
@@ -144,11 +145,15 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
       if (nodes.length === 0) {
         return [{ type: "message", text: emptyText(element), failed: false }];
       }
+      const products = await this.#sidecar.products();
+      const product = products.find(({ id }) => id === connection.driver);
+      const canExplore = product?.capabilities.explore ?? false;
       const children = nodes.map((node) => ({
         type: "node" as const,
         connection,
         path: [...path, node.name],
         node,
+        canExplore,
       }));
       if (!nodes.some(({ kind }) => kind in GROUPS)) {
         return children;

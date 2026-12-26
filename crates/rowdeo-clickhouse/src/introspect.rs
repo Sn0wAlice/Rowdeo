@@ -86,6 +86,46 @@ pub async fn columns(client: &Client, database: &str, table: &str) -> Result<Vec
     .await
 }
 
+/// Names and types of the columns a query can read.
+pub async fn readable_columns(
+    client: &Client,
+    database: &str,
+    table: &str,
+) -> Result<Vec<(String, String)>> {
+    let options = QueryOptions::new()
+        .param_string("database", database)
+        .param_string("table", table);
+    let sql = "SELECT name, type FROM system.columns
+        WHERE database = {database:String} AND table = {table:String}
+            AND default_kind != 'EPHEMERAL' ORDER BY position";
+    text_pairs(&client.with_options(options), sql).await
+}
+
+/// What the server knows of a table without reading it.
+pub struct Size {
+    pub rows: Option<u64>,
+    pub bytes: Option<u64>,
+    /// It can pick rows at random.
+    pub sampled: bool,
+}
+
+pub async fn size(client: &Client, database: &str, table: &str) -> Result<Size> {
+    let options = QueryOptions::new()
+        .param_string("database", database)
+        .param_string("table", table);
+    let sql = "SELECT concat(ifNull(toString(total_rows), '?'), ' ',
+            ifNull(toString(total_bytes), '?')), sampling_key FROM system.tables
+        WHERE database = {database:String} AND name = {table:String}";
+    let mut found = text_pairs(&client.with_options(options), sql).await?;
+    let (numbers, key) = found.pop().unwrap_or_default();
+    let mut numbers = numbers.split(' ').map(|number| number.parse().ok());
+    Ok(Size {
+        rows: numbers.next().flatten(),
+        bytes: numbers.next().flatten(),
+        sampled: !key.is_empty(),
+    })
+}
+
 /// `sql` returns a name, then a text that tells the kind and the detail.
 async fn nodes(
     client: &Client,

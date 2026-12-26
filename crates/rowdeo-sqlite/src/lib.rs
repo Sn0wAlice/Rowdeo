@@ -23,6 +23,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     explain: true,
     locks: false,
     replication: false,
+    explore: false,
 };
 
 const POCKETBASE: &str = "pocketbase";

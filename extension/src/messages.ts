@@ -10,6 +10,7 @@ export interface Product {
   /** Otherwise nothing can keep the connection from writing. */
   readOnly: boolean;
   hint: string | null;
+  capabilities: { explore: boolean };
 }
 
 export interface Connection {
@@ -108,7 +109,32 @@ export interface Editing {
   automatic: string[];
 }
 
+/** Which rows the dashboard counts. `whole`: all of them, however many. */
+export interface ExploreRequest {
+  id: number;
+  filter: string;
+  whole: boolean;
+}
+
+/** Answer of the sidecar to `explore` (`Exploration` in rowdeo-core). */
+export interface Exploration {
+  scope: { type: "whole" } | { type: "sample" | "first"; rows: number };
+  /** Rows of the table without the filter, as the server estimates them. */
+  total: number | null;
+  columns: { name: string; typeName: string; measure: "number" | "time" | "value" | "other" }[];
+}
+
+/** `part`, `value`, `upper`, `count` and `filter`: rowdeo-core describes them. */
+export type Part = [string, string | null, string | null, string | null, string | null];
+
+export type TableView = "rows" | "explore";
+
 export type ToTable =
+  /** First message, and again when the user asks for another view from the tree. */
+  | { type: "open"; canExplore: boolean; view: TableView }
+  | { type: "exploring"; id: number; exploration: Exploration }
+  /** What was found in the column at `index`, or in the whole table after the last one. */
+  | { type: "explored"; id: number; index: number; parts: Part[] }
   | { type: "rows"; id: number; columns: Column[] | null; rows: string; count: number }
   /** `more`: the table may have rows after these. */
   | { type: "done"; id: number; more: boolean }
@@ -121,6 +147,8 @@ export type ToTable =
   | { type: "refused"; message: string };
 
 export type FromTable =
+  | { type: "ready" }
+  | ({ type: "explore" } & ExploreRequest)
   | ({ type: "load" } & TableRequest)
   | { type: "cancel" }
   | { type: "pending"; count: number }

@@ -25,6 +25,7 @@ pub const PRODUCTS: &[Product] = &[
             explain: true,
             locks: true,
             replication: true,
+            explore: true,
         },
     },
     Product {
@@ -38,6 +39,7 @@ pub const PRODUCTS: &[Product] = &[
             explain: true,
             locks: true,
             replication: true,
+            explore: false,
         },
     },
     Product {
@@ -52,6 +54,7 @@ pub const PRODUCTS: &[Product] = &[
             // `pg_locks` is there, and always empty.
             locks: false,
             replication: false,
+            explore: false,
         },
     },
     Product {
@@ -65,6 +68,7 @@ pub const PRODUCTS: &[Product] = &[
             explain: true,
             locks: true,
             replication: true,
+            explore: false,
         },
     },
     Product {
@@ -79,6 +83,7 @@ pub const PRODUCTS: &[Product] = &[
             explain: true,
             locks: true,
             replication: true,
+            explore: false,
         },
     },
     Product {
@@ -93,6 +98,7 @@ pub const PRODUCTS: &[Product] = &[
             explain: true,
             locks: false,
             replication: false,
+            explore: false,
         },
     },
     Product {
@@ -109,6 +115,7 @@ pub const PRODUCTS: &[Product] = &[
             explain: true,
             locks: false,
             replication: false,
+            explore: false,
         },
     },
     Product {
@@ -123,6 +130,7 @@ pub const PRODUCTS: &[Product] = &[
             explain: true,
             locks: true,
             replication: false,
+            explore: false,
         },
     },
 ];

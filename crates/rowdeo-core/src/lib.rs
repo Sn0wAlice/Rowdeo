@@ -1,6 +1,7 @@
 //! Shared types, errors and the `Driver` trait. No database-specific code here.
 
 mod edit;
+pub mod explore;
 mod product;
 mod split;
 mod table;
@@ -10,6 +11,7 @@ use std::{fmt, sync::Arc};
 
 pub use async_trait::async_trait;
 pub use edit::{Applied, Change, Editing, Values, value_of};
+pub use explore::{Exploration, ExploreQuery};
 pub use product::{Address, Capabilities, Product};
 use serde::{Deserialize, Serialize};
 pub use split::{Dialect, split_statements};
@@ -181,6 +183,13 @@ pub trait Session: Send + Sync {
     async fn open(&self) -> Result<Box<dyn Execution>>;
     /// Opens a connection where the table is, with the statement that reads it.
     async fn open_table(&self, query: &TableQuery) -> Result<(Box<dyn Execution>, String)>;
+    /// Opens a connection where the table is, with the statements of its dashboard. Only for the
+    /// products that have `Capabilities::explore`.
+    async fn explore(&self, _query: &ExploreQuery) -> Result<(Box<dyn Execution>, Exploration)> {
+        Err(Error::Unsupported(
+            "this database cannot be explored".into(),
+        ))
+    }
     /// What the table at `path` accepts.
     async fn editing(&self, path: &[String]) -> Result<Editing>;
     /// The SQL that `apply` would run, for the user to review. Writes nothing.

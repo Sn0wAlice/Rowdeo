@@ -1,6 +1,7 @@
-import type { Editing, FromTable, TableRequest, ToTable } from "../src/messages.ts";
+import type { Editing, FromTable, TableRequest, TableView, ToTable } from "../src/messages.ts";
 import { Edits, type Value } from "./edits.ts";
 import { createEmpty, type Empty } from "./empty.ts";
+import { createDashboard } from "./explore.ts";
 import { Rows } from "./rows.ts";
 import { find, icon, showFacts, showMessage } from "./ui.ts";
 import { createViewer, duration, number, plural, type Source } from "./viewer.ts";
@@ -17,6 +18,10 @@ const tool = (name: string, look: Parameters<typeof icon>[0], label: string, key
 document.body.innerHTML = `
 <header>
   ${tool("refresh", "refresh", "Refresh")}
+  <span class="views" role="group" aria-label="View" hidden>
+    <button class="show-rows quiet" aria-pressed="true">Rows</button>
+    <button class="show-explore quiet" aria-pressed="false">Explore</button>
+  </span>
   <form class="field">
     <label>WHERE <input class="filter" spellcheck="false" placeholder="amount > 100 AND name LIKE 'A%'"></label>
     <button class="apply quiet">Apply</button>
@@ -97,6 +102,16 @@ const viewer = createViewer(find("main"), {
   },
 });
 
+const dashboard = createDashboard(find("main"), {
+  onFilter: filterBy,
+  onClear: () => {
+    filterBy("");
+  },
+  onWhole: () => {
+    whole = true;
+    explore();
+  },
+});
 const showEmpty = createEmpty(find("main"));
 
 let rows = new Rows([]);
@@ -104,13 +119,23 @@ let sort: TableRequest["sort"] = null;
 /** The filter of the rows on screen: a half-typed one waits for Apply. */
 let applied = "";
 let id = 0;
+let view: TableView = "rows";
+/** The views whose numbers are not those of the filter, or were never read. */
+const stale = new Set<TableView>(["rows", "explore"]);
+/** The request that read the first rows on screen. */
+let firstId = 0;
+/** The dashboard counts every row, even of a big table. */
+let whole = false;
 let loading = false;
 let fresh = false;
 let hasMore = false;
-/** How the last load ended. */
-let outcome: "done" | "failed" | "cancelled" = "done";
+/** How the last request of each view ended, and in how long. */
+type Outcome = "done" | "failed" | "cancelled";
+const ended: Record<TableView, { outcome: Outcome; elapsed: number }> = {
+  rows: { outcome: "done", elapsed: 0 },
+  explore: { outcome: "done", elapsed: 0 },
+};
 let startedAt = 0;
-let elapsed = 0;
 let matches: number[] | undefined;
 let editing: Editing = { insert: false, key: [], automatic: [] };
 const edits = new Edits((index) => rows.get(index));
@@ -124,19 +149,89 @@ function load(fromStart: boolean, message = ""): void {
   startedAt = performance.now();
   showError(message);
   const offset = fromStart ? 0 : rows.count;
-  vscode.postMessage({ type: "load", id: ++id, filter: applied, sort, offset });
+  id++;
+  if (fromStart) {
+    firstId = id;
+  }
+  stale.delete("rows");
+  vscode.postMessage({ type: "load", id, filter: applied, sort, offset });
   showStatus();
 }
 
-function finish(how: typeof outcome): void {
-  outcome = how;
+function explore(): void {
+  loading = true;
+  startedAt = performance.now();
+  showError("");
+  stale.delete("explore");
+  dashboard.wait();
+  vscode.postMessage({ type: "explore", id: ++id, filter: applied, whole });
+  showStatus();
+}
+
+/** Reads again what is on screen. The other view waits until it is shown. */
+function reload(): void {
+  stale.add("rows").add("explore");
+  if (view === "rows") {
+    load(true);
+  } else {
+    explore();
+  }
+}
+
+function show(next: TableView): void {
+  if (view === next && !stale.has(next)) {
+    return;
+  }
+  if (loading) {
+    // One request at a time: what was being read is read again later.
+    vscode.postMessage({ type: "cancel" });
+    id++;
+    loading = false;
+    if (view === "explore" || fresh) {
+      stale.add(view);
+    } else {
+      hasMore = true;
+    }
+  }
+  view = next;
+  document.body.classList.toggle("exploring", view === "explore");
+  button("show-rows").ariaPressed = String(view === "rows");
+  button("show-explore").ariaPressed = String(view === "explore");
+  if (!stale.has(view)) {
+    showError("");
+    showStatus();
+    viewer.draw();
+  } else if (view === "explore") {
+    explore();
+  } else {
+    load(true);
+  }
+}
+
+/** From the dashboard: the condition goes where the user can read and change it. */
+function filterBy(sql: string): void {
+  if (!hasUnsaved()) {
+    filter.value = sql;
+    applied = sql;
+    showFilter();
+    reload();
+  }
+}
+
+function finish(outcome: Outcome): void {
   loading = false;
-  elapsed = performance.now() - startedAt;
+  ended[view] = { outcome, elapsed: performance.now() - startedAt };
+  if (view === "explore") {
+    dashboard.finish();
+  }
   showStatus();
 }
 
 /** What stands in for the rows, when there is none to show. */
 function empty(): Empty | undefined {
+  if (view === "explore") {
+    return emptyDashboard();
+  }
   if (source.count > 0) {
     return undefined;
   }
@@ -146,6 +241,7 @@ function empty(): Empty | undefined {
       load(true);
     },
   };
+  const { outcome } = ended.rows;
   if (loading) {
     return { scene: "twirl", title: "Rounding up your rows…" };
   }
@@ -212,6 +308,51 @@ function empty(): Empty | undefined {
   };
 }
 
+function emptyDashboard(): Empty | undefined {
+  const again = { label: "Try Again", run: explore };
+  const { outcome } = ended.explore;
+  if (loading) {
+    return dashboard.columns === 0 ? { scene: "twirl", title: "Sizing up your table…" } : undefined;
+  }
+  if (outcome === "failed" && dashboard.known === 0) {
+    return {
+      scene: "broken",
+      title: "The table could not be explored",
+      text: "The error is above.",
+      actions: [again],
+    };
+  }
+  if (outcome === "cancelled" && dashboard.known === 0) {
+    const text = "It was stopped before the first column.";
+    return { scene: "coil", title: "Exploring cancelled", text, actions: [again] };
+  }
+  if (dashboard.rows !== 0) {
+    return undefined;
+  }
+  if (applied.trim() === "") {
+    const text = "There are no rows to explore yet.";
+    return { scene: "tumbleweed", title: "Nothing but tumbleweed", text };
+  }
+  const clear = {
+    label: "Clear Filter",
+    run: () => {
+      filterBy("");
+    },
+  };
+  if (!dashboard.partial) {
+    return { scene: "miss", title: "No row matches this filter", actions: [clear] };
+  }
+  const all = {
+    label: "Read All Rows",
+    run: () => {
+      whole = true;
+      explore();
+    },
+  };
+  const text = "Only a sample of the table was read. Reading all of it may take a while.";
+  return { scene: "miss", title: "No row of the sample matches", text, actions: [all, clear] };
+}
+
 /** Says that the typed filter is not the one of the rows on screen. */
 function showFilter(): void {
   button("apply").classList.toggle("waiting", filter.value !== applied);
@@ -223,12 +364,20 @@ function loadMore(): void {
 
 function showStatus(): void {
   showEmpty(empty());
+  document.body.classList.toggle("working", loading);
+  stop.hidden = !loading;
+  if (view === "explore") {
+    more.hidden = true;
+    const { known, columns } = dashboard;
+    const progress = loading || known < columns ? `${String(known)} of ` : "";
+    const read = `${progress}${plural(columns, "column")}${loading ? "" : " explored"}`;
+    showFacts(status, read, loading ? "Counting…" : duration(ended[view].elapsed));
+    return;
+  }
   const loaded = `${plural(rows.count, "row")}${hasMore || loading ? " loaded" : ""}`;
   const found =
     matches && `${number.format(matches.length)} of ${number.format(rows.count)} loaded rows match`;
-  showFacts(status, found ?? loaded, loading ? "Loading…" : duration(elapsed));
-  document.body.classList.toggle("working", loading);
-  stop.hidden = !loading;
+  showFacts(status, found ?? loaded, loading ? "Loading…" : duration(ended[view].elapsed));
   more.hidden = !hasMore || loading;
 }
 
@@ -335,6 +484,10 @@ function onSelected(name: string, action: (id: number, column: number) => void):
 
 window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
   switch (data.type) {
+    case "open":
+      find(".views").hidden = !data.canExplore;
+      show(data.canExplore ? data.view : "rows");
+      return;
     case "review":
       find("#review-title").textContent = `Review ${plural(edits.count, "Change")}`;
       find(".sql").textContent = data.sql;
@@ -354,7 +507,7 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
       showError(data.message);
       return;
     case "editing":
-      if (data.id === id) {
+      if (data.id === firstId) {
         ({ editing } = data);
         find(".tools").hidden = !editing.insert && editing.key.length === 0;
         find(".note").textContent =
@@ -371,6 +524,16 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
     showError(data.message);
   }
   if (!loading) {
+    return;
+  }
+  if (data.type === "exploring") {
+    dashboard.start(data.exploration, applied.trim() !== "");
+    showStatus();
+    return;
+  }
+  if (data.type === "explored") {
+    dashboard.add(data.index, data.parts);
+    showStatus();
     return;
   }
   if (data.type === "rows") {
@@ -407,18 +570,32 @@ find("form").addEventListener("submit", (event) => {
   if (!hasUnsaved()) {
     applied = filter.value;
     showFilter();
-    load(true);
+    reload();
   }
 });
 find(".refresh").addEventListener("click", () => {
-  if (!hasUnsaved()) {
-    load(true);
+  if (view === "explore") {
+    // The changes that wait are in the other view, which stays as it is.
+    explore();
+  } else if (!hasUnsaved()) {
+    reload();
   }
+});
+button("show-rows").addEventListener("click", () => {
+  show("rows");
+});
+button("show-explore").addEventListener("click", () => {
+  show("explore");
 });
 more.addEventListener("click", loadMore);
 stop.addEventListener("click", () => {
   vscode.postMessage({ type: "cancel" });
-  hasMore = false;
+  if (view === "rows") {
+    hasMore = false;
+  } else {
+    // The next time, back to what is quick.
+    whole = false;
+  }
   finish("cancelled");
 });
 filter.addEventListener("input", showFilter);
@@ -512,4 +689,4 @@ button("save").addEventListener("click", () => {
   button("back").disabled = true;
   vscode.postMessage({ type: "save" });
 });
-load(true);
+vscode.postMessage({ type: "ready" });

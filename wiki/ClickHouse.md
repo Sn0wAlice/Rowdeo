@@ -18,6 +18,12 @@ Databases show the space they take on this server, and tables their engine, rows
 
 A table without `ORDER BY` has no order of its own. As its rows load page by page, some may then be repeated or missed: sort by a column, or run a query instead.
 
+## Exploring
+
+[Explore](Explore-Tables) reads the whole table up to 10 million rows and 4 GB. Beyond, it reads a sample of about a million rows if the table was created with `SAMPLE BY`, and the first million in the order of the table otherwise. Views are read like the latter.
+
+Large numbers of different values are estimates of the server, within about 1%. Above a million, frequent values are not looked for.
+
 ## Editing
 
 Nothing in ClickHouse tells a row from its duplicates, so rows can be added but not changed or deleted. There is no transaction: if a row fails, those before it stay, and Rowdeo keeps the others in the tab.

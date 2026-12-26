@@ -13,7 +13,7 @@ use std::{
 
 use futures_util::{FutureExt, future::BoxFuture, future::join_all};
 use rowdeo_core::{
-    Canceller, Change, ConnectConfig, Driver, Error, Execution, Session, TableQuery,
+    Canceller, Change, ConnectConfig, Driver, Error, Execution, ExploreQuery, Session, TableQuery,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -198,6 +198,15 @@ struct TableParams {
     table: TableQuery,
 }
 
+/// Like a query, on the statements of a dashboard.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExploreParams {
+    session_id: String,
+    query_id: String,
+    table: ExploreQuery,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ChangeParams {
@@ -230,6 +239,7 @@ impl Server {
             "introspect" => rpc::params(params).and_then(|p| self.introspect(p)),
             "query" => rpc::params(params).and_then(|p| server.query(p)),
             "table" => rpc::params(params).and_then(|p| server.table(p)),
+            "explore" => rpc::params(params).and_then(|p| server.explore(p)),
             "editing" => rpc::params(params).and_then(|p| self.editing(p)),
             "preview" => rpc::params(params).and_then(|p| self.preview(p)),
             "apply" => rpc::params(params).and_then(|p| self.apply(p)),
@@ -366,6 +376,26 @@ impl Server {
             let opened = query.until_cancelled(opening).await;
             self.opened(&params.query_id, opened)?;
             Ok(Value::Null)
+        }
+        .boxed())
+    }
+
+    fn explore(
+        self: Arc<Self>,
+        params: ExploreParams,
+    ) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let session = self.session(&params.session_id)?.session;
+        let query = self.register(params.session_id, &params.query_id)?;
+        Ok(async move {
+            let mut reply = Value::Null;
+            let opening = async {
+                let (execution, exploration) = session.explore(&params.table).await?;
+                reply = json!(exploration);
+                query.open(execution, exploration.statements).await
+            };
+            let opened = query.until_cancelled(opening).await;
+            self.opened(&params.query_id, opened)?;
+            Ok(reply)
         }
         .boxed())
     }
@@ -512,8 +542,10 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use rowdeo_core::{
-        Address, Applied, Batch, Capabilities, Column, Dialect, Editing, Node, NodeKind, Product,
-        Result, async_trait, split_statements,
+        Address, Applied, Batch, Capabilities, Column, Dialect, Editing, Exploration, Node,
+        NodeKind, Product, Result, async_trait,
+        explore::{Explored, Measure, Scope},
+        split_statements,
     };
     use tokio::io::{DuplexStream, Lines, ReadHalf, WriteHalf};
 
@@ -547,6 +579,7 @@ mod tests {
                         explain: false,
                         locks: false,
                         replication: false,
+                        explore: true,
                     },
                 }]
             }
@@ -576,6 +609,19 @@ mod tests {
         }
         async fn open_table(&self, query: &TableQuery) -> Result<(Box<dyn Execution>, String)> {
             Ok((self.open().await?, format!("rows {}", query.limit)))
+        }
+        async fn explore(&self, query: &ExploreQuery) -> Result<(Box<dyn Execution>, Exploration)> {
+            let exploration = Exploration {
+                scope: Scope::Sample { rows: 9 },
+                total: None,
+                columns: vec![Explored {
+                    name: query.path.join("."),
+                    type_name: "int".into(),
+                    measure: Measure::Number,
+                }],
+                statements: vec!["rows 1".into(), "hang".into()],
+            };
+            Ok((self.open().await?, exploration))
         }
         async fn editing(&self, _: &[String]) -> Result<Editing> {
             Ok(Editing::default())
@@ -780,6 +826,31 @@ mod tests {
         assert_eq!(client.error_kind("fetch", fetch(2)).await, "unknownQuery");
         let late = client.ok("cancel", json!({ "queryId": "q" })).await;
         assert_eq!(late, json!({ "cancelled": false }));
+    }
+
+    #[tokio::test]
+    async fn explores_a_table_one_statement_at_a_time() {
+        let mut client = Client::connected().await;
+        let table = json!({ "path": ["a", "b"], "filter": "", "whole": false });
+        let params = json!({ "sessionId": "1", "queryId": "q", "table": table });
+        let reply = client.ok("explore", params).await;
+        let column = json!({ "name": "a.b", "typeName": "int", "measure": "number" });
+        let scope = json!({ "type": "sample", "rows": 9 });
+        assert_eq!(
+            reply,
+            json!({ "scope": scope, "total": null, "columns": [column] })
+        );
+        let first = client.ok("fetch", fetch(9)).await;
+        assert_eq!(
+            (&first["statementDone"], &first["done"]),
+            (&json!(true), &json!(false))
+        );
+        client.send("f", "fetch", fetch(9)).await;
+        client.send("c", "cancel", json!({ "queryId": "q" })).await;
+        let mut replies = [client.receive().await, client.receive().await];
+        replies.sort_by_key(|reply| reply["id"].to_string());
+        assert_eq!(replies[1]["error"]["data"]["kind"], "cancelled");
+        assert_eq!(client.fake.cancelled.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

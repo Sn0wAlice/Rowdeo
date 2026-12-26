@@ -3,10 +3,11 @@
 use std::{sync::Arc, time::Duration};
 
 use rowdeo_core::{
-    Batch, Cell, Change, Column, ConnectConfig, Editing, Error, Execution, NodeKind,
-    READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls,
+    Batch, Cell, Change, Column, ConnectConfig, Editing, Error, Execution, ExploreQuery, NodeKind,
+    READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls, explore::Scope,
 };
 use rowdeo_postgres::PostgresDriver;
+use rowdeo_testkit::{check_filters, part, read_exploration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -660,4 +661,135 @@ async fn keeps_the_common_contract() {
         slow: Some("SELECT pg_sleep(30)"),
     })
     .await;
+}
+
+fn exploring(path: &[&str]) -> ExploreQuery {
+    ExploreQuery {
+        path: path.iter().map(ToString::to_string).collect(),
+        filter: String::new(),
+        whole: false,
+    }
+}
+
+#[tokio::test]
+async fn explores_every_type() {
+    let session = connect(true).await;
+    for path in [
+        ["rowdeo", "public", "types"],
+        ["rowdeo", "Odd \"names\"", "select <b>x</b>"],
+        ["rowdeo", "shop", "orders"],
+        ["rowdeo", "shop", "daily_orders"],
+        ["rowdeo", "shop", "customers"],
+    ] {
+        let query = exploring(&path);
+        let (exploration, columns) = read_exploration(session.as_ref(), &query).await.unwrap();
+        assert_eq!(exploration.scope, Scope::Whole);
+        for parts in &columns[..exploration.columns.len()] {
+            check_filters(session.as_ref(), &query.path, parts).await;
+        }
+    }
+    let query = exploring(&["rowdeo", "public", "types"]);
+    let (exploration, columns) = read_exploration(session.as_ref(), &query).await.unwrap();
+    let column = |name: &str| {
+        let index = exploration.columns.iter().position(|c| c.name == name);
+        &columns[index.unwrap()]
+    };
+    assert_eq!(part(column("js"), "filled")[0][2].as_deref(), Some("2"));
+    assert_eq!(
+        part(column("dbl"), "min")[0][0].as_deref(),
+        Some("-Infinity")
+    );
+    assert_eq!(
+        part(column("day"), "max")[0][0].as_deref(),
+        Some("infinity")
+    );
+    assert!(part(column("dbl"), "mean").is_empty());
+}
+
+#[tokio::test]
+async fn explores_dates_by_calendar_and_numbers_by_round_steps() {
+    let session = connect(true).await;
+    let query = exploring(&["rowdeo", "shop", "orders"]);
+    let (_, columns) = read_exploration(session.as_ref(), &query).await.unwrap();
+    let amounts = part(&columns[2], "bin");
+    assert_eq!(amounts[0][..2], [Some("0".into()), Some("50".into())]);
+    // 42 days, by periods of two days.
+    let days = part(&columns[3], "bin");
+    assert!(
+        days.iter()
+            .all(|bin| bin[0].as_ref().unwrap().ends_with(" 00:00:00"))
+    );
+    assert!((20..=31).contains(&days.len()), "{days:?}");
+    assert_eq!(columns.len(), 4, "identifiers were compared");
+}
+
+#[tokio::test]
+async fn explores_a_view_by_its_first_rows_and_a_big_table_by_a_sample() {
+    let session = connect(false).await;
+    let view = exploring(&["rowdeo", "shop", "customer_totals"]);
+    let (exploration, columns) = read_exploration(session.as_ref(), &view).await.unwrap();
+    assert_eq!(exploration.scope, Scope::First { rows: 100_000 });
+    assert_eq!(exploration.total, None);
+    assert_eq!(part(&columns[0], "rows")[0][2].as_deref(), Some("100"));
+
+    let mut execution = session.open().await.unwrap();
+    for sql in [
+        "DROP TABLE IF EXISTS public.explore_big",
+        "CREATE TABLE public.explore_big (id bigint, half float8, at date, minus numeric) PARTITION BY RANGE (id)",
+        "CREATE TABLE public.explore_big_1 PARTITION OF public.explore_big FOR VALUES FROM (0) TO (700000)",
+        "CREATE TABLE public.explore_big_2 PARTITION OF public.explore_big FOR VALUES FROM (700000) TO (9000000)",
+        "INSERT INTO public.explore_big SELECT i, i / 2.0, date '2000-01-01' + i / 1000, -i FROM generate_series(1, 1500000) i",
+        "ANALYZE public.explore_big",
+    ] {
+        run(&mut execution, sql).await.unwrap();
+    }
+    let mut query = exploring(&["rowdeo", "public", "explore_big"]);
+    let (exploration, columns) = read_exploration(session.as_ref(), &query).await.unwrap();
+    query.whole = true;
+    let whole = session.explore(&query).await.unwrap().1;
+    run(&mut execution, "DROP TABLE public.explore_big")
+        .await
+        .unwrap();
+
+    assert_eq!(whole.scope, Scope::Whole);
+    assert_eq!(exploration.scope, Scope::Sample { rows: 100_000 });
+    let total = exploration.total.unwrap();
+    assert!((1_400_000..1_600_000).contains(&total), "{total}");
+    let rows = |parts| part(parts, "rows")[0][2].clone().unwrap();
+    let read: u64 = rows(&columns[0]).parse().unwrap();
+    assert!((50_000..150_000).contains(&read), "{read}");
+    assert!(
+        columns[..3]
+            .iter()
+            .all(|parts| rows(parts) == read.to_string())
+    );
+    let together = part(&columns[4], "correlation");
+    assert_eq!(
+        together[0][..3],
+        [Some("half".into()), Some("minus".into()), Some("-1".into())]
+    );
+    // From both ends of the table.
+    let bins = part(&columns[0], "bin");
+    assert!(
+        bins.len() >= 10 && bins[0][0].as_deref() == Some("0"),
+        "{bins:?}"
+    );
+    assert_eq!(bins.last().unwrap()[1].as_deref(), Some("1500000"));
+}
+
+#[tokio::test]
+async fn finds_columns_that_move_together() {
+    let session = connect(true).await;
+    let mut query = exploring(&["rowdeo", "shop", "customer_totals"]);
+    let (_, columns) = read_exploration(session.as_ref(), &query).await.unwrap();
+    // As many orders for everybody: nothing to compare.
+    assert!(columns[4].is_empty(), "{:?}", columns[4]);
+    query.path = ["rowdeo", "public", "million"].map(Into::into).to_vec();
+    let (exploration, columns) = read_exploration(session.as_ref(), &query).await.unwrap();
+    assert_eq!(exploration.scope, Scope::Whole);
+    assert_eq!(columns.len(), 4, "one number is not a pair");
+    assert_eq!(
+        part(&columns[1], "distinct")[0][2].as_deref(),
+        Some("1000000")
+    );
 }

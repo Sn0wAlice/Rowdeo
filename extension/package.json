@@ -118,6 +118,12 @@
         "icon": "$(new-file)"
       },
       {
+        "command": "rowdeo.explore",
+        "title": "Explore",
+        "category": "Rowdeo",
+        "icon": "$(graph)"
+      },
+      {
         "command": "rowdeo.refresh",
         "title": "Refresh",
         "category": "Rowdeo",
@@ -207,8 +213,18 @@
           "group": "3_delete@1"
         },
         {
+          "command": "rowdeo.explore",
+          "when": "view == rowdeo.connections && viewItem =~ /:explore$/",
+          "group": "inline@1"
+        },
+        {
+          "command": "rowdeo.explore",
+          "when": "view == rowdeo.connections && viewItem =~ /:explore$/",
+          "group": "1_query@1"
+        },
+        {
           "command": "rowdeo.refresh",
-          "when": "view == rowdeo.connections && viewItem =~ /^(connection:on|database|schema|table|view|materializedView)$/",
+          "when": "view == rowdeo.connections && viewItem =~ /^(connection:on|database|schema|(table|view|materializedView)(:explore)?)$/",
           "group": "4_refresh@1"
         }
       ],
@@ -242,6 +258,10 @@
         },
         {
           "command": "rowdeo.disconnect",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.explore",
           "when": "false"
         }
       ]
