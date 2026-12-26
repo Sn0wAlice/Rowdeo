@@ -1,5 +1,13 @@
 import * as vscode from "vscode";
-import type { CopiedRows, CopyRefusal, CopyRequest, Target } from "./messages.ts";
+import { errorMessage } from "./form.ts";
+import type {
+  CopiedRows,
+  CopyRefusal,
+  CopyRequest,
+  JsonRequest,
+  RowsJson,
+  Target,
+} from "./messages.ts";
 import type { Sidecar } from "./sidecar.ts";
 
 /** Answer of the sidecar to `format`. */
@@ -38,6 +46,20 @@ export function askSelection(): void {
 
 const count = (number: number, noun: string): string =>
   `${number.toLocaleString("en-US")} ${noun}${number === 1 ? "" : "s"}`;
+
+/** The same JSON as the one that is copied, for a grid to show. */
+export async function rowsJson(
+  sidecar: Sidecar,
+  product: string,
+  { type, id, columns, rows }: JsonRequest,
+): Promise<RowsJson> {
+  try {
+    const params = { product, format: "json", target: null, columns, rows };
+    return { type, id, text: (await sidecar.request<Formatted>("format", params)).text };
+  } catch (error) {
+    return { type, id, text: errorMessage(error) };
+  }
+}
 
 /** `target` is undefined when the rows are not those of a table. */
 function choices({ columns, keys }: CopiedRows & { keys: unknown }, target?: Target): Choice[] {

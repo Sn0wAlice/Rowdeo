@@ -37,6 +37,10 @@ Rows arrive in batches, and the grid only draws the ones you see. After a millio
 
 Scrolling is free, but loaded rows stay in memory. For a large table, a `LIMIT` or the [table tab](Browse-Tables) is easier on your machine.
 
+## One row at a time
+
+**Row**, above the grid, shows the selected row [as a form or as JSON](Row-Panel). Handy when a result has more columns than your screen.
+
 ## Cancel
 
 **Cancel**, in the results or in the command palette, stops the query on the server too, not only the wait for it.

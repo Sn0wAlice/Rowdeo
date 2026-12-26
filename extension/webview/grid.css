@@ -1,5 +1,6 @@
 @import "./base.css";
 @import "./empty.css";
+@import "./panel.css";
 
 body {
   --surface: var(--vscode-panel-background);

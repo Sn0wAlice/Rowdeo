@@ -10,6 +10,7 @@ import undo from "@vscode/codicons/src/icons/discard.svg";
 import error from "@vscode/codicons/src/icons/error.svg";
 import exported from "@vscode/codicons/src/icons/export.svg";
 import busy from "@vscode/codicons/src/icons/loading.svg";
+import panel from "@vscode/codicons/src/icons/layout-sidebar-right.svg";
 import ok from "@vscode/codicons/src/icons/pass.svg";
 import redo from "@vscode/codicons/src/icons/redo.svg";
 import refresh from "@vscode/codicons/src/icons/refresh.svg";
@@ -28,6 +29,7 @@ const ICONS = {
   error,
   export: exported,
   ok,
+  panel,
   redo,
   refresh,
   search,

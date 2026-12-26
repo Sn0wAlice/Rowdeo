@@ -23,6 +23,7 @@ Change them in the Keyboard Shortcuts of VS Code: the command that runs is `rowd
 | `Cmd+C`, `Ctrl+C` | Copy the selection |
 | `Cmd+Shift+C`, `Ctrl+Shift+C` | [Copy it as](Copy-Rows) CSV, JSON, SQL… |
 | `Space` | Show the whole value on the side |
+| `Shift+Enter` | Open the [row panel](Row-Panel) and go to the field of the cell |
 | `Escape` | Close the side panel, or go back to one cell |
 | `Enter`, `F2` | Edit the cell, or show its value when it cannot be edited |
 
@@ -34,6 +35,16 @@ While editing a cell:
 | `Tab`, `Shift+Tab` | Keep it and move to the next or previous cell |
 | `Shift+Enter` | Line break |
 | `Escape` | Drop the change |
+
+In the [row panel](Row-Panel):
+
+| Key | Action |
+| --- | --- |
+| `Alt+↑`, `Alt+↓` | Previous or next row, in the same field |
+| `Tab`, `Shift+Tab` | Keep the change and move to the next or previous field |
+| `Enter` | Keep the change |
+| `Shift+Enter` | Line break |
+| `Escape` | Drop what was typed, or go back to the grid |
 
 In the full chart of [Explore](Explore-Tables), the arrow keys, `Home` and `End` move between the bars, and `Enter` keeps the rows of one.
 

@@ -1,6 +1,7 @@
 import type { Column, CopyRefusal } from "../src/messages.ts";
 import { plainText } from "./copy.ts";
 import type { Value } from "./edits.ts";
+import { withBreaks } from "./record.ts";
 import { visibleRows } from "./rows.ts";
 import { areaOf, isIn, isOneCell, type Area, type Cell, type Selection } from "./selection.ts";
 import { find, icon } from "./ui.ts";
@@ -51,6 +52,8 @@ export interface Viewer {
   /** Of more than one cell; otherwise empty. */
   describe(): string;
   select(row: number, column: number): void;
+  /** Closes the panel of one value. False when it was not open. */
+  hideValue(): boolean;
 }
 
 export const number = new Intl.NumberFormat("en-US");
@@ -314,14 +317,10 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
         return;
       }
       open = false;
-      let value = editor.value;
+      const { value } = editor;
       editor.remove();
       if (save && value !== shown) {
-        // The text area turns every line break into \n.
-        if (before?.includes("\r\n")) {
-          value = value.replaceAll("\n", "\r\n");
-        }
-        options.onEdit?.(row, column, value);
+        options.onEdit?.(row, column, withBreaks(before, value));
       }
     };
     editor.addEventListener("blur", () => {
@@ -524,6 +523,11 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
     },
     select(row, column) {
       select(row, column);
+    },
+    hideValue() {
+      const shown = !aside.hidden;
+      aside.hidden = true;
+      return shown;
     },
     replace(source) {
       rows = source;

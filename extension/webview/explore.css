@@ -31,11 +31,6 @@
   display: flex;
   gap: 2px;
 }
-.views [aria-pressed="true"] {
-  color: var(--vscode-foreground);
-  background: var(--vscode-toolbar-activeBackground, var(--vscode-toolbar-hoverBackground));
-  border-color: var(--vscode-contrastActiveBorder, transparent);
-}
 
 .explore :is(h2, h3, p, ul, dl, dd),
 .chart :is(h3, p, ul) {

@@ -79,6 +79,19 @@ export type CopyRequest =
   | ({ type: "copyAs"; keys: CopiedRows | null } & CopiedRows)
   | { type: "copyRefused"; reason: CopyRefusal };
 
+/** Rows to write as JSON, which the sidecar does. `id` comes back with the answer. */
+export interface JsonRequest extends CopiedRows {
+  type: "json";
+  id: number;
+}
+
+export interface RowsJson {
+  type: "json";
+  id: number;
+  /** Or why there is none. */
+  text: string;
+}
+
 /** VS Code does not tell which webview the keyboard is in, which the shortcuts need. */
 export interface Focus {
   type: "focus";
@@ -129,6 +142,7 @@ export type ToResults =
   /** The next rows of an export, please: the answer is `exportRows`. */
   | { type: "exportNext" }
   | { type: "exportEnd" }
+  | RowsJson
   | { type: "error"; message: string }
   | { type: "cancelled" };
 
@@ -147,6 +161,7 @@ export type FromResults =
   /** JSON of a batch, or null after the last one. */
   | { type: "exportRows"; rows: string | null }
   | Focus
+  | JsonRequest
   | CopyRequest;
 
 /** Which rows of the table to read; `id` comes back with the answers. */
@@ -208,6 +223,7 @@ export type ToTable =
   /** `key` is there on a read-only connection too. */
   | { type: "editing"; id: number; readOnly: boolean; editing: Editing; key: string[] }
   | { type: "copyAs" }
+  | RowsJson
   | { type: "review"; sql: string }
   /** The first `applied` changes are written; `error` says why the others are not. */
   | { type: "saved"; applied: number; error: string | null }
@@ -226,4 +242,5 @@ export type FromTable =
   /** The whole table, as it is filtered and sorted. */
   | { type: "export"; filter: string; sort: TableRequest["sort"] }
   | Focus
+  | JsonRequest
   | CopyRequest;

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import type { Connections } from "./connections.ts";
-import { copyAs, setFocus } from "./copy.ts";
+import { copyAs, rowsJson, setFocus } from "./copy.ts";
 import { exportHeld } from "./export.ts";
 import { errorMessage, showError } from "./form.ts";
 import type { Batch, Connection, FromResults, ToResults } from "./messages.ts";
@@ -69,6 +69,8 @@ export class ResultsView implements vscode.WebviewViewProvider {
         const { columns, count } = message;
         await exportHeld(this.#sidecar, this.#product, columns, count, next).catch(showError);
         this.#post({ type: "exportEnd" });
+      } else if (message.type === "json") {
+        this.#post(await rowsJson(this.#sidecar, this.#product, message));
       } else if (message.type === "copyAs" || message.type === "copyRefused") {
         await copyAs(this.#sidecar, this.#product, message, () => {
           view.show(false);

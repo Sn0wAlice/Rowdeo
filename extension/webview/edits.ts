@@ -60,20 +60,22 @@ export class Edits {
     return row !== undefined && row[column] !== this.#loaded(id)[column];
   }
 
-  set(id: number, column: number, value: Value): void {
-    const row = this.row(id).with(column, value);
-    if (id < 0) {
-      this.#change({ added: this.#state.added.with(-1 - id, row) });
-      return;
-    }
+  /** In one step, whatever the number of rows. */
+  set(ids: readonly number[], column: number, value: Value): void {
+    const added = [...this.#state.added];
     const updated = new Map(this.#state.updated);
-    const before = this.#loaded(id);
-    if (row.every((cell, index) => cell === before[index])) {
-      updated.delete(id);
-    } else {
-      updated.set(id, row);
+    for (const id of ids) {
+      const row = this.row(id).with(column, value);
+      const before = id < 0 ? undefined : this.#loaded(id);
+      if (!before) {
+        added[-1 - id] = row;
+      } else if (row.every((cell, index) => cell === before[index])) {
+        updated.delete(id);
+      } else {
+        updated.set(id, row);
+      }
     }
-    this.#change({ updated });
+    this.#change({ added, updated });
   }
 
   /** Returns the new row. */
