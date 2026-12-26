@@ -7,8 +7,12 @@ import type {
   Change,
   Connection,
   Editing,
+  Exploration,
+  ExploreRequest,
   FromTable,
+  Part,
   TableRequest,
+  TableView,
   ToTable,
 } from "./messages.ts";
 import { SidecarError, type Sidecar } from "./sidecar.ts";
@@ -22,7 +26,8 @@ export class TableTabs {
   readonly #extensionUri: vscode.Uri;
   readonly #sidecar: Sidecar;
   readonly #connections: Connections;
-  readonly #open = new Map<string, vscode.WebviewPanel>();
+  /** How to show another view in the tabs that are open. */
+  readonly #open = new Map<string, (view: TableView) => void>();
 
   constructor(extensionUri: vscode.Uri, sidecar: Sidecar, connections: Connections) {
     this.#extensionUri = extensionUri;
@@ -30,11 +35,11 @@ export class TableTabs {
     this.#connections = connections;
   }
 
-  show(connection: Connection, path: string[], icon: string): void {
+  show(connection: Connection, path: string[], icon: string, view: TableView = "rows"): void {
     const key = JSON.stringify([connection.id, ...path]);
-    const open = this.#open.get(key);
-    if (open) {
-      open.reveal();
+    const again = this.#open.get(key);
+    if (again) {
+      again(view);
       return;
     }
     const root = webviewRoot(this.#extensionUri);
@@ -45,8 +50,12 @@ export class TableTabs {
       { enableScripts: true, localResourceRoots: [root], retainContextWhenHidden: true },
     );
     panel.iconPath = new vscode.ThemeIcon(icon);
-    this.#open.set(key, panel);
     const post = (message: ToTable): void => void panel.webview.postMessage(message);
+    const open = async (view: TableView): Promise<void> => {
+      const products = await this.#sidecar.products();
+      const product = products.find(({ id }) => id === connection.driver);
+      post({ type: "open", canExplore: product?.capabilities.explore ?? false, view });
+    };
 
     // The query whose rows the tab waits for. Answers to any other are ignored.
     let running: string | undefined;
@@ -57,46 +66,99 @@ export class TableTabs {
         await this.#sidecar.request("cancel", { queryId: previous });
       }
     };
-    const load = async ({ id, filter, sort, offset }: TableRequest): Promise<void> => {
+    /** Runs what `method` opens to its end. Undefined when something else took its place. */
+    const read = async (
+      id: number,
+      method: "table" | "explore",
+      table: object,
+      opened: (reply: unknown) => void,
+      receive: (batch: Batch) => void,
+    ): Promise<string | undefined> => {
       const queryId = randomUUID();
       const current = (): boolean => running === queryId;
       try {
         await replaceBy(queryId);
         const sessionId = await this.#connections.session(connection.id);
         if (!current()) {
-          return;
+          return undefined;
         }
-        const table = { path, filter, sort, limit: PAGE_ROWS, offset };
-        await this.#sidecar.request("table", { sessionId, queryId, table });
-        let count = 0;
+        const reply = await this.#sidecar.request(method, { sessionId, queryId, table });
+        if (current()) {
+          opened(reply);
+        }
         for (let done = false; !done;) {
           const batch = await this.#sidecar.request<Batch>("fetch", {
             queryId,
             maxRows: PAGE_ROWS,
           });
           if (!current()) {
-            return;
+            return undefined;
           }
-          const { columns, rows } = batch;
           done = batch.done;
-          count += rows.length;
-          post({ type: "rows", id, columns, rows: JSON.stringify(rows), count: rows.length });
+          receive(batch);
         }
         running = undefined;
-        post({ type: "done", id, more: count === PAGE_ROWS });
-        if (offset === 0) {
-          const editing = await this.#sidecar.request<Editing>("editing", { sessionId, path });
-          const readOnly = this.#connections.get(connection.id)?.readOnly ?? true;
-          post({ type: "editing", id, readOnly, editing });
-        }
+        return sessionId;
       } catch (error) {
         // The tab knows about its own Cancel.
         const asked = !current() && error instanceof SidecarError && error.kind === "cancelled";
-        // Also after the rows: the webview ignores the errors of an older request.
         if (!asked && (current() || running === undefined)) {
           running = undefined;
           post({ type: "error", id, message: errorMessage(error) });
         }
+        return undefined;
+      }
+    };
+    const load = async ({ id, filter, sort, offset }: TableRequest): Promise<void> => {
+      const table = { path, filter, sort, limit: PAGE_ROWS, offset };
+      let count = 0;
+      const sessionId = await read(
+        id,
+        "table",
+        table,
+        () => undefined,
+        ({ columns, rows }) => {
+          count += rows.length;
+          post({ type: "rows", id, columns, rows: JSON.stringify(rows), count: rows.length });
+        },
+      );
+      if (sessionId === undefined) {
+        return;
+      }
+      post({ type: "done", id, more: count === PAGE_ROWS });
+      if (offset > 0) {
+        return;
+      }
+      try {
+        const editing = await this.#sidecar.request<Editing>("editing", { sessionId, path });
+        const readOnly = this.#connections.get(connection.id)?.readOnly ?? true;
+        post({ type: "editing", id, readOnly, editing });
+      } catch (error) {
+        // The webview ignores the errors of an older request.
+        if (running === undefined) {
+          post({ type: "error", id, message: errorMessage(error) });
+        }
+      }
+    };
+    const explore = async ({ id, filter, whole }: ExploreRequest): Promise<void> => {
+      let parts: Part[] = [];
+      const sessionId = await read(
+        id,
+        "explore",
+        { path, filter, whole },
+        (reply) => {
+          post({ type: "exploring", id, exploration: reply as Exploration });
+        },
+        ({ statement, rows, statementDone }) => {
+          parts.push(...(rows as Part[]));
+          if (statementDone) {
+            post({ type: "explored", id, index: statement, parts });
+            parts = [];
+          }
+        },
+      );
+      if (sessionId !== undefined) {
+        post({ type: "done", id, more: false });
       }
     };
 
@@ -124,6 +186,12 @@ export class TableTabs {
         post({ type: "refused", message: errorMessage(error) });
       };
       switch (message.type) {
+        case "ready":
+          await open(view).catch(refused);
+          break;
+        case "explore":
+          await explore(message);
+          break;
         case "load":
           await load(message);
           break;
@@ -144,6 +212,10 @@ export class TableTabs {
           await save().catch(refused);
           break;
       }
+    });
+    this.#open.set(key, (next) => {
+      panel.reveal();
+      void open(next);
     });
     panel.onDidDispose(() => {
       this.#open.delete(key);

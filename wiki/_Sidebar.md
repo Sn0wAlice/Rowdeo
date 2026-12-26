@@ -6,6 +6,7 @@
 **Use it**
 - [Connections](Connections)
 - [Browse tables](Browse-Tables)
+- [Explore a table](Explore-Tables)
 - [Edit rows](Edit-Rows)
 - [Run queries](Run-Queries)
 - [Shortcuts and settings](Shortcuts-and-Settings)

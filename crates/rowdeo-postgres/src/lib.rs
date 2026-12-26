@@ -2,20 +2,25 @@
 
 mod edit;
 mod execution;
+mod explore;
 mod introspect;
 
 use std::{collections::HashMap, error::Error as _, sync::Arc, time::Duration};
 
 use rowdeo_core::{
     Address, Applied, Capabilities, Change, ConnectConfig, Dialect, Driver, Editing, Error,
-    Execution, Node, Product, READ_ONLY_REFUSAL, Result, Session, TableQuery, Tls, async_trait,
-    split_statements, tls_config,
+    Execution, Exploration, ExploreQuery, Node, Product, READ_ONLY_REFUSAL, Result, Session,
+    TableQuery, Tls, async_trait, explore::Scope, split_statements, tls_config,
 };
 use tokio::{sync::Mutex, task::JoinHandle, time::timeout};
 use tokio_postgres::{CancelToken, Client, Config, NoTls, config::SslMode};
 use tokio_postgres_rustls::MakeRustlsConnect;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Without them, a scan may start in the middle of the table, or be shared between processes.
+const STORAGE_ORDER: &str =
+    "SET synchronize_seqscans = off; SET max_parallel_workers_per_gather = 0";
 
 const PRODUCTS: &[Product] = &[Product {
     id: "postgres",
@@ -32,6 +37,7 @@ const PRODUCTS: &[Product] = &[Product {
         explain: true,
         locks: true,
         replication: true,
+        explore: true,
     },
 }];
 
@@ -143,15 +149,26 @@ impl Session for PostgresSession {
         let statement = query.select(&table, &key.join(", "), quote);
         let connection = self.connector.connect(Some(database)).await?;
         if key.is_empty() {
-            // Then only the order of the storage makes the pages follow each other. By default,
-            // a scan may start in the middle of the table, or be shared between processes.
-            let settings =
-                "SET synchronize_seqscans = off; SET max_parallel_workers_per_gather = 0";
-            let set = connection.client.batch_execute(settings).await;
+            // Then only the order of the storage makes the pages follow each other.
+            let set = connection.client.batch_execute(STORAGE_ORDER).await;
             set.map_err(error)?;
         }
         let execution = execution::PostgresExecution::new(connection, self.connector.clone());
         Ok((Box::new(execution), statement))
+    }
+
+    async fn explore(&self, query: &ExploreQuery) -> Result<(Box<dyn Execution>, Exploration)> {
+        let [database, schema, relation] = table_path(&query.path)?;
+        let browsing = self.browse(database).await?;
+        let exploration = explore::plan(&browsing.client, schema, relation, query).await?;
+        let connection = self.connector.connect(Some(database)).await?;
+        if matches!(exploration.scope, Scope::First { .. }) {
+            // So that every statement reads the same first rows.
+            let set = connection.client.batch_execute(STORAGE_ORDER).await;
+            set.map_err(error)?;
+        }
+        let execution = execution::PostgresExecution::new(connection, self.connector.clone());
+        Ok((Box::new(execution), exploration))
     }
 
     async fn editing(&self, path: &[String]) -> Result<Editing> {

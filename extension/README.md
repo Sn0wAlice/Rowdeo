@@ -13,7 +13,8 @@ Rowdeo is in preview.
 ## What it does
 
 - **Browse.** Databases, schemas, tables, views and columns, in a tree.
-- **Explore.** Click a table to see its rows. Filter with your own `WHERE`, sort by a column, search what is loaded; more rows load as you scroll.
+- **Look.** Click a table to see its rows. Filter with your own `WHERE`, sort by a column, search what is loaded; more rows load as you scroll.
+- **Explore.** See a table as a dashboard: totals, a chart per column and what stands out. Click a value to filter by it.
 - **Edit.** On a read-write connection, double-click a cell to change it. Add, duplicate or delete rows, undo what you regret, then review the SQL before anything is written. PostgreSQL saves all the changes or none. Updating and deleting need a primary key; ClickHouse has none, so rows can only be added there.
 - **Query.** Run a whole `.sql` file or just the selection. Several statements give several results.
 - **Handle big results.** Rows load in batches and the grid only draws what you see. Loading pauses after a million rows; change that with `rowdeo.results.maxRows`.

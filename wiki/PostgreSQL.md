@@ -24,6 +24,10 @@ A statement cannot leave that transaction either: the server refuses several sta
 
 Queries run on the database of the connection. For another database, make another connection.
 
+## Exploring
+
+[Explore](Explore-Tables) reads the whole table up to about a million rows and 512 MB, then a sample of about 100,000 rows. The server picks whole pages at random (`TABLESAMPLE SYSTEM`), so rows stored together come together. Views and foreign tables cannot be sampled: their first 100,000 rows are read.
+
 ## Editing
 
 All the changes are saved in one transaction, or none. Before it changes a row, Rowdeo locks it and checks that every column still has the value you loaded. A lock held by someone else is waited for 10 seconds at most.

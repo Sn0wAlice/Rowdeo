@@ -28,8 +28,8 @@ fn statement(table: &str, values: &Values, mut value: impl FnMut(&Cell) -> Strin
     )
 }
 
-/// For the review only.
-fn literal(value: &Cell) -> String {
+/// For the review, and for what no parameter can hold.
+pub fn literal(value: &Cell) -> String {
     match value {
         Some(text) => format!("'{}'", text.replace('\\', "\\\\").replace('\'', "\\'")),
         None => "NULL".into(),

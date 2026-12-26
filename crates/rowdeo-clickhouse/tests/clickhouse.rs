@@ -4,9 +4,10 @@ use std::{sync::Arc, time::Duration};
 
 use rowdeo_clickhouse::ClickHouseDriver;
 use rowdeo_core::{
-    Cell, Change, Column, ConnectConfig, Editing, Error, Execution, NodeKind, READ_ONLY_REFUSAL,
-    Secret, Session, Sort, TableQuery, Tls,
+    Cell, Change, Column, ConnectConfig, Editing, Error, Execution, ExploreQuery, NodeKind,
+    READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls, explore::Scope,
 };
+use rowdeo_testkit::{check_filters, part, read_exploration};
 use tokio::time::{sleep, timeout};
 
 fn config(read_only: bool) -> ConnectConfig {
@@ -568,4 +569,106 @@ async fn keeps_the_common_contract() {
         slow: Some("SELECT sleepEachRow(1) FROM numbers(30) SETTINGS max_block_size = 1"),
     })
     .await;
+}
+
+fn exploring(path: &[&str]) -> ExploreQuery {
+    ExploreQuery {
+        path: path.iter().map(ToString::to_string).collect(),
+        filter: String::new(),
+        whole: false,
+    }
+}
+
+#[tokio::test]
+async fn explores_every_type() {
+    let session = connect(true).await;
+    for table in ["types", "select <b>x</b>", "events"] {
+        let query = exploring(&["demo", table]);
+        let (exploration, columns) = read_exploration(session.as_ref(), &query).await.unwrap();
+        assert_eq!(exploration.scope, Scope::Whole);
+        for parts in &columns[..exploration.columns.len()] {
+            check_filters(session.as_ref(), &query.path, parts).await;
+        }
+    }
+    let query = exploring(&["demo", "types"]);
+    let (exploration, columns) = read_exploration(session.as_ref(), &query).await.unwrap();
+    let column = |name: &str| {
+        let index = exploration.columns.iter().position(|c| c.name == name);
+        &columns[index.unwrap()]
+    };
+    assert_eq!(
+        part(column("nullable"), "filled")[0][2].as_deref(),
+        Some("1")
+    );
+    assert_eq!(part(column("arr"), "rows")[0][2].as_deref(), Some("2"));
+    assert_eq!(part(column("f64"), "min")[0][0].as_deref(), Some("-inf"));
+    assert!(part(column("f64"), "mean").is_empty());
+}
+
+#[tokio::test]
+async fn explores_dates_by_calendar_and_numbers_by_round_steps() {
+    let session = connect(true).await;
+    let query = exploring(&["demo", "events"]);
+    let (_, columns) = read_exploration(session.as_ref(), &query).await.unwrap();
+    let kinds = part(&columns[1], "value");
+    assert_eq!(
+        kinds[0][..3],
+        [Some("view".into()), None, Some("3334".into())]
+    );
+    let amounts = part(&columns[2], "bin");
+    assert_eq!(amounts[0][..2], [Some("0".into()), Some("500".into())]);
+    // Not quite three hours, by periods of 15 minutes.
+    let times = part(&columns[3], "bin");
+    assert_eq!(times[1][0].as_deref(), Some("2024-01-01 00:15:00"));
+}
+
+#[tokio::test]
+async fn explores_a_view_by_its_first_rows_and_a_big_table_by_a_sample() {
+    let session = connect(false).await;
+    let view = exploring(&["demo", "events_by_kind"]);
+    let (exploration, columns) = read_exploration(session.as_ref(), &view).await.unwrap();
+    assert_eq!(exploration.scope, Scope::First { rows: 1_000_000 });
+    assert_eq!(part(&columns[0], "rows")[0][2].as_deref(), Some("3"));
+
+    let mut execution = session.open().await.unwrap();
+    for sql in [
+        "DROP TABLE IF EXISTS demo.explore_sampled SYNC",
+        "DROP TABLE IF EXISTS demo.explore_sorted SYNC",
+        "CREATE TABLE demo.explore_sampled (id UInt64, half Float32, minus Nullable(Int64)) ENGINE = MergeTree
+            ORDER BY cityHash64(id) SAMPLE BY cityHash64(id)",
+        "CREATE TABLE demo.explore_sorted (id UInt64, half Float32) ENGINE = MergeTree ORDER BY id",
+        "INSERT INTO demo.explore_sampled SELECT number, number / 2, -number FROM numbers(11000000)",
+        "INSERT INTO demo.explore_sorted SELECT number, number / 2 FROM numbers(11000000)",
+    ] {
+        run(&mut execution, sql).await.unwrap();
+    }
+    let sampled = exploring(&["demo", "explore_sampled"]);
+    let sampled = read_exploration(session.as_ref(), &sampled).await;
+    let sorted = exploring(&["demo", "explore_sorted"]);
+    let sorted = read_exploration(session.as_ref(), &sorted).await;
+    for table in ["explore_sampled", "explore_sorted"] {
+        let sql = format!("DROP TABLE demo.{table} SYNC");
+        run(&mut execution, &sql).await.unwrap();
+    }
+
+    let (exploration, columns) = sampled.unwrap();
+    assert_eq!(exploration.scope, Scope::Sample { rows: 1_000_000 });
+    assert_eq!(exploration.total, Some(11_000_000));
+    let read: u64 = part(&columns[0], "rows")[0][2]
+        .as_ref()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((900_000..1_100_000).contains(&read), "{read}");
+    assert_eq!(part(&columns[0], "bin").len(), 22);
+    let together: f64 = part(&columns[3], "correlation")[0][2]
+        .as_ref()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(together < -0.999, "{together}");
+
+    let (exploration, columns) = sorted.unwrap();
+    assert_eq!(exploration.scope, Scope::First { rows: 1_000_000 });
+    assert_eq!(part(&columns[0], "max")[0][0].as_deref(), Some("999999"));
 }

@@ -27,6 +27,7 @@ Nothing else is shared, so nothing else should change. If the core, the test ben
 - **Do not weaken `check`** to let a product through.
 - **Rows come in batches** from the server. Never read a whole result first.
 - **Cancelling stops the query on the server**, not only the wait for it.
+- **`explore` is optional.** Without `Capabilities::explore`, the interface has no Explore. With it, `Scope` must be true, the cost bounded unless the user asks for every row, and `check` finds the rows of each filter.
 - **Values travel as text**, with every digit. Test the largest integers and decimals, NULL against the empty text, dates out of the usual range, and binary data.
 - **Errors never hold a password**, an address with a password in it included.
 - Prefer a client written in Rust. One that needs a library installed by the user is not acceptable; one that bundles C or C++ is, if there is nothing else. Check its licence, its last release and its version before choosing it.

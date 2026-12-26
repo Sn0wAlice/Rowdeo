@@ -7,7 +7,7 @@ import { ResultsView } from "./results.ts";
 import { Sidecar } from "./sidecar.ts";
 import { TableTabs } from "./table.ts";
 import { welcomeView } from "./welcome.ts";
-import { ConnectionTree, type Element } from "./tree.ts";
+import { ConnectionTree, ICONS, type Element } from "./tree.ts";
 
 /** True in `npm run build:dev` only; the code it guards is left out of the published bundle. */
 declare const DEV: boolean;
@@ -183,6 +183,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }),
     command("openTable", (connection: Connection, path: string[], icon: string) => {
       tables.show(connection, path, icon);
+      return undefined;
+    }),
+    command("explore", (element?: Element) => {
+      if (element?.type === "node") {
+        tables.show(element.connection, element.path, ICONS[element.node.kind], "explore");
+      }
       return undefined;
     }),
     command("refresh", (element?: Element) => {
