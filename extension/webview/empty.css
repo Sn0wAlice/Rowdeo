@@ -18,22 +18,22 @@
 }
 /* The names of the columns stay visible. */
 .scroller:not([hidden]) ~ .empty {
-  top: 28px;
+  top: 30px;
 }
 .empty .scene {
   flex: none;
-  width: 176px;
+  width: min(176px, 100%);
   overflow: visible;
 }
 .empty h2 {
   margin: 0;
-  font-size: 1.2em;
+  font-size: 15px;
   font-weight: 600;
 }
 .empty p {
   max-width: 46ch;
   margin: 6px 0 0;
-  color: var(--vscode-descriptionForeground);
+  color: var(--muted);
   line-height: 1.45;
   text-wrap: balance;
 }
@@ -47,9 +47,6 @@
   justify-content: center;
   gap: 8px;
   margin-top: 12px;
-}
-.empty .actions button {
-  padding: 4px 12px;
 }
 /* The panel is often low: the drawing goes to the side, then away. */
 @container (height < 270px) and (width > 380px) {
@@ -332,16 +329,4 @@
     transform: translate(0, -45px);
     opacity: 0;
   }
-}
-
-/* The setting of the system, then the one of VS Code. */
-@media (prefers-reduced-motion: reduce) {
-  .empty,
-  .empty * {
-    animation: none !important;
-  }
-}
-.vscode-reduce-motion .empty,
-.vscode-reduce-motion .empty * {
-  animation: none !important;
 }

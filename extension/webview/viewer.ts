@@ -1,10 +1,12 @@
 import type { Column } from "../src/messages.ts";
 import type { Value } from "./edits.ts";
 import { visibleRows } from "./rows.ts";
+import { find, icon } from "./ui.ts";
 
-const ROW_HEIGHT = 22;
-/** Of the row numbers. */
-const CORNER_WIDTH = 88;
+const ROW_HEIGHT = 24;
+/** Of a character, and of the space around the text of a cell. */
+const CHAR = 7.3;
+const PADDING = 26;
 /** Longer texts are cut in the cells; the side panel shows them whole. */
 const CELL_CHARS = 300;
 
@@ -49,14 +51,6 @@ export const plural = (count: number, noun: string): string =>
 export const duration = (ms: number): string =>
   ms < 1000 ? `${ms.toFixed(0)} ms` : `${(ms / 1000).toFixed(1)} s`;
 
-export function find<T extends HTMLElement>(selector: string): T {
-  const element = document.querySelector<T>(selector);
-  if (!element) {
-    throw new Error(`no ${selector}`);
-  }
-  return element;
-}
-
 /** Database content only ever goes through `textContent`: it cannot become markup. */
 function cell(className: string, text: string): HTMLElement {
   const element = document.createElement("div");
@@ -64,6 +58,9 @@ function cell(className: string, text: string): HTMLElement {
   element.textContent = text;
   return element;
 }
+
+/** Numbers line up on the right. Not those that start with 0: a code, a phone number. */
+const NUMBER = /^(-?(0|[1-9]\d*)(\.\d+)?|nan|-?inf(inity)?)$/i;
 
 const text = (value: Value): string => value ?? (value === null ? "NULL" : "DEFAULT");
 
@@ -75,8 +72,8 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
     <div class="space"><div class="rows" role="presentation"></div></div>
   </div>
   <aside aria-label="Value" hidden>
-    <div><strong></strong><button class="close secondary" aria-label="Close">✕</button></div>
-    <div class="value text" tabindex="0"></div>
+    <div><strong></strong><small></small><button class="close quiet square" aria-label="Close" title="Close (Escape)">${icon("close")}</button></div>
+    <div class="value" tabindex="0"></div>
   </aside>`;
   const scroller = find(".scroller");
   const head = find(".head");
@@ -86,6 +83,9 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
 
   let rows: Source | undefined;
   let widths: number[] = [];
+  let numeric: boolean[] = [];
+  /** Of the row numbers. */
+  let corner = 0;
   let selected: { row: number; column: number } | undefined;
 
   /** Columns are sized after the first rows. */
@@ -104,26 +104,33 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
     widths = columns.map(({ name, typeName }, column) => {
       const lengths = sample.map((row) => row[column]?.length ?? 4);
       const chars = Math.max(name.length + typeName.length + (options.onSort ? 4 : 2), ...lengths);
-      return Math.min(Math.max(chars * 7.5 + 20, 60), 360);
+      return Math.min(Math.max(chars * CHAR + PADDING, 64), 360);
     });
-    head.append(cell("th corner", "#"));
+    numeric = columns.map((_, column) => {
+      const values = sample.flatMap((row) => row[column] ?? []);
+      return values.length > 0 && values.every((value) => NUMBER.test(value));
+    });
+    corner = 0;
+    head.append(cell("th corner", ""));
     columns.forEach(({ name, typeName }, column) => {
-      const header = cell("th", options.onSort ? "" : name);
+      const header = cell(numeric[column] ? "th number" : "th", "");
+      const label = document.createElement(options.onSort ? "button" : "span");
+      label.className = "name";
+      label.textContent = name;
       if (options.onSort) {
-        const sort = document.createElement("button");
-        sort.textContent = name;
-        sort.addEventListener("click", () => options.onSort?.(name));
-        header.append(sort);
+        label.addEventListener("click", () => options.onSort?.(name));
       }
       header.setAttribute("role", "columnheader");
       header.title = `${name} (${typeName})`;
       const type = document.createElement("small");
       type.textContent = typeName;
+      const arrow = document.createElement("span");
+      arrow.className = "arrow";
       const grip = document.createElement("i");
       grip.addEventListener("pointerdown", (event) => {
         resize(event, column);
       });
-      header.append(type, grip);
+      header.append(label, arrow, type, grip);
       head.append(header);
     });
     scroller.setAttribute("aria-colcount", String(rows.columns.length));
@@ -133,7 +140,7 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
 
   function showWidths(): void {
     const columns = widths.map((width) => `${width.toFixed(0)}px`).join(" ");
-    scroller.style.setProperty("--columns", `${String(CORNER_WIDTH)}px ${columns}`);
+    scroller.style.setProperty("--columns", `${corner.toFixed(0)}px ${columns}`);
   }
 
   function resize(event: PointerEvent, column: number): void {
@@ -160,16 +167,23 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
     space.style.height = `${String(view.height)}px`;
     body.style.transform = `translateY(${String(view.top)}px)`;
     scroller.setAttribute("aria-rowcount", String(rows.count));
+    const digits = Math.max(3, number.format(rows.count).length);
+    if (corner !== digits * CHAR + PADDING) {
+      corner = digits * CHAR + PADDING;
+      showWidths();
+    }
     const lines: HTMLElement[] = [];
     for (let index = view.first; index < view.last; index++) {
       const line = cell(index % 2 ? "row odd" : "row", "");
       line.setAttribute("role", "row");
       line.setAttribute("aria-rowindex", String(index + 1));
       line.classList.add(...(rows.rowMark?.(index)?.split(" ") ?? []));
+      line.classList.toggle("current", selected?.row === index);
       line.append(cell("corner", rows.label?.(index) ?? number.format(index + 1)));
       rows.get(index).forEach((value, column) => {
         const element = cell(value == null ? "null" : "", text(value).slice(0, CELL_CHARS));
         element.classList.add(...(rows?.cellMark?.(index, column)?.split(" ") ?? []));
+        element.classList.toggle("number", numeric[column] ?? false);
         element.setAttribute("role", "gridcell");
         element.dataset["row"] = String(index);
         element.dataset["column"] = String(column);
@@ -218,7 +232,7 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
         : first * ROW_HEIGHT;
     }
     const left = widths.slice(0, column).reduce((sum, width) => sum + width, 0);
-    const right = left + (widths[column] ?? 0) + CORNER_WIDTH;
+    const right = left + (widths[column] ?? 0) + corner;
     if (left < scroller.scrollLeft) {
       scroller.scrollLeft = left;
     } else if (right > scroller.scrollLeft + scroller.clientWidth) {
@@ -245,12 +259,12 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
     const before = selectedValue();
     // Not an input: it would drop the line breaks.
     const editor = document.createElement("textarea");
-    editor.className = "editor";
+    editor.className = numeric[column] ? "editor number" : "editor";
     editor.setAttribute("aria-label", rows?.columns[column]?.name ?? "");
     editor.placeholder = before == null ? text(before) : "";
     editor.value = before ?? "";
     const shown = editor.value;
-    const left = widths.slice(0, column).reduce((sum, width) => sum + width, CORNER_WIDTH);
+    const left = widths.slice(0, column).reduce((sum, width) => sum + width, corner);
     const lines = Math.min(shown.split("\n").length, 8);
     editor.style.left = `${String(left)}px`;
     editor.style.top = `${String(head.offsetHeight + row * ROW_HEIGHT)}px`;
@@ -298,7 +312,9 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
     if (!selected) {
       return;
     }
-    find("aside strong").textContent = rows?.columns[selected.column]?.name ?? "";
+    const { name = "", typeName = "" } = rows?.columns[selected.column] ?? {};
+    find("aside strong").textContent = name;
+    find("aside small").textContent = typeName;
     const box = find(".value");
     // An empty text would look like a broken panel.
     box.textContent = value === "" ? "Empty text" : text(value);
@@ -389,6 +405,10 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
     sorted(column, descending) {
       rows?.columns.forEach(({ name }, index) => {
         const header = head.children[index + 1];
+        const arrow = header?.querySelector(".arrow");
+        if (arrow) {
+          arrow.innerHTML = name === column ? icon(descending ? "down" : "up") : "";
+        }
         if (name === column) {
           header?.setAttribute("aria-sort", descending ? "descending" : "ascending");
         } else {

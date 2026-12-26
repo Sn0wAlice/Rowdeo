@@ -72,9 +72,15 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
   getTreeItem(element: Element): vscode.TreeItem {
     const { None, Collapsed, Expanded } = vscode.TreeItemCollapsibleState;
     if (element.type === "message") {
-      const item = new vscode.TreeItem(element.text, None);
+      // What is not there is said in the quiet tone of a description.
+      const item = new vscode.TreeItem(element.failed ? element.text : "", None);
       item.tooltip = element.text;
-      item.iconPath = new vscode.ThemeIcon(element.failed ? "error" : "circle-slash");
+      if (element.failed) {
+        const color = new vscode.ThemeColor("problemsErrorIcon.foreground");
+        item.iconPath = new vscode.ThemeIcon("error", color);
+      } else {
+        item.description = element.text;
+      }
       return item;
     }
     if (element.type === "group") {

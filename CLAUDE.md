@@ -30,6 +30,15 @@ Where there are no rows, the webviews show `webview/empty.ts`: a drawing from `s
 - Webviews: strict CSP with a nonce, nothing remote, database content through `textContent` only.
 - The extension stays off in untrusted workspaces. No telemetry.
 
+## Interface
+
+- `webview/base.css` holds the sizes, colours, buttons, fields and messages of every webview, `webview/ui.ts` the icons (codicons, bundled). Use them before writing a new rule.
+- Colours are VS Code's (`--vscode-*`); red `#C8102E` is for the brand and the drawings only. Check dark, light and both high contrast themes: some variables do not exist in all of them.
+- A message is an icon and words, its first line in colour. No tinted box, no bar on its left, no badge. Errors stay on screen, whole and selectable.
+- One filled button per screen. The one next to it is `secondary`, those of toolbars are `quiet`. No button for what cannot be done now, or a disabled one if it comes and goes.
+- Read-write is always said with a word and an open padlock, never by colour alone.
+- In a status line, what happened comes first, in the text colour; time and connection follow, muted.
+
 ## Ways of working
 
 - Everything is written from scratch. Do not read or copy the code, texts or assets of DBCode.

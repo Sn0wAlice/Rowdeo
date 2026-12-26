@@ -1,181 +1,300 @@
+@import "./base.css";
 @import "./empty.css";
 
-html,
 body {
-  height: 100%;
-  margin: 0;
-  padding: 0;
-}
-body {
+  --surface: var(--vscode-panel-background);
   display: flex;
   flex-direction: column;
-  color: var(--vscode-foreground);
-  font: var(--vscode-font-size) var(--vscode-font-family);
+  background: var(--surface);
 }
-[hidden] {
-  display: none !important;
-}
-header {
+header,
+footer {
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 30px;
+  gap: 12px;
+  min-height: 32px;
   padding: 0 12px;
+}
+.status {
+  overflow: hidden;
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
+.status b {
+  color: var(--vscode-foreground);
+}
+/* The server lets this connection write: always said in the colour of warnings. */
 .mode {
-  padding: 1px 6px;
-  border-radius: 3px;
-  color: var(--vscode-statusBarItem-warningForeground);
-  background: var(--vscode-statusBarItem-warningBackground);
-  font-size: 0.85em;
-  font-weight: 600;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--warning);
 }
-.actions {
+header .select {
+  flex: none;
+}
+header select {
+  height: 22px;
+}
+header .actions {
+  flex: none;
   display: flex;
   gap: 6px;
+  margin-left: auto;
 }
-button,
-select {
-  padding: 2px 8px;
-  color: var(--vscode-button-foreground);
-  background: var(--vscode-button-background);
-  border: 0;
-  border-radius: 2px;
-  font: inherit;
-  cursor: pointer;
+header .actions button {
+  height: 22px;
+  padding: 0 10px;
 }
-button.secondary {
-  color: var(--vscode-button-secondaryForeground);
-  background: var(--vscode-button-secondaryBackground);
-}
-select {
-  color: var(--vscode-dropdown-foreground);
-  background: var(--vscode-dropdown-background);
-  border: 1px solid var(--vscode-dropdown-border);
-}
-:focus-visible {
-  outline: 1px solid var(--vscode-focusBorder);
-  outline-offset: -1px;
-}
-.text {
-  font-family: var(--vscode-editor-font-family), monospace;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.error {
-  max-height: 40%;
+body > .message {
   flex-shrink: 0;
+  max-height: 40%;
   overflow: auto;
-  margin: 0 12px 8px;
-  padding: 8px 10px;
-  border-left: 3px solid var(--vscode-errorForeground);
-  background: var(--vscode-inputValidation-errorBackground);
+  padding: 5px 12px 9px;
 }
+.message.error div {
+  font-family: var(--code);
+  font-size: 12px;
+}
+
 main {
   position: relative;
   container-type: size;
+  /* The progress bar comes in from outside. */
+  overflow-x: clip;
   flex: 1;
   min-height: 0;
   display: flex;
+  border-top: 1px solid var(--line);
 }
+header[hidden] ~ main {
+  border-top: 0;
+}
+/* What VS Code shows at the top of a view at work. Not for a fast answer: it would flash.
+   Without rows, the lasso already turns. */
+.working main:has(> .empty[hidden])::before {
+  content: "";
+  position: absolute;
+  z-index: 3;
+  inset: -1px auto auto 0;
+  width: 25%;
+  height: 2px;
+  background: var(--vscode-progressBar-background);
+  animation: work 1.8s 0.4s ease-in-out infinite backwards;
+}
+@keyframes work {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(400%);
+  }
+}
+
 .scroller {
   flex: 1;
   min-width: 0;
   overflow: auto;
   position: relative;
-  border-top: 1px solid var(--vscode-panel-border);
-  font-family: var(--vscode-editor-font-family);
-  font-size: 12px;
+  scrollbar-color: var(--vscode-scrollbarSlider-background) transparent;
+  outline: none;
 }
 .head,
 .row {
   display: grid;
   grid-template-columns: var(--columns);
   width: max-content;
-  line-height: 22px;
+  min-width: 100%;
 }
 .head {
   position: sticky;
   top: 0;
   z-index: 2;
-  line-height: 26px;
-}
-.head > *,
-.row > * {
   box-sizing: border-box;
-  overflow: hidden;
-  padding: 0 8px;
-  text-overflow: ellipsis;
-  white-space: pre;
-  border-right: 1px solid var(--vscode-panel-border);
-}
-.row {
-  height: 22px;
-}
-.row > :not(.corner) {
-  cursor: default;
-}
-.odd {
-  background: var(--vscode-list-hoverBackground);
+  height: 29px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
 }
 .th {
   position: relative;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  white-space: pre;
+}
+.th.number {
+  justify-content: end;
+}
+.name {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  color: inherit;
+  background: none !important;
+  border: 0;
+  border-radius: 2px;
+  font-size: 12px;
   font-weight: 600;
-  background: var(--vscode-editorWidget-background);
-  border-bottom: 1px solid var(--vscode-panel-border);
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: pre;
 }
 .th small {
-  margin-left: 8px;
-  color: var(--vscode-descriptionForeground);
-  font-weight: normal;
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
 }
+.arrow {
+  display: flex;
+  margin: 0 -3px;
+}
+.arrow:empty {
+  display: none;
+}
+.arrow svg {
+  width: 14px;
+  height: 14px;
+}
+/* The edge of a column shows when the pointer is near: it can be dragged. */
 .th i {
   position: absolute;
-  inset: 0 0 0 auto;
-  width: 6px;
+  inset: 6px 0 6px auto;
+  width: 7px;
   cursor: col-resize;
 }
+.head:hover .th i {
+  border-right: 1px solid var(--line);
+}
+.head .th i:hover,
+.head .th i:active {
+  border-right-color: var(--vscode-focusBorder);
+}
+
+.space {
+  overflow: clip;
+  width: max-content;
+  min-width: 100%;
+}
+.row {
+  --tint: transparent;
+  height: 24px;
+  background: var(--tint);
+  font-family: var(--code);
+  font-size: 12px;
+  line-height: 24px;
+}
+.row > * {
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 0 12px;
+  text-overflow: ellipsis;
+  white-space: pre;
+  cursor: default;
+}
+.row > .number,
+.editor.number {
+  text-align: right;
+}
+.odd {
+  --tint: color-mix(in srgb, var(--vscode-foreground) 2.5%, transparent);
+}
+.row:hover {
+  --tint: var(--vscode-list-hoverBackground);
+}
+.row.current {
+  --tint: color-mix(in srgb, var(--vscode-list-inactiveSelectionBackground) 60%, transparent);
+}
+/* Sticky, so it must hide what scrolls below: the surface, then the tint of the row. */
 .corner {
   position: sticky;
   left: 0;
   z-index: 1;
-  color: var(--vscode-descriptionForeground);
-  background: var(--vscode-editorWidget-background);
-  font-weight: normal;
+  background: var(--surface);
+}
+.row > .corner {
+  color: var(--muted);
+  background: linear-gradient(var(--tint) 0 0) var(--surface);
+  font-variant-numeric: tabular-nums;
   text-align: right;
 }
-.space {
-  overflow: clip;
-  overflow-clip-margin: 0;
-  width: max-content;
+.row.current > .corner {
+  color: var(--vscode-foreground);
 }
 .null {
   color: var(--vscode-disabledForeground);
   font-style: italic;
 }
 #selected {
-  outline: 1px solid var(--vscode-focusBorder);
+  outline: 1px solid var(--muted);
   outline-offset: -1px;
+}
+.scroller:focus #selected {
+  outline-color: var(--vscode-focusBorder);
   background: var(--vscode-list-inactiveSelectionBackground);
 }
+
 aside {
+  box-sizing: border-box;
   width: 35%;
   min-width: 200px;
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--vscode-panel-border);
-  border-left: 1px solid var(--vscode-panel-border);
+  border-left: 1px solid var(--line);
 }
 aside > :first-child {
+  flex: none;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 3px 4px 3px 10px;
+  gap: 6px;
+  height: 28px;
+  padding: 0 6px 0 12px;
+  white-space: pre;
+}
+aside strong,
+aside small {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+aside small {
+  flex: 1;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: normal;
 }
 .value {
   flex: 1;
   overflow: auto;
-  padding: 6px 10px;
+  padding: 4px 12px 12px;
+  font-family: var(--code);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   user-select: text;
+}
+
+/* High contrast themes draw edges in place of tints. */
+.vscode-high-contrast .row {
+  --tint: transparent;
+}
+.vscode-high-contrast .row.current {
+  outline: 1px dotted var(--vscode-contrastActiveBorder);
+  outline-offset: -1px;
+}
+.vscode-high-contrast #selected {
+  outline: 2px solid var(--vscode-focusBorder);
+  outline-offset: -2px;
 }

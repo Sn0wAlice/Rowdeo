@@ -2,43 +2,58 @@ import type { Editing, FromTable, TableRequest, ToTable } from "../src/messages.
 import { Edits, type Value } from "./edits.ts";
 import { createEmpty, type Empty } from "./empty.ts";
 import { Rows } from "./rows.ts";
-import { createViewer, duration, find, number, plural, type Source } from "./viewer.ts";
+import { find, icon, showFacts, showMessage } from "./ui.ts";
+import { createViewer, duration, number, plural, type Source } from "./viewer.ts";
 
 declare function acquireVsCodeApi(): { postMessage(message: FromTable): void };
 const vscode = acquireVsCodeApi();
 
+const UNDO_KEY = navigator.platform.startsWith("Mac") ? "⌘Z" : "Ctrl+Z";
+const REDO_KEY = navigator.platform.startsWith("Mac") ? "⇧⌘Z" : "Ctrl+Shift+Z";
+/** A button that is only an icon: its name shows on hover, with its keys. */
+const tool = (name: string, look: Parameters<typeof icon>[0], label: string, keys = ""): string =>
+  `<button type="button" class="${name} quiet square" aria-label="${label}" title="${label}${keys && ` (${keys})`}">${icon(look)}</button>`;
+
 document.body.innerHTML = `
 <header>
-  <button class="refresh secondary">Refresh</button>
-  <form>
+  ${tool("refresh", "refresh", "Refresh")}
+  <form class="field">
     <label>WHERE <input class="filter" spellcheck="false" placeholder="amount > 100 AND name LIKE 'A%'"></label>
-    <button>Apply</button>
+    <button class="apply quiet">Apply</button>
   </form>
-  <input class="search" type="search" aria-label="Search loaded rows" placeholder="Search loaded rows">
+  <label class="field">${icon("search")}<input class="search" type="search" aria-label="Search loaded rows" placeholder="Search loaded rows"></label>
 </header>
 <div class="tools" role="toolbar" aria-label="Edit rows" hidden>
-  <span class="mode">READ-WRITE</span>
-  <button class="add secondary">Add Row</button>
-  <button class="copy secondary">Duplicate Row</button>
-  <button class="delete secondary">Delete Row</button>
-  <button class="set-null secondary">Set NULL</button>
-  <button class="set-default secondary">Set DEFAULT</button>
-  <button class="undo secondary">Undo</button>
-  <button class="redo secondary">Redo</button>
+  <span class="mode">${icon("unlock")} Read-write</span>
+  <span class="group">
+    <button class="add quiet">${icon("add")} Add Row</button>
+    ${tool("copy", "copy", "Duplicate Row")}
+    ${tool("delete", "trash", "Delete Row")}
+  </span>
+  <span class="group">
+    <button class="set-null quiet" title="Set the selected cell to NULL">Set NULL</button>
+    <button class="set-default quiet" title="Leave the selected cell to the server">Set DEFAULT</button>
+  </span>
+  <span class="group">
+    ${tool("undo", "undo", "Undo", UNDO_KEY)}
+    ${tool("redo", "redo", "Redo", REDO_KEY)}
+  </span>
   <span class="note"></span>
-  <button class="discard secondary">Discard</button>
-  <button class="review"></button>
+  <span class="pending" hidden>
+    <button class="discard secondary">Discard</button>
+    <button class="review"></button>
+  </span>
 </div>
-<div class="error text" role="alert" hidden></div>
+<div class="message" role="alert" hidden></div>
 <main></main>
 <footer>
   <span class="status" role="status"></span>
-  <button class="more secondary" hidden>Load More</button>
-  <button class="stop secondary" hidden>Cancel</button>
+  <button class="more quiet" hidden>Load More</button>
+  <button class="stop quiet" hidden>Cancel</button>
 </footer>
-<dialog aria-labelledby="review-title">
+<dialog aria-labelledby="review-title" tabindex="-1">
   <h2 id="review-title"></h2>
-  <div class="sql text" tabindex="0"></div>
+  <div class="sql" tabindex="0"></div>
   <div class="buttons">
     <button class="back secondary">Back</button>
     <button class="save">Save Changes</button>
@@ -50,7 +65,7 @@ const search = find<HTMLInputElement>(".search");
 const status = find(".status");
 const more = find(".more");
 const stop = find(".stop");
-const errorBox = find(".error");
+const errorBox = find(".message");
 const button = (name: string): HTMLButtonElement => find<HTMLButtonElement>(`.${name}`);
 const dialog = find<HTMLDialogElement>("dialog");
 const viewer = createViewer(find("main"), {
@@ -197,6 +212,11 @@ function empty(): Empty | undefined {
   };
 }
 
+/** Says that the typed filter is not the one of the rows on screen. */
+function showFilter(): void {
+  button("apply").classList.toggle("waiting", filter.value !== applied);
+}
+
 function loadMore(): void {
   load(false);
 }
@@ -206,14 +226,14 @@ function showStatus(): void {
   const loaded = `${plural(rows.count, "row")}${hasMore || loading ? " loaded" : ""}`;
   const found =
     matches && `${number.format(matches.length)} of ${number.format(rows.count)} loaded rows match`;
-  status.textContent = `${found ?? loaded} · ${loading ? "Loading…" : duration(elapsed)}`;
+  showFacts(status, found ?? loaded, loading ? "Loading…" : duration(elapsed));
+  document.body.classList.toggle("working", loading);
   stop.hidden = !loading;
   more.hidden = !hasMore || loading;
 }
 
 function showError(message: string): void {
-  errorBox.textContent = message;
-  errorBox.hidden = message === "";
+  showMessage(errorBox, "error", message);
 }
 
 /** New rows come first, then the loaded rows that contain the searched text. */
@@ -259,7 +279,7 @@ function canEdit(id: number): boolean {
 /** Reading the table again would lose the changes. */
 function hasUnsaved(): boolean {
   if (edits.count > 0) {
-    showError("Save or discard your changes first.");
+    showMessage(errorBox, "warning", "Save or discard your changes first.");
   }
   return edits.count > 0;
 }
@@ -274,14 +294,18 @@ function showTools(): void {
   button("copy").disabled = !editing.insert || id === undefined;
   button("delete").disabled = id === undefined || (id >= 0 && editing.key.length === 0);
   const deleted = id !== undefined && edits.mark(id) === "deleted";
-  button("delete").textContent = deleted ? "Restore Row" : "Delete Row";
+  button("delete").title = button("delete").ariaLabel = deleted ? "Restore Row" : "Delete Row";
+  button("delete").classList.toggle("on", deleted);
   button("set-null").disabled = !editable;
   button("set-default").disabled = id === undefined || id >= 0;
   button("undo").disabled = !edits.canUndo;
   button("redo").disabled = !edits.canRedo;
-  button("discard").disabled = count === 0;
-  button("review").disabled = count === 0;
-  button("review").textContent = count === 0 ? "No Changes" : `Review ${plural(count, "Change")}`;
+  const pending = find(".pending");
+  if (count === 0 && pending.contains(document.activeElement)) {
+    find(".scroller").focus();
+  }
+  pending.hidden = count === 0;
+  button("review").textContent = `Review ${plural(count, "Change")}`;
 }
 
 function edited(): void {
@@ -317,6 +341,8 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
       button("save").disabled = false;
       button("back").disabled = false;
       dialog.showModal();
+      // Not its SQL, which would get a focus ring before any key.
+      dialog.focus();
       return;
     case "saved":
       edits.saved(data.error === null ? undefined : data.applied);
@@ -380,6 +406,7 @@ find("form").addEventListener("submit", (event) => {
   event.preventDefault();
   if (!hasUnsaved()) {
     applied = filter.value;
+    showFilter();
     load(true);
   }
 });
@@ -394,6 +421,7 @@ stop.addEventListener("click", () => {
   hasMore = false;
   finish("cancelled");
 });
+filter.addEventListener("input", showFilter);
 search.addEventListener("input", () => {
   searchRows();
   viewer.replace(source);

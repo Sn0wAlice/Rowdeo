@@ -23,8 +23,12 @@ Rowdeo is in preview.
 ## Safe by default
 
 - Connections are read-only unless you say otherwise. The database server enforces it.
-- Connections that can write are marked `RW`, and their results show `READ-WRITE`.
+- Connections that can write are marked `RW`, and their tables and results say **Read-write**.
 - Passwords are kept in your system's secret storage, never in the settings.
 - TLS certificates are checked. Turning encryption off is a choice you make for each connection.
 - No telemetry.
 - Rowdeo stays off in workspaces you have not trusted.
+
+## Credits
+
+Interface icons: [Codicons](https://github.com/microsoft/vscode-codicons) by Microsoft, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

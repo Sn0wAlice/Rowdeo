@@ -1,32 +1,16 @@
+@import "./base.css";
 @import "./empty.css";
 
-html,
-body {
-  height: 100%;
-  margin: 0;
-  padding: 0;
-}
-body {
-  color: var(--vscode-foreground);
-  font: var(--vscode-font-size) var(--vscode-font-family);
-}
 main {
   position: relative;
   container-type: size;
   height: 100%;
 }
-button {
-  color: var(--vscode-button-foreground);
-  background: var(--vscode-button-background);
-  border: 0;
-  border-radius: 2px;
-  font: inherit;
-  cursor: pointer;
+/* As wide as the buttons that VS Code puts in an empty view. */
+.empty .words {
+  width: 100%;
+  max-width: 300px;
 }
-button:hover {
-  background: var(--vscode-button-hoverBackground);
-}
-:focus-visible {
-  outline: 1px solid var(--vscode-focusBorder);
-  outline-offset: 2px;
+.empty .actions button {
+  flex: 1;
 }
