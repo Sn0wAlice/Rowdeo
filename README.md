@@ -1,45 +1,56 @@
-# Rowdeo
+<p align="center">
+  <a href="https://github.com/Sn0wAlice/Rowdeo/wiki"><img src="branding/banner.svg" width="720" alt="Rowdeo"></a>
+</p>
 
-A VS Code extension to browse and query PostgreSQL, MySQL, MariaDB, ClickHouse, SQLite and their cousins. Read-only by default.
+<h3 align="center">Rope in your data.</h3>
 
-What it does for its users is in [extension/README.md](extension/README.md), which is also its Marketplace page. The documentation is in the [wiki](https://github.com/Sn0wAlice/Rowdeo/wiki), written in [wiki/](wiki).
+<p align="center">
+  Browse, query and edit your databases without leaving VS Code.<br>
+  <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/Getting-Started"><b>Get started</b></a> ·
+  <a href="https://github.com/Sn0wAlice/Rowdeo/wiki"><b>Documentation</b></a> ·
+  <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/Security"><b>Security</b></a> ·
+  <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/Development"><b>Develop</b></a>
+</p>
 
-## Develop
+<p align="center">
+  <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/PostgreSQL"><img src="extension/media/drivers/postgres.svg" height="28" alt="PostgreSQL" title="PostgreSQL"></a>&nbsp;
+  <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/MySQL"><img src="extension/media/drivers/mysql.svg" height="28" alt="MySQL" title="MySQL"></a>&nbsp;
+  <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/MySQL"><img src="extension/media/drivers/mariadb.svg" height="28" alt="MariaDB" title="MariaDB"></a>&nbsp;
+  <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/ClickHouse"><img src="extension/media/drivers/clickhouse.svg" height="28" alt="ClickHouse" title="ClickHouse"></a>&nbsp;
+  <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/SQLite"><img src="extension/media/drivers/sqlite.svg" height="28" alt="SQLite" title="SQLite"></a>&nbsp;
+  <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/PostgreSQL-Family"><img src="extension/media/drivers/timescaledb.svg" height="28" alt="TimescaleDB" title="TimescaleDB"></a>&nbsp;
+  <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/PostgreSQL-Family"><img src="extension/media/drivers/cockroachdb.svg" height="28" alt="CockroachDB" title="CockroachDB"></a>&nbsp;
+  <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/PostgreSQL-Family"><img src="extension/media/drivers/yugabytedb.svg" height="28" alt="YugabyteDB" title="YugabyteDB"></a>&nbsp;
+  <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/PostgreSQL-Family"><img src="extension/media/drivers/greenplum.svg" height="28" alt="Greenplum" title="Greenplum"></a>&nbsp;
+  <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/PostgreSQL-Family"><img src="extension/media/drivers/risingwave.svg" height="28" alt="RisingWave" title="RisingWave"></a>&nbsp;
+  <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/PostgreSQL-Family"><img src="extension/media/drivers/questdb.svg" height="28" alt="QuestDB" title="QuestDB"></a>&nbsp;
+  <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/PostgreSQL-Family"><img src="extension/media/drivers/h2.svg" height="28" alt="H2" title="H2"></a>&nbsp;
+  <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/MySQL"><img src="extension/media/drivers/tidb.svg" height="28" alt="TiDB" title="TiDB"></a>&nbsp;
+  <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/MySQL"><img src="extension/media/drivers/singlestore.svg" height="28" alt="SingleStore" title="SingleStore"></a>&nbsp;
+  <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/MySQL"><img src="extension/media/drivers/doris.svg" height="28" alt="Apache Doris" title="Apache Doris"></a>&nbsp;
+  <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/MySQL"><img src="extension/media/drivers/starrocks.svg" height="28" alt="StarRocks" title="StarRocks"></a>&nbsp;
+  <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/SQLite"><img src="extension/media/drivers/pocketbase.svg" height="28" alt="PocketBase" title="PocketBase"></a>&nbsp;
+  <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/SQLite"><img src="extension/media/drivers/libsql.svg" height="28" alt="libSQL" title="libSQL"></a>
+</p>
 
-You need Rust 1.89, Node 24, Docker and VS Code.
+## What it does
 
-```bash
-# Test databases, on this machine only.
-docker compose -f testdata/postgres/compose.yml up -d --wait
-docker compose -f testdata/mysql/compose.yml up -d --wait  # MySQL, MariaDB and TiDB
-docker compose -f testdata/clickhouse/compose.yml up -d --wait
-docker compose -f testdata/sqlite/compose.yml up -d --wait # libSQL and PocketBase
-cargo run -p rowdeo-sqlite --example testdata              # the SQLite file
-cd extension
-npm ci
-npm run build:dev             # Rust binary, webviews and extension
-```
+Rowdeo puts your databases in the side bar of VS Code, next to your code. Open a connection, walk through its schemas and tables, and click one to see its rows: filter them, sort them, search them, or switch to a dashboard that shows what each column holds. On a connection that can write, change cells as in a spreadsheet, then read the SQL before anything is saved.
 
-Open the repository in VS Code and press F5. The debug window already has connections to the test databases, and `testdata/samples` has queries to try.
+It also turns your `.sql` files into a place to work. Run a whole file or just a selection, with your own tables and columns suggested as you type, and get the results in a grid that stays quick with a million rows. Copy what you need as CSV, JSON, Markdown or SQL. It works the same way with PostgreSQL, MySQL, ClickHouse, SQLite and [their cousins](https://github.com/Sn0wAlice/Rowdeo/wiki#databases), and each one only shows what it can really do.
 
-The other databases start one at a time, by their name in the `compose.yml` of `testdata/postgres` or `testdata/mysql`: some need several GB of memory. For example, `docker compose -f testdata/postgres/compose.yml up -d --wait timescaledb`.
+## Why Rowdeo
 
-## Check
+- **Safe by default.** Connections are read-only until you say otherwise. The database enforces it, and Rowdeo tells you about those that cannot.
+- **From the rows to the big picture.** [Browse](https://github.com/Sn0wAlice/Rowdeo/wiki/Browse-Tables) and [edit](https://github.com/Sn0wAlice/Rowdeo/wiki/Edit-Rows) a table, or [explore](https://github.com/Sn0wAlice/Rowdeo/wiki/Explore-Tables) it as a dashboard.
+- **Made for SQL files.** [Run](https://github.com/Sn0wAlice/Rowdeo/wiki/Run-Queries) a file or a selection, with suggestions from your own tables, and cancel for real.
+- **Every digit kept.** Huge results load in batches, and no number is rounded on the way.
+- **Nothing leaves.** No telemetry: Rowdeo talks to your databases and to nothing else.
 
-```bash
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace        # needs the databases above; the others are ignored
-node scripts/check-wiki.mjs   # links of the wiki
-cd extension && npm run check # needs `cargo build` too
-```
+Rowdeo is in preview and not on the Marketplace yet: [build it from source](https://github.com/Sn0wAlice/Rowdeo/wiki/Getting-Started#install).
 
-A new database starts with [docs/drivers.md](docs/drivers.md).
+## Work on it
 
-## Package
+[Development](https://github.com/Sn0wAlice/Rowdeo/wiki/Development) has the commands to build, run and check Rowdeo. To add a database, start with [docs/drivers.md](docs/drivers.md). The documentation is written in [wiki/](wiki).
 
-```bash
-cd extension && npm run package
-```
-
-This makes a `.vsix` for the platform you are on. Install it with `code --install-extension <file>`.
+<sub>The logos only tell which databases Rowdeo works with, and remain the trademarks of their owners.</sub>

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 220" fill="none" role="img" aria-label="Rowdeo">
+<rect width="720" height="220" rx="20" fill="#C8102E"/>
+<g stroke="#fff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
+  <!-- The R of icon.svg, then letters drawn with the same rope. -->
+  <g transform="translate(34 58)">
+    <mask id="gap" maskUnits="userSpaceOnUse" x="0" y="0" width="96" height="96">
+      <path fill="#fff" stroke="none" d="M0 0h96v96H0z"/>
+      <path stroke="#000" stroke-width="18" d="M52 54C38 55 24 52 11 44"/>
+    </mask>
+    <path mask="url(#gap)" d="M28 87V35C28 18 42 10 58 10C75 10 87 19 87 31C87 45 71 53 52 54"/>
+    <path d="M52 54C38 55 24 52 11 44M55 54C65 59 69 76 85 87"/>
+    <circle cx="126" cy="66" r="21"/>
+    <path d="M166 45L179 87L191 54L203 87L216 45"/>
+    <circle cx="255" cy="66" r="21"/>
+    <path d="M276 10V87"/>
+    <path d="M296 66H338C338 54 329 45 317 45C305 45 296 54 296 66C296 78 305 87 317 87C325 87 331 84 335 78"/>
+    <circle cx="379" cy="66" r="21"/>
+  </g>
+  <!-- The rope goes behind the database, then around it. -->
+  <path d="M413 145C450 145 462 96 500 96C516 96 520 104 528 112C536 92 566 86 594 86C634 86 660 98 660 112"/>
+  <path stroke="#C8102E" stroke-opacity=".38" stroke-linecap="butt" stroke-dasharray="1.6 6.4" d="M424 143C452 136 462 96 500 96C516 96 520 104 528 112C536 92 566 86 594 86C634 86 660 98 660 112"/>
+  <path fill="#C8102E" stroke-width="7" d="M552 62V158C552 168 570 175 594 175C618 175 636 168 636 158V62"/>
+  <ellipse cx="594" cy="62" rx="42" ry="15" fill="#C8102E" stroke-width="7"/>
+  <path d="M660 112C660 127 632 138 594 138C558 138 528 127 528 112"/>
+  <path stroke="#C8102E" stroke-opacity=".38" stroke-linecap="butt" stroke-dasharray="1.6 6.4" d="M660 112C660 127 632 138 594 138C558 138 528 127 528 112"/>
+</g>
+</svg>

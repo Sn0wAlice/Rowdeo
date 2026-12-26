@@ -1,6 +1,6 @@
 # Rowdeo
 
-VS Code extension to browse and query databases: PostgreSQL, MySQL, ClickHouse, SQLite and the databases that speak their protocols now, others later. Commands are in README.md.
+VS Code extension to browse and query databases: PostgreSQL, MySQL, ClickHouse, SQLite and the databases that speak their protocols now, others later. Commands are in `wiki/Development.md`.
 
 ## Architecture
 
