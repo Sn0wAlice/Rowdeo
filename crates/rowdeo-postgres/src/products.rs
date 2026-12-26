@@ -31,6 +31,7 @@ pub const PRODUCTS: &[Product] = &[
             locks: true,
             replication: true,
             explore: true,
+            search: true,
         },
     },
     Product {
@@ -45,6 +46,7 @@ pub const PRODUCTS: &[Product] = &[
             locks: true,
             replication: true,
             explore: true,
+            search: true,
         },
     },
     Product {
@@ -60,6 +62,7 @@ pub const PRODUCTS: &[Product] = &[
             locks: false,
             replication: false,
             explore: true,
+            search: true,
         },
     },
     Product {
@@ -74,6 +77,7 @@ pub const PRODUCTS: &[Product] = &[
             locks: true,
             replication: true,
             explore: true,
+            search: true,
         },
     },
     Product {
@@ -89,6 +93,8 @@ pub const PRODUCTS: &[Product] = &[
             locks: true,
             replication: true,
             explore: true,
+            // Not checked on this server yet.
+            search: false,
         },
     },
     Product {
@@ -104,6 +110,7 @@ pub const PRODUCTS: &[Product] = &[
             locks: false,
             replication: false,
             explore: true,
+            search: true,
         },
     },
     Product {
@@ -121,6 +128,7 @@ pub const PRODUCTS: &[Product] = &[
             locks: false,
             replication: false,
             explore: true,
+            search: true,
         },
     },
     Product {
@@ -136,6 +144,7 @@ pub const PRODUCTS: &[Product] = &[
             locks: true,
             replication: false,
             explore: true,
+            search: true,
         },
     },
 ];
@@ -187,6 +196,8 @@ pub struct Flavor {
     /// Reads the table, the name and the type of the columns of a schema whose name ends with `id`:
     /// those of its tables, and of the given one if it is a view.
     pub identifiers: &'static str,
+    /// SQL that finds a text in a column, both as SQL.
+    pub contains: fn(&str, &str) -> String,
     /// Has `corr`.
     pub correlates: bool,
     /// Reads the names of the columns whose order costs nothing, for Explore to read the first
@@ -351,6 +362,9 @@ const POSTGRES: Flavor = Flavor {
             AND c.relispartition IS NOT TRUE AND a.attnum > 0 AND NOT a.attisdropped
             AND lower(a.attname::text) LIKE '%id'
         ORDER BY c.relname, a.attnum",
+    contains: |column, text| {
+        format!("position(lower({text}) IN lower(CAST({column} AS text))) > 0")
+    },
     correlates: true,
     types: Some(|_| {
         "SELECT a.attname::text, COALESCE(b.typname, t.typname)::text, t.typcategory::text
@@ -497,6 +511,7 @@ const QUESTDB: Flavor = Flavor {
         )
     }),
     statement: |_, column, from, narrow| questdb::statement(column, from, narrow),
+    contains: |column, text| format!("strpos(lower(CAST({column} AS varchar)), lower({text})) > 0"),
     foreign_keys: None,
     identifiers: "SELECT table_name, column_name, data_type FROM information_schema.columns
         WHERE table_schema = $1 AND $2 <> '' AND lower(column_name) LIKE '%id'

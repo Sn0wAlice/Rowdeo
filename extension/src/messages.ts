@@ -10,7 +10,7 @@ export interface Product {
   /** Otherwise nothing can keep the connection from writing. */
   readOnly: boolean;
   hint: string | null;
-  capabilities: { explore: boolean };
+  capabilities: { explore: boolean; search: boolean };
   syntax: Syntax;
 }
 

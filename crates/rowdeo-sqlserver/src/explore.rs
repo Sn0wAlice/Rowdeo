@@ -155,7 +155,7 @@ fn trimmed(sql: &str) -> String {
 
 /// The shortest text that gives the same double, out of those that the server writes: 6 digits, some
 /// decimals, then 16 and 17 digits. FORMAT would do better, but it loads .NET.
-fn double_text(sql: &str) -> String {
+pub fn double_text(sql: &str) -> String {
     let decimals = |count: u32| trimmed(&format!("LTRIM(STR({sql}, 40, {count}))"));
     format!(
         "(SELECT TOP (1) t FROM (VALUES (1, CONVERT(nvarchar(40), {sql})), (2, {}), (3, {}),

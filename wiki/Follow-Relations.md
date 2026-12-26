@@ -11,7 +11,7 @@ In a table tab, a column that is part of a link has an icon next to its name. Ho
 
 When there are several, choose from the list. It says which tables this row refers to, and which ones refer to it.
 
-The rows open in a tab named after their table, with **(related)**. Its `WHERE` holds the condition, so you can read it, change it or clear it. The next rows you follow into that table use the same tab, unless it has changes that are not saved.
+The rows open in a tab named after their table, with **(filtered)**. Its `WHERE` holds the condition, so you can read it, change it or clear it. The next rows you follow into that table use the same tab, unless it has changes that are not saved.
 
 A key made of several columns is followed whole. Where one of them is `NULL`, the row is linked to nothing.
 
@@ -28,7 +28,8 @@ A question mark means that nothing declares it. Rowdeo guessed it from the names
 | PostgreSQL, TimescaleDB, CockroachDB, YugabyteDB, Greenplum, H2 | declared and guessed |
 | MySQL, MariaDB | declared and guessed |
 | SQLite, PocketBase, libSQL | declared and guessed |
-| TiDB, ClickHouse, QuestDB, RisingWave | guessed only |
-| SQL Server, DuckDB and data files, SingleStore, Apache Doris, StarRocks | none yet |
+| SQL Server, DuckDB | declared and guessed |
+| TiDB, ClickHouse, QuestDB, RisingWave, data files | guessed only |
+| SingleStore, Apache Doris, StarRocks | none yet |
 
 Links are read when the tab opens. If you add a foreign key, close the tab and open it again.

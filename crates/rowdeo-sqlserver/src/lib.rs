@@ -6,6 +6,7 @@ mod execution;
 mod explore;
 mod introspect;
 mod script;
+mod search;
 mod split;
 mod transport;
 mod value;
@@ -16,8 +17,8 @@ use client::Client;
 use execution::SqlServerExecution;
 use rowdeo_core::{
     ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Driver, Editing, Error,
-    Execution, Exploration, ExploreQuery, Kind, Node, Product, Result, Session, Syntax, TableQuery,
-    Target, async_trait,
+    Execution, Exploration, ExploreQuery, Kind, Node, Product, Relation, Result, Search, Session,
+    Syntax, TableQuery, Target, async_trait,
 };
 use tokio::{
     sync::{Mutex, MutexGuard},
@@ -46,6 +47,7 @@ const PRODUCTS: &[Product] = &[Product {
         locks: true,
         replication: true,
         explore: true,
+        search: true,
     },
 }];
 
@@ -198,6 +200,14 @@ impl Session for SqlServerSession {
         let path = Path::of(&query.path)?;
         let exploration = explore::plan(&mut *self.browse().await?, path, query).await?;
         Ok((Box::new(self.reader(path.database).await?), exploration))
+    }
+
+    async fn relations(&self, path: &[String]) -> Result<Vec<Relation>> {
+        introspect::relations(&mut *self.browse().await?, path).await
+    }
+
+    async fn search(&self, path: &[String], text: &str) -> Result<Search> {
+        search::plan(&mut *self.browse().await?, Path::of(path)?, text).await
     }
 
     async fn editing(&self, path: &[String]) -> Result<Editing> {

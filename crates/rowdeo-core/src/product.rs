@@ -48,6 +48,8 @@ pub struct Capabilities {
     pub replication: bool,
     /// `Session::explore` works.
     pub explore: bool,
+    /// `Session::search` works.
+    pub search: bool,
 }
 
 impl Product {

@@ -69,7 +69,7 @@ pub async fn plan(
     })
 }
 
-async fn columns(
+pub async fn columns(
     client: &Client,
     flavor: &Flavor,
     schema: &str,

@@ -4,6 +4,7 @@
 use std::{
     net::{Shutdown, TcpStream as Socket},
     sync::Arc,
+    time::Duration,
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
@@ -22,7 +23,7 @@ use rusqlite::types::Value;
 use rustls::pki_types::ServerName;
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
-use tokio::net::TcpStream;
+use tokio::{net::TcpStream, runtime::Handle, time::timeout};
 use tokio_rustls::TlsConnector;
 
 use crate::{Connection, file::type_name, value};
@@ -96,7 +97,7 @@ impl Server {
             None => open(stream).await?,
         };
         Ok(ServerConnection {
-            sender,
+            sender: Some(sender),
             socket: Arc::new(socket),
             host: self.host_header.clone(),
             authorization: self.authorization.clone(),
@@ -129,10 +130,10 @@ fn connection_error(error: impl std::error::Error) -> Error {
 }
 
 /// The server keeps a SQLite connection for it, and finds it again with the baton.
-// ponytail: left to the server, which forgets it after 10 seconds. Close it with a last request if
-// its limit of connections (128) ever gets in the way.
+/// It has 128 of them for everyone, and forgets one after 10 seconds: `drop` gives it back at once.
 pub struct ServerConnection {
-    sender: SendRequest<Full<Bytes>>,
+    /// `None` once dropped.
+    sender: Option<SendRequest<Full<Bytes>>>,
     socket: Arc<Socket>,
     host: HeaderValue,
     authorization: Option<HeaderValue>,
@@ -144,9 +145,29 @@ pub struct ServerConnection {
 impl Drop for ServerConnection {
     /// The server stops the running statement when its client is gone.
     fn drop(&mut self) {
-        self.socket.shutdown(Shutdown::Both).ok();
+        let request = self.baton.take().filter(|_| self.answer.is_none());
+        let request = request.and_then(|baton| {
+            let body = json!({ "baton": baton, "requests": [{ "type": "close" }] });
+            self.request("/v3/pipeline", &body).ok()
+        });
+        let socket = self.socket.clone();
+        match (request, self.sender.take(), Handle::try_current()) {
+            (Some(request), Some(mut sender), Ok(runtime)) => {
+                runtime.spawn(async move {
+                    let close = async {
+                        sender.ready().await?;
+                        sender.send_request(request).await
+                    };
+                    drop(timeout(CLOSE_TIMEOUT, close).await);
+                    socket.shutdown(Shutdown::Both).ok();
+                });
+            }
+            _ => drop(socket.shutdown(Shutdown::Both)),
+        }
     }
 }
+
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Lines of JSON, read as they come.
 struct Answer {
@@ -281,6 +302,15 @@ impl Answer {
 const MAX_ERROR_BYTES: usize = 1 << 16;
 
 impl ServerConnection {
+    fn request(&self, path: &str, body: &Json) -> Result<Request<Full<Bytes>>> {
+        let mut request = Request::post(path).header(HOST, &self.host);
+        if let Some(authorization) = &self.authorization {
+            request = request.header(AUTHORIZATION, authorization);
+        }
+        let body = Full::from(body.to_string());
+        request.body(body).map_err(connection_error)
+    }
+
     async fn run(&mut self, sql: &str, params: Vec<Value>) -> Result<Vec<Column>> {
         let args = params
             .into_iter()
@@ -288,15 +318,10 @@ impl ServerConnection {
             .collect::<Result<Vec<_>>>()?;
         let steps = json!([{ "stmt": { "sql": sql, "args": args } }]);
         let body = json!({ "baton": self.baton.take(), "batch": { "steps": steps } });
-        let mut request = Request::post("/v3/cursor").header(HOST, &self.host);
-        if let Some(authorization) = &self.authorization {
-            request = request.header(AUTHORIZATION, authorization);
-        }
-        let request = request
-            .body(Full::from(body.to_string()))
-            .map_err(connection_error)?;
-        self.sender.ready().await.map_err(connection_error)?;
-        let response = self.sender.send_request(request).await;
+        let request = self.request("/v3/cursor", &body)?;
+        let sender = self.sender.as_mut().ok_or_else(unexpected)?;
+        sender.ready().await.map_err(connection_error)?;
+        let response = sender.send_request(request).await;
         let (head, body) = response.map_err(connection_error)?.into_parts();
         if head.status != StatusCode::OK {
             return Err(refusal(head.status, body).await);

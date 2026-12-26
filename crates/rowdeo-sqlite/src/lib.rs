@@ -13,8 +13,8 @@ use std::{sync::Arc, time::Duration};
 
 use rowdeo_core::{
     ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Driver, Editing, Error,
-    Execution, Exploration, ExploreQuery, Kind, Node, Product, Relation, Result, Session,
-    TableQuery, Target, async_trait,
+    Execution, Exploration, ExploreQuery, Kind, Node, Product, Relation, Result, Search, Session,
+    TableQuery, Target, async_trait, search::Holds,
 };
 use rusqlite::types::Value;
 use tokio::time::timeout;
@@ -27,6 +27,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     locks: false,
     replication: false,
     explore: true,
+    search: true,
 };
 
 const POCKETBASE: &str = "pocketbase";
@@ -187,6 +188,21 @@ impl Session for SqliteSession {
             statement = statement.replacen('*', &format!("{rowid}, *"), 1);
         }
         Ok((connection, statement))
+    }
+
+    async fn search(&self, path: &[String], text: &str) -> Result<Search> {
+        let mut connection = self.connector.connect().await?;
+        let table = introspect::table(&mut *connection, table_name(path)?).await?;
+        // Any column can hold any type, and the text of a binary value is not what the grid shows.
+        let text_sql = value::literal(&Value::Text(text.into()));
+        let columns = table.columns.iter().map(|column| {
+            let name = table.column(&column.name);
+            let condition = format!(
+                "(typeof({name}) <> 'blob' AND instr(lower({name}), lower({text_sql})) > 0)"
+            );
+            (column.name.clone(), Holds::Text, condition)
+        });
+        Ok(Search::new(text, columns))
     }
 
     async fn relations(&self, path: &[String]) -> Result<Vec<Relation>> {

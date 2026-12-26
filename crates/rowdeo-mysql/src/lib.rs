@@ -7,6 +7,7 @@ mod execution;
 mod explore;
 mod introspect;
 mod script;
+mod search;
 mod split;
 mod value;
 
@@ -15,8 +16,8 @@ use std::{sync::Arc, time::Duration};
 use client::{Client, Protocol};
 use rowdeo_core::{
     Address, Applied, Capabilities, Cell, Change, ConnectConfig, Driver, Editing, Error, Execution,
-    Exploration, ExploreQuery, Kind, Node, Product, READ_ONLY_REFUSAL, Relation, Result, Session,
-    Syntax, TableQuery, Target, Tls, async_trait, tls_config,
+    Exploration, ExploreQuery, Kind, Node, Product, READ_ONLY_REFUSAL, Relation, Result, Search,
+    Session, Syntax, TableQuery, Target, Tls, async_trait, tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{
@@ -38,6 +39,7 @@ const MYSQL: Product = Product {
         locks: true,
         replication: true,
         explore: true,
+        search: true,
     },
 };
 
@@ -71,6 +73,7 @@ const PRODUCTS: &[Product] = &[
             locks: true,
             replication: false,
             explore: true,
+            search: true,
         },
     },
     // Accepts `transaction_read_only`, and ignores it.
@@ -86,6 +89,8 @@ const PRODUCTS: &[Product] = &[
             locks: false,
             replication: true,
             explore: true,
+            // Not checked on this server yet.
+            search: false,
         },
     },
     DORIS,
@@ -109,6 +114,8 @@ const DORIS: Product = Product {
         locks: false,
         replication: false,
         explore: true,
+        // Not checked on this server yet.
+        search: false,
     },
 };
 
@@ -244,6 +251,11 @@ impl Session for MysqlSession {
         let mut client = self.connector.connect(Some(database)).await?;
         self.expect_one(&mut client, &statement)?;
         Ok((self.execution(client), statement))
+    }
+
+    async fn search(&self, path: &[String], text: &str) -> Result<Search> {
+        let (database, table) = table_path(path)?;
+        search::plan(&mut *self.browse().await?, database, table, text).await
     }
 
     async fn relations(&self, path: &[String]) -> Result<Vec<Relation>> {

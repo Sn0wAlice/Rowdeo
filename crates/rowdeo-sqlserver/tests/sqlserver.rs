@@ -927,6 +927,14 @@ async fn copies_every_type_as_sql() {
     assert_eq!(read.as_deref(), Some("a\\\nb\\\r\n"));
 }
 
+#[tokio::test]
+async fn follows_relations() {
+    let create = |sql: &str| sql.to_owned();
+    let (driver, config) = (&SqlServerDriver, config(false));
+    let parent = ["demo", "scratch"];
+    rowdeo_testkit::check_relations(driver, "sqlserver", config, &parent, create).await;
+}
+
 async fn explore(
     session: &Arc<dyn Session>,
     path: &[String],

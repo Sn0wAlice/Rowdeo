@@ -6,6 +6,7 @@
 **Use it**
 - [Connections](Connections)
 - [Browse tables](Browse-Tables)
+- [Search a database](Search)
 - [Follow relations](Follow-Relations)
 - [Explore a table](Explore-Tables)
 - [Edit rows](Edit-Rows)

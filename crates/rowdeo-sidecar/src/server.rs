@@ -230,6 +230,14 @@ struct ChangeParams {
     changes: Vec<Change>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SearchParams {
+    session_id: String,
+    path: Vec<String>,
+    text: String,
+}
+
 /// The names of the columns are those of the other table, and the types those of the values.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -307,6 +315,7 @@ impl Server {
             "editing" => rpc::params(params).and_then(|p| self.editing(p)),
             "preview" => rpc::params(params).and_then(|p| self.preview(p)),
             "apply" => rpc::params(params).and_then(|p| self.apply(p)),
+            "search" => rpc::params(params).and_then(|p| self.search(p)),
             "relations" => rpc::params(params).and_then(|p| self.relations(p)),
             "related" => rpc::params(params).and_then(|p| self.related(&p)),
             "target" => rpc::params(params).and_then(|p| self.target(p)),
@@ -417,6 +426,12 @@ impl Server {
             async move { Ok(json!({ "relations": session.relations(&params.path).await? })) }
                 .boxed(),
         )
+    }
+
+    /// Reads the catalog only: `table` then runs the filter that this returns.
+    fn search(&self, params: SearchParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let session = self.session(&params.session_id)?.session;
+        Ok(async move { Ok(json!(session.search(&params.path, &params.text).await?)) }.boxed())
     }
 
     /// The condition that finds the rows of the other table.
@@ -913,6 +928,7 @@ mod tests {
                         locks: false,
                         replication: false,
                         explore: true,
+                        search: false,
                     },
                 }]
             }

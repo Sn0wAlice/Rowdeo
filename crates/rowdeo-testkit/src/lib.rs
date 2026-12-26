@@ -113,6 +113,9 @@ pub async fn check(sample: Sample<'_>) {
     if product.capabilities.explore {
         explore(session.as_ref(), &path).await;
     }
+    if product.capabilities.search {
+        search(session.as_ref(), &path).await;
+    }
     errors(&sample, product).await;
     if product.read_only {
         read_only(&sample, product, &path).await;
@@ -161,6 +164,72 @@ async fn tables(session: &dyn Session, path: &[String]) {
     query.filter = "nope = 1".into();
     let refused = read(session, query).await;
     assert!(matches!(refused, Err(Error::Server { .. })), "{refused:?}");
+}
+
+/// The search: in any case, in numbers too, and with nothing special in the text.
+async fn search(session: &dyn Session, path: &[String]) {
+    for (text, expected) in [
+        ("aDA", &[0][..]),
+        ("é🦀</B> 'Q' \"d\" \\ ` ;--", &[2]),
+        ("4740993", &[2]),
+        ("%", &[]),
+        ("d_", &[]),
+        ("e\u{301}", &[]),
+        ("zebra", &[]),
+    ] {
+        let search = session.search(path, text).await.unwrap();
+        assert_eq!(search.columns, ["id", "name"]);
+        assert!(search.unread.is_empty());
+        let mut query = all(path);
+        query.filter = search.filter.expect("a text column");
+        let found = read(session, query).await.unwrap();
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|row| contract()[*row].clone())
+            .collect();
+        assert_eq!(found, expected, "{text}");
+    }
+}
+
+/// The search finds all that the grid shows of a small table, except in the columns that it says
+/// it does not read.
+async fn search_types(session: &dyn Session, path: &[String]) {
+    let mut query = all(path);
+    query.sort = None;
+    let (mut execution, statement) = session.open_table(&query).await.unwrap();
+    let (columns, rows) = run(&mut execution, &statement).await.unwrap();
+    let mut hidden = vec![];
+    for (index, column) in columns.iter().enumerate() {
+        for row in &rows {
+            // Any column of SQLite can hold a binary value, and its infinity is `Inf`. MariaDB has
+            // no exponent for small numbers, and TiDB never has one.
+            let version = session.server_version();
+            let exponent = |text: &str, sign| text.parse::<f64>().is_ok() && text.contains(sign);
+            let skipped = |text: &str| {
+                text.is_empty()
+                    || text.starts_with("X'")
+                    || text == "Infinity"
+                    || exponent(text, "e-") && version.contains("MariaDB")
+                    || exponent(text, "e") && version.contains("TiDB")
+            };
+            let Some(text) = row[index].as_ref().filter(|text| !skipped(text)) else {
+                continue;
+            };
+            let text: String = text.chars().take(100).collect();
+            let search = session.search(path, &text).await.unwrap();
+            // The number of the row may come first, without being a column.
+            if !search.columns.contains(&column.name) || search.unread.contains(&column.name) {
+                break;
+            }
+            query.filter = search.filter.unwrap_or("1 = 0".into());
+            let found = read(session, query.clone()).await;
+            let found = found.unwrap_or_else(|error| panic!("{error}: {}", query.filter));
+            if !found.contains(row) {
+                hidden.push(format!("{} {}: {text}", column.name, column.type_name));
+            }
+        }
+    }
+    assert!(hidden.is_empty(), "{hidden:#?}");
 }
 
 /// What a statement of an exploration returns: `part`, `value`, `upper`, `count` and `filter`.
@@ -401,7 +470,7 @@ async fn copy(driver: &dyn Driver, session: &dyn Session, path: &[String], colum
 }
 
 /// Rows of every type go into the table `to` through the SQL that "Copy As" writes, and read the
-/// same there. `create` makes this table, empty.
+/// same there. `create` makes this table, empty. The search finds them in `from` too.
 pub async fn copy_types(
     driver: &dyn Driver,
     session: &dyn Session,
@@ -412,6 +481,7 @@ pub async fn copy_types(
     for statement in driver.split(create) {
         run(&mut execution, statement).await.unwrap();
     }
+    search_types(session, from).await;
     let table = |path: &[String]| TableQuery {
         sort: None,
         ..all(path)
