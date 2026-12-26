@@ -32,7 +32,7 @@ pub fn expression(field: &Field, value: &Cell, mut place: impl FnMut(&Cell) -> S
 }
 
 /// `decimal(12,2) unsigned` is `decimal` and `12,2`. SingleStore writes some names in capitals.
-fn parts(type_name: &str) -> (String, &str) {
+pub fn parts(type_name: &str) -> (String, &str) {
     let end = type_name.find(['(', ' ']).unwrap_or(type_name.len());
     let (name, rest) = type_name.split_at(end);
     let arguments = rest

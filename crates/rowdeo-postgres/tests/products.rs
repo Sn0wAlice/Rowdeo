@@ -10,11 +10,11 @@
 use std::sync::Arc;
 
 use rowdeo_core::{
-    Cell, Change, ConnectConfig, Editing, Error, READ_ONLY_REFUSAL, Secret, Session, TableQuery,
-    Tls,
+    Cell, Change, ConnectConfig, Editing, Error, Exploration, ExploreQuery, READ_ONLY_REFUSAL,
+    Secret, Session, TableQuery, Tls, explore::Scope,
 };
 use rowdeo_postgres::PostgresDriver;
-use rowdeo_testkit::{Sample, check, run};
+use rowdeo_testkit::{Parts, Sample, check, check_filters, part, read_exploration, run};
 
 fn config(port: u16, user: &str, database: &str) -> ConnectConfig {
     ConnectConfig {
@@ -139,6 +139,54 @@ async fn pages_follow_each_other(session: &Arc<dyn Session>, table: &[&str], cou
     assert_eq!(seen.len(), count, "a row was on two pages");
 }
 
+async fn explore(
+    session: &Arc<dyn Session>,
+    table: &[&str],
+    whole: bool,
+) -> (Exploration, Vec<Parts>) {
+    let query = ExploreQuery {
+        path: path(table),
+        filter: String::new(),
+        whole,
+    };
+    let read = read_exploration(session.as_ref(), &query).await;
+    read.unwrap_or_else(|error| panic!("{table:?}: {error}"))
+}
+
+/// How many rows were read, the same for all columns.
+fn rows((_, parts): &(Exploration, Vec<Parts>)) -> u64 {
+    let rows = parts
+        .iter()
+        .filter_map(|parts| part(parts, "rows").first().map(|row| row[2].clone()));
+    let mut rows: Vec<u64> = rows.map(|rows| rows.unwrap().parse().unwrap()).collect();
+    rows.dedup();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    rows[0]
+}
+
+/// Runs statements that prepare a test.
+async fn prepare(session: &Arc<dyn Session>, statements: &[&str]) {
+    let mut execution = session.open().await.unwrap();
+    for sql in statements {
+        let done = run(&mut execution, sql).await;
+        done.unwrap_or_else(|error| panic!("{sql}: {error}"));
+    }
+}
+
+/// Every table and view of the schemas, and the filters of all that is in them.
+async fn explores(session: &Arc<dyn Session>, database: &str, schemas: &[&str]) {
+    for schema in schemas {
+        for table in names(session, &[database, schema]).await {
+            let table = [database, schema, &table];
+            let explored = explore(session, &table, false).await;
+            rows(&explored);
+            for parts in &explored.1 {
+                check_filters(session.as_ref(), &path(&table), parts).await;
+            }
+        }
+    }
+}
+
 /// Statements that could open the way to a write, alone or for the next statement.
 async fn read_only_holds(product: &str, config: &ConnectConfig, escapes: &[&str]) {
     let session = connect(product, read_only(config)).await;
@@ -216,6 +264,41 @@ async fn timescaledb() {
     let session = connect("timescaledb", config.clone()).await;
     reads(&session, VALUES).await;
     reads(&session, POSTGRES_VALUES).await;
+    explores(&session, "rowdeo", &["public"]).await;
+    let fill = |table: &str| {
+        [
+            format!("DROP TABLE IF EXISTS {table}"),
+            format!("CREATE TABLE {table} (time timestamptz NOT NULL, device int, v float8)"),
+            format!("SELECT create_hypertable('{table}', by_range('time', interval '7 day'))"),
+            format!(
+                "INSERT INTO {table} SELECT timestamptz '2024-01-01' + i * interval '2 second',
+                    i % 50, sin(i / 1000.0) FROM generate_series(1, 1500000) i"
+            ),
+        ]
+    };
+    let (plain, compressed) = (fill("explore_plain"), fill("explore_compressed"));
+    let mut statements: Vec<_> = plain.iter().chain(&compressed).map(|sql| &**sql).collect();
+    statements.extend([
+        "ALTER TABLE explore_compressed SET (timescaledb.compress, timescaledb.compress_segmentby = 'device')",
+        "SELECT compress_chunk(c) FROM show_chunks('explore_compressed') c",
+        "ANALYZE explore_plain",
+        "ANALYZE explore_compressed",
+    ]);
+    prepare(&session, &statements).await;
+    let plain = explore(&session, &["rowdeo", "public", "explore_plain"], false).await;
+    assert_eq!(plain.0.scope, Scope::Sample { rows: 100_000 });
+    assert!((50_000..200_000).contains(&rows(&plain)));
+    // Its chunks look empty, and cannot be sampled.
+    let compressed = ["rowdeo", "public", "explore_compressed"];
+    let some = explore(&session, &compressed, false).await;
+    assert_eq!(some.0.scope, Scope::First { rows: 100_000 });
+    assert_eq!(rows(&some), 100_000);
+    assert_eq!(rows(&explore(&session, &compressed, true).await), 1_500_000);
+    prepare(
+        &session,
+        &["DROP TABLE explore_plain", "DROP TABLE explore_compressed"],
+    )
+    .await;
     let version = session.server_version();
     assert!(version.starts_with("TimescaleDB 2."), "{version}");
     // Neither the schemas of the extension nor the chunks.
@@ -263,6 +346,23 @@ async fn cockroachdb() {
     let session = connect("cockroachdb", config.clone()).await;
     reads(&session, VALUES).await;
     reads(&session, POSTGRES_VALUES).await;
+    explores(&session, "rowdeo", &["public", "shop"]).await;
+    prepare(
+        &session,
+        &[
+            "DROP TABLE IF EXISTS explore_big",
+            "CREATE TABLE explore_big (id bigint PRIMARY KEY, v float8, label text, at timestamp)",
+            "INSERT INTO explore_big SELECT i, i / 10.0::float8, 'text ' || i % 1000,
+                timestamp '2024-01-01' + i * interval '1 minute' FROM generate_series(1, 300000) i",
+        ],
+    )
+    .await;
+    let big = ["rowdeo", "public", "explore_big"];
+    let some = explore(&session, &big, false).await;
+    assert_eq!(some.0.scope, Scope::First { rows: 100_000 });
+    assert_eq!(rows(&some), 100_000);
+    assert_eq!(rows(&explore(&session, &big, true).await), 300_000);
+    prepare(&session, &["DROP TABLE explore_big"]).await;
     let version = session.server_version();
     assert!(version.starts_with("CockroachDB v26."), "{version}");
     assert!(!names(&session, &[]).await.contains(&"system".to_owned()));
@@ -295,6 +395,23 @@ async fn yugabytedb() {
     let session = connect("yugabytedb", config.clone()).await;
     reads(&session, VALUES).await;
     reads(&session, POSTGRES_VALUES).await;
+    explores(&session, "rowdeo", &["public", "shop"]).await;
+    prepare(
+        &session,
+        &[
+            "DROP TABLE IF EXISTS explore_big",
+            "CREATE TABLE explore_big (id bigint PRIMARY KEY, v float8, label text, at timestamp)",
+            "INSERT INTO explore_big SELECT i, i / 10.0::float8, 'text ' || i % 1000,
+                timestamp '2024-01-01' + i * interval '1 minute' FROM generate_series(1, 300000) i",
+        ],
+    )
+    .await;
+    let big = ["rowdeo", "public", "explore_big"];
+    let some = explore(&session, &big, false).await;
+    assert_eq!(some.0.scope, Scope::First { rows: 100_000 });
+    assert_eq!(rows(&some), 100_000);
+    assert_eq!(rows(&explore(&session, &big, true).await), 300_000);
+    prepare(&session, &["DROP TABLE explore_big"]).await;
     let version = session.server_version();
     assert!(version.contains("-YB-2025.2"), "{version}");
     let databases = names(&session, &[]).await;
@@ -314,6 +431,23 @@ async fn greenplum() {
     let session = connect("greenplum", config.clone()).await;
     reads(&session, VALUES).await;
     reads(&session, POSTGRES_VALUES).await;
+    explores(&session, "rowdeo", &["public", "shop"]).await;
+    prepare(
+        &session,
+        &[
+            "DROP TABLE IF EXISTS explore_big",
+            "CREATE TABLE explore_big (id bigint PRIMARY KEY, v float8, label text, at timestamp)",
+            "INSERT INTO explore_big SELECT i, i / 10.0::float8, 'text ' || i % 1000,
+                timestamp '2024-01-01' + i * interval '1 minute' FROM generate_series(1, 3000000) i",
+        ],
+    )
+    .await;
+    let big = ["rowdeo", "public", "explore_big"];
+    let some = explore(&session, &big, false).await;
+    assert_eq!(some.0.scope, Scope::Sample { rows: 100_000 });
+    assert!((50_000..200_000).contains(&rows(&some)));
+    assert_eq!(rows(&explore(&session, &big, true).await), 3_000_000);
+    prepare(&session, &["DROP TABLE explore_big"]).await;
     let version = session.server_version();
     assert!(version.starts_with("Greenplum 7."), "{version}");
     assert_eq!(names(&session, &["rowdeo"]).await, ["public", "shop"]);
@@ -350,6 +484,34 @@ async fn risingwave() {
         ("ROW(1, 'a,b')", Some(r#"(1,"a,b")"#)),
     ];
     reads(&session, &own).await;
+    explores(&session, "dev", &["public"]).await;
+    prepare(
+        &session,
+        &[
+            "DROP TABLE IF EXISTS explore_big",
+            "CREATE TABLE explore_big (id bigint PRIMARY KEY, v float8, label varchar, at timestamp)",
+            "INSERT INTO explore_big SELECT i, i / 10.0::float8, 'text ' || (i % 1000)::varchar, timestamp '2024-01-01' + i * interval '1 minute' FROM generate_series(1, 300000) t (i)",
+            "DROP TABLE IF EXISTS explore_high",
+            "CREATE TABLE explore_high (v float8)",
+            "INSERT INTO explore_high VALUES (1), (2), ('1e300'::varchar::float8)",
+            "FLUSH",
+        ],
+    )
+    .await;
+    let high = explore(&session, &["dev", "public", "explore_high"], false).await;
+    assert_eq!(rows(&high), 3);
+    assert_eq!(part(&high.1[0], "value").len(), 3);
+    assert!(part(&high.1[0], "bin").is_empty());
+    let big = ["dev", "public", "explore_big"];
+    let some = explore(&session, &big, false).await;
+    assert_eq!(some.0.scope, Scope::First { rows: 100_000 });
+    assert_eq!(rows(&some), 100_000);
+    assert_eq!(rows(&explore(&session, &big, true).await), 300_000);
+    prepare(
+        &session,
+        &["DROP TABLE explore_big", "DROP TABLE explore_high"],
+    )
+    .await;
     assert_eq!(session.server_version(), "RisingWave 3.0.6");
     assert_eq!(names(&session, &["dev"]).await, ["public"]);
     let no_key = ["dev", "public", "no_key"];
@@ -377,6 +539,47 @@ async fn questdb() {
         ("ARRAY[1.5, NULL, 3]", Some("{1.5,NULL,3.0}")),
     ];
     reads(&session, &own).await;
+    explores(&session, "qdb", &["public"]).await;
+    // Seen at once, without the log.
+    prepare(
+        &session,
+        &[
+            "DROP TABLE IF EXISTS explore_kinds",
+            "CREATE TABLE explore_kinds (b BOOLEAN, y BYTE, s SHORT, c CHAR, i INT, l LONG, f FLOAT,
+                d DOUBLE, small DOUBLE, st STRING, sy SYMBOL, t TIMESTAMP, tn TIMESTAMP_NS, dt DATE,
+                u UUID, ip IPV4, g GEOHASH(5c), dc DECIMAL(20,3), l2 LONG256, bin BINARY, ar DOUBLE[])",
+            "INSERT INTO explore_kinds SELECT x % 2 = 0, (x - 50)::byte, (x * -300)::short, 'c',
+                (x * -7)::int, 9223372036854775807 - x * 1000, (x / 10.0)::float, (x - 50) * 1e300,
+                x * 1e-9, 'it''s ' || x, 'S', dateadd('y', x::int, '1500-01-01'::timestamp),
+                dateadd('d', x::int, '2024-01-01'::timestamp)::timestamp_ns,
+                dateadd('h', x::int, '1969-12-30'::timestamp)::date,
+                '11111111-1111-1111-1111-111111111111'::uuid, '1.2.3.4'::ipv4, NULL,
+                (x || '.125')::decimal(20,3), NULL, NULL, ARRAY[1.5, x] FROM long_sequence(100)",
+            "INSERT INTO explore_kinds (b) VALUES (true)",
+            "DROP TABLE IF EXISTS explore_big",
+            "CREATE TABLE explore_big (id LONG, v DOUBLE, label VARCHAR, at TIMESTAMP)",
+            "INSERT INTO explore_big SELECT x, x / 10.0, 'text ' || (x % 1000),
+                dateadd('m', x::int, '2024-01-01'::timestamp) FROM long_sequence(300000)",
+        ],
+    )
+    .await;
+    let kinds = ["qdb", "public", "explore_kinds"];
+    let (_, parts) = explore(&session, &kinds, false).await;
+    for parts in &parts {
+        check_filters(session.as_ref(), &path(&kinds), parts).await;
+    }
+    let measured = parts.iter().filter(|p| !part(p, "bin").is_empty()).count();
+    assert_eq!(measured, 10);
+    let big = ["qdb", "public", "explore_big"];
+    let some = explore(&session, &big, false).await;
+    assert_eq!(some.0.scope, Scope::First { rows: 100_000 });
+    assert_eq!(rows(&some), 100_000);
+    assert_eq!(rows(&explore(&session, &big, true).await), 300_000);
+    prepare(
+        &session,
+        &["DROP TABLE explore_kinds", "DROP TABLE explore_big"],
+    )
+    .await;
     let version = session.server_version();
     assert!(version.starts_with("QuestDB 10."), "{version}");
     assert_eq!(names(&session, &["qdb"]).await, ["public"]);
@@ -408,6 +611,22 @@ async fn h2() {
         ("ARRAY[1, NULL, 3]", Some("{1,NULL,3}")),
     ];
     reads(&session, &own).await;
+    explores(&session, "rowdeo", &["public", "shop"]).await;
+    prepare(
+        &session,
+        &[
+            "DROP TABLE IF EXISTS explore_big",
+            "CREATE TABLE explore_big (id bigint PRIMARY KEY, v float8, label varchar, at timestamp)",
+            "INSERT INTO explore_big SELECT i, i / 10.0::float8, 'text ' || mod(i, 1000), dateadd('MINUTE', i, timestamp '2024-01-01') FROM generate_series(1, 300000) t (i)",
+        ],
+    )
+    .await;
+    let big = ["rowdeo", "public", "explore_big"];
+    let some = explore(&session, &big, false).await;
+    assert_eq!(some.0.scope, Scope::First { rows: 100_000 });
+    assert_eq!(rows(&some), 100_000);
+    assert_eq!(rows(&explore(&session, &big, true).await), 300_000);
+    prepare(&session, &["DROP TABLE explore_big"]).await;
     let version = session.server_version();
     assert!(version.starts_with("H2 2."), "{version}");
     assert_eq!(names(&session, &["rowdeo"]).await, ["public", "shop"]);

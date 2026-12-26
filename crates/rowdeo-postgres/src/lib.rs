@@ -5,6 +5,7 @@ mod execution;
 mod explore;
 mod introspect;
 mod products;
+mod questdb;
 mod script;
 
 use std::{collections::HashMap, error::Error as _, sync::Arc, time::Duration};
@@ -207,9 +208,10 @@ impl Session for PostgresSession {
     async fn explore(&self, query: &ExploreQuery) -> Result<(Box<dyn Execution>, Exploration)> {
         let [database, schema, relation] = table_path(&query.path)?;
         let browsing = self.browse(database).await?;
-        let exploration = explore::plan(&browsing.client, schema, relation, query).await?;
+        let flavor = &self.connector.flavor;
+        let exploration = explore::plan(&browsing.client, flavor, schema, relation, query).await?;
         let connection = self.connector.connect(Some(database)).await?;
-        if let Some(settings) = self.connector.flavor.storage_order
+        if let Some(settings) = flavor.storage_order
             && matches!(exploration.scope, Scope::First { .. })
         {
             // So that every statement reads the same first rows.

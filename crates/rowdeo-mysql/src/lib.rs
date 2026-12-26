@@ -4,6 +4,7 @@ mod cell;
 mod client;
 mod edit;
 mod execution;
+mod explore;
 mod introspect;
 mod script;
 mod split;
@@ -14,8 +15,8 @@ use std::{sync::Arc, time::Duration};
 use client::{Client, Protocol};
 use rowdeo_core::{
     Address, Applied, Capabilities, Cell, Change, ConnectConfig, Driver, Editing, Error, Execution,
-    Kind, Node, Product, READ_ONLY_REFUSAL, Result, Session, Syntax, TableQuery, Target, Tls,
-    async_trait, tls_config,
+    Exploration, ExploreQuery, Kind, Node, Product, READ_ONLY_REFUSAL, Result, Session, Syntax,
+    TableQuery, Target, Tls, async_trait, tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{
@@ -36,7 +37,7 @@ const MYSQL: Product = Product {
         explain: true,
         locks: true,
         replication: true,
-        explore: false,
+        explore: true,
     },
 };
 
@@ -69,7 +70,7 @@ const PRODUCTS: &[Product] = &[
             explain: true,
             locks: true,
             replication: false,
-            explore: false,
+            explore: true,
         },
     },
     // Accepts `transaction_read_only`, and ignores it.
@@ -84,7 +85,7 @@ const PRODUCTS: &[Product] = &[
             explain: true,
             locks: false,
             replication: true,
-            explore: false,
+            explore: true,
         },
     },
     DORIS,
@@ -107,7 +108,7 @@ const DORIS: Product = Product {
         explain: true,
         locks: false,
         replication: false,
-        explore: false,
+        explore: true,
     },
 };
 
@@ -184,6 +185,19 @@ impl MysqlSession {
         Ok(client)
     }
 
+    /// The filter must not add a statement.
+    fn expect_one(&self, client: &mut Client, statement: &str) -> Result<()> {
+        client.protocol = match self.product {
+            // Prepared, it leaves out the microseconds.
+            "starrocks" => Protocol::Text,
+            _ => Protocol::Prepared,
+        };
+        if split::statements(statement).len() != 1 {
+            return Err(Error::Unsupported("a filter cannot hold a \";\"".into()));
+        }
+        Ok(())
+    }
+
     fn execution(&self, client: Client) -> Box<dyn Execution> {
         let connector = self.connector.clone();
         Box::new(execution::MysqlExecution::new(client, connector))
@@ -226,21 +240,23 @@ impl Session for MysqlSession {
         let statement = query.select(&table, &key.join(", "), quote);
         // So that the filter can name other tables of the database.
         let mut client = self.connector.connect(Some(database)).await?;
-        // The filter must not add a statement.
-        client.protocol = match self.product {
-            // Prepared, it leaves out the microseconds.
-            "starrocks" => Protocol::Text,
-            _ => Protocol::Prepared,
-        };
-        if split::statements(&statement).len() != 1 {
-            return Err(Error::Unsupported("a filter cannot hold a \";\"".into()));
-        }
+        self.expect_one(&mut client, &statement)?;
         Ok((self.execution(client), statement))
     }
 
     async fn target(&self, path: &[String]) -> Result<Target> {
         let (database, table) = table_path(path)?;
         script::target(&mut *self.browse().await?, database, table).await
+    }
+
+    async fn explore(&self, query: &ExploreQuery) -> Result<(Box<dyn Execution>, Exploration)> {
+        let (database, table) = table_path(&query.path)?;
+        let mut client = self.connector.connect(Some(database)).await?;
+        let exploration = explore::plan(&mut client, self.product, database, table, query).await?;
+        for statement in &exploration.statements {
+            self.expect_one(&mut client, statement)?;
+        }
+        Ok((self.execution(client), exploration))
     }
 
     async fn editing(&self, path: &[String]) -> Result<Editing> {

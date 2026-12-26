@@ -4,10 +4,12 @@
 use std::{sync::Arc, time::Duration};
 
 use rowdeo_core::{
-    Batch, Cell, Change, Column, ConnectConfig, Driver, Editing, Error, Execution, NodeKind,
-    READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls,
+    Batch, Cell, Change, Column, ConnectConfig, Driver, Editing, Error, Execution, Exploration,
+    ExploreQuery, NodeKind, READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls,
+    explore::Scope,
 };
 use rowdeo_mysql::MysqlDriver;
+use rowdeo_testkit::{Parts, check_filters, part, read_exploration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -1004,12 +1006,12 @@ async fn copies_every_type_as_sql(server: Server) {
         "starrocks" => "copied types",
         _ => "copied `types",
     };
-    let [from, to] = ["types", copy].map(|name| path(["demo", name]));
-    let table = format!("`{}`", copy.replace('`', "``"));
+    let (from, to) = (path(["demo", "types"]), path(["scratch", copy]));
+    let table = format!("scratch.`{}`", copy.replace('`', "``"));
     // The test data has zero dates, which the servers refuse by default.
     let create = format!(
         "SET sql_mode = 'STRICT_ALL_TABLES'; DROP TABLE IF EXISTS {table};
-        CREATE TABLE {table} LIKE types"
+        CREATE TABLE {table} LIKE demo.types"
     );
     rowdeo_testkit::copy_types(&MysqlDriver, session.as_ref(), &from, (&to, &create)).await;
     let mut execution = session.open().await.unwrap();
@@ -1033,6 +1035,109 @@ async fn keeps_the_common_contract(server: Server) {
 
 /// `test(arguments)` for each function above that the server must pass. `heavy` is `all()` for yes
 /// and `any()` for no.
+async fn explore(
+    session: &Arc<dyn Session>,
+    path: &[String],
+    filter: &str,
+    whole: bool,
+) -> (Exploration, Vec<Parts>) {
+    let query = ExploreQuery {
+        path: path.to_vec(),
+        filter: filter.into(),
+        whole,
+    };
+    let read = read_exploration(session.as_ref(), &query).await;
+    read.unwrap_or_else(|error| panic!("{path:?}: {error}"))
+}
+
+/// Lower bounds.
+fn bins(parts: &Parts) -> Vec<&str> {
+    let bins = part(parts, "bin").into_iter();
+    bins.map(|bin| bin[0].as_deref().unwrap()).collect()
+}
+
+async fn explores_every_table_and_view(server: Server) {
+    let session = server.connect(false).await;
+    for database in ["demo", "shop", server.odd_table()[0]] {
+        for node in session.introspect(&[database.into()]).await.unwrap() {
+            if ["million", "ready"].contains(&&*node.name) {
+                continue;
+            }
+            let path = path([database, &node.name]);
+            let (plan, parts) = explore(&session, &path, "", false).await;
+            for (column, parts) in plan.columns.iter().zip(&parts) {
+                assert_eq!(part(parts, "rows").len(), 1, "{} {column:?}", node.name);
+                check_filters(session.as_ref(), &path, parts).await;
+            }
+        }
+    }
+    let orders = explore(&session, &path(["shop", "orders"]), "", false)
+        .await
+        .1;
+    assert_eq!(bins(&orders[2])[..3], ["0", "50", "100"]);
+    assert_eq!(bins(&orders[3])[..2], ["2023-12-31", "2024-01-02"]);
+}
+
+async fn explores_numbers_and_dates_at_their_limits(server: Server) {
+    let session = server.connect(false).await;
+    let mut execution = session.open().await.unwrap();
+    for sql in [
+        "DROP TABLE IF EXISTS scratch.steps",
+        "CREATE TABLE scratch.steps (id int, tenths double, close bigint, small decimal(38, 18), day date, at datetime,
+            wide decimal(38, 0))",
+        "INSERT INTO scratch.steps SELECT id, id / 10e0 - 50, 9007199254740993 + id, id * 0.000000000000000001,
+            DATE_ADD('2020-01-15', INTERVAL id DAY),
+            CASE id WHEN 1 THEN '1000-05-05' WHEN 2 THEN '9999-12-31 23:59:59' ELSE '2000-01-01' END,
+            CAST('-1000000000000000000000000000000' AS DECIMAL(38, 0)) + id
+            FROM demo.million WHERE id <= 1000",
+    ] {
+        run(&mut execution, sql).await.unwrap();
+    }
+    let path = path(["scratch", "steps"]);
+    let (_, parts) = explore(&session, &path, "", false).await;
+    for parts in &parts[..7] {
+        let bins = bins(parts);
+        assert!((5..=31).contains(&bins.len()), "{bins:?}");
+        check_filters(session.as_ref(), &path, parts).await;
+        let counts = part(parts, "bin").into_iter();
+        let counts = counts.map(|bin| bin[2].as_deref().unwrap().parse::<u32>().unwrap());
+        assert_eq!(counts.sum::<u32>(), 1000, "{bins:?}");
+    }
+    assert_eq!(bins(&parts[1])[..3], ["-50", "-45", "-40"]);
+    assert_eq!(bins(&parts[3])[1], "0.00000000000000005");
+    assert_eq!(bins(&parts[4])[..2], ["2020-01-01", "2020-04-01"]);
+    assert_eq!(bins(&parts[6])[0], "-1000000000000000000000000000000");
+    // They all rise together.
+    let correlation: f64 = parts[7][0][3].as_deref().unwrap().parse().unwrap();
+    assert!((correlation - 1.0).abs() < 1e-6, "{correlation}");
+    run(&mut execution, "DROP TABLE scratch.steps")
+        .await
+        .unwrap();
+}
+
+async fn explores_a_big_table_by_its_first_rows(server: Server) {
+    let session = server.connect(false).await;
+    let path = path(["demo", "million"]);
+    let (plan, parts) = explore(&session, &path, "", false).await;
+    assert_eq!(plan.scope, Scope::First { rows: 100_000 });
+    // All columns tell of the same rows, except where only a key could say which come first.
+    let any = matches!(server.product, "singlestore" | "doris" | "starrocks");
+    for (parts, last) in parts
+        .iter()
+        .zip(["100000", "", "100000.1", "2024-01-02 03:46:40"])
+    {
+        assert_eq!(part(parts, "rows")[0][2].as_deref(), Some("100000"));
+        let highest = part(parts, "max").first().and_then(|max| max[0].clone());
+        assert!(any || highest.unwrap_or_default().starts_with(last));
+    }
+    let (plan, parts) = explore(&session, &path, "id > 900000 -- note", true).await;
+    assert_eq!(plan.scope, Scope::Whole);
+    assert_eq!(part(&parts[1], "rows")[0][2].as_deref(), Some("100000"));
+    let view = self::path(["shop", "customer_totals"]);
+    let (plan, _) = explore(&session, &view, "", false).await;
+    assert_eq!(plan.scope, Scope::First { rows: 100_000 });
+}
+
 macro_rules! server {
     ($name:ident, $port:literal, heavy: $heavy:meta, $($test:ident($($argument:expr),*))*) => {
         mod $name {
@@ -1051,6 +1156,9 @@ macro_rules! server {
 server! { mysql, 55500, heavy: any(),
     keeps_the_common_contract()
     copies_every_type_as_sql()
+    explores_every_table_and_view()
+    explores_a_big_table_by_its_first_rows()
+    explores_numbers_and_dates_at_their_limits()
     browses_every_level()
     reads_every_type_without_loss(&[])
     read_only_cannot_be_escaped()
@@ -1074,6 +1182,9 @@ server! { mysql, 55500, heavy: any(),
 server! { mariadb, 55501, heavy: any(),
     keeps_the_common_contract()
     copies_every_type_as_sql()
+    explores_every_table_and_view()
+    explores_a_big_table_by_its_first_rows()
+    explores_numbers_and_dates_at_their_limits()
     browses_every_level()
     reads_every_type_without_loss(&[("js", "text", r#"{"b": 1.10, "a": 1234567890123456789}"#, "null")])
     read_only_cannot_be_escaped()
@@ -1098,6 +1209,9 @@ server! { mariadb, 55501, heavy: any(),
 server! { tidb, 55502, heavy: any(),
     keeps_the_common_contract()
     copies_every_type_as_sql()
+    explores_every_table_and_view()
+    explores_a_big_table_by_its_first_rows()
+    explores_numbers_and_dates_at_their_limits()
     browses_every_level()
     reads_every_type_without_loss(&[])
     another_server_cannot_pass_for_read_only()
@@ -1119,6 +1233,9 @@ server! { tidb, 55502, heavy: any(),
 server! { singlestore, 55503, heavy: all(),
     keeps_the_common_contract()
     copies_every_type_as_sql()
+    explores_every_table_and_view()
+    explores_a_big_table_by_its_first_rows()
+    explores_numbers_and_dates_at_their_limits()
     browses_every_level()
     reads_every_type_without_loss(&[
         ("js", "json", r#"{"a":1234567890123456789,"b":1.5}"#, "null"),
@@ -1228,6 +1345,9 @@ mod any {
 server! { doris, 55504, heavy: all(),
     keeps_the_common_contract()
     copies_every_type_as_sql()
+    explores_every_table_and_view()
+    explores_a_big_table_by_its_first_rows()
+    explores_numbers_and_dates_at_their_limits()
     browses_every_level()
     another_server_cannot_pass_for_read_only()
     settings_last_for_the_whole_file(false)
@@ -1249,6 +1369,9 @@ server! { doris, 55504, heavy: all(),
 server! { starrocks, 55505, heavy: all(),
     keeps_the_common_contract()
     copies_every_type_as_sql()
+    explores_every_table_and_view()
+    explores_a_big_table_by_its_first_rows()
+    explores_numbers_and_dates_at_their_limits()
     browses_every_level()
     another_server_cannot_pass_for_read_only()
     settings_last_for_the_whole_file(false)
