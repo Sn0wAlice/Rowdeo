@@ -1,0 +1,37 @@
+<img src="https://raw.githubusercontent.com/Sn0wAlice/Rowdeo/main/extension/media/icon.png" width="96" alt="Rowdeo">
+
+# Rowdeo
+
+**Rope in your data.** Browse, query and edit databases without leaving VS Code.
+
+Connections are read-only unless you say otherwise, and the database server enforces it. There is no telemetry: Rowdeo talks to your databases and to nothing else.
+
+Rowdeo is in preview. It is not on the Marketplace yet: [build it from source](Getting-Started#install).
+
+## Use it
+
+| Page | What it covers |
+| --- | --- |
+| [Getting started](Getting-Started) | Install, first connection, first query. |
+| [Connections](Connections) | Every field of the form, read-only and read-write, passwords. |
+| [Browse tables](Browse-Tables) | The tree, the table tab, filters, sorting and search. |
+| [Edit rows](Edit-Rows) | Change, add and delete rows, and review the SQL before it runs. |
+| [Run queries](Run-Queries) | SQL files, several statements, big results, cancelling. |
+| [Shortcuts and settings](Shortcuts-and-Settings) | Everything the keyboard does, and the settings. |
+| [Security](Security) | What Rowdeo guarantees, and what it cannot. |
+| [Troubleshooting](Troubleshooting) | Messages you may meet, and what to do. |
+
+## Databases
+
+| Database | Browse and query | Edit | Read-only enforced by the server |
+| --- | --- | --- | --- |
+| [PostgreSQL](PostgreSQL) | yes | add, update, delete | yes |
+| [ClickHouse](ClickHouse) | yes | add only | yes |
+
+More are being written. A database is listed here once it passes the same tests as the others, on a real server.
+
+## Work on it
+
+[Development](Development) explains how Rowdeo is built, and how to add a database.
+
+> These pages are generated from the [`wiki/`](https://github.com/Sn0wAlice/Rowdeo/tree/main/wiki) folder of the repository. Edit them there: changes made here are overwritten.

@@ -2,7 +2,7 @@
 
 A VS Code extension to browse and query PostgreSQL and ClickHouse. Read-only by default.
 
-What it does for its users is in [extension/README.md](extension/README.md), which is also its Marketplace page.
+What it does for its users is in [extension/README.md](extension/README.md), which is also its Marketplace page. The documentation is in the [wiki](https://github.com/Sn0wAlice/Rowdeo/wiki), written in [wiki/](wiki).
 
 ## Develop
 
@@ -25,6 +25,7 @@ Open the repository in VS Code and press F5. The debug window already has connec
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace        # needs the test databases of every driver
+node scripts/check-wiki.mjs   # links of the wiki
 cd extension && npm run check # needs `cargo build` too
 ```
 

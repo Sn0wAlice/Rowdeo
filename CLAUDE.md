@@ -33,6 +33,7 @@ Where there are no rows, the webviews show `webview/empty.ts`: a drawing from `s
 ## Ways of working
 
 - Everything is written from scratch. Do not read or copy the code, texts or assets of DBCode.
+- `wiki/` is the user documentation, copied to the GitHub wiki from main. A change in behaviour updates its page.
 - Read `docs/drivers.md` before writing or changing a driver.
 - Test drivers against the real databases of `testdata/<driver>/compose.yml`, not mocks.
 - No stubs or buttons for features that do not exist yet.

@@ -13,11 +13,12 @@ A driver is one crate for one protocol. It serves one or more products: the data
 | `testdata/<driver>/compose.yml` | The real servers. Project name `rowdeo-<driver>`, ports on 127.0.0.1 from the range below, a healthcheck that waits for the test data. A driver for files needs none. |
 | `testdata/<driver>/connections.json` | The connections of the debug window: `driver` (the product id), `name`, `port`, `database`, or `file` relative to this folder. User `rowdeo` and password `rowdeo_dev`, unless the server imposes others: `user` can be set. |
 | `testdata/samples/<driver>.sql` | A few queries to try by hand. |
+| `wiki/<Database>.md` | One page per database, like `wiki/PostgreSQL.md`: ports, how read-only holds, what can be edited, known limits. |
 | `extension/media/drivers/<product>.svg` and `-off.svg` | The logo, and its grey version. Free sources only, noted in the README of that folder. |
 
 Two lists get one line each: `crates/rowdeo-sidecar/src/drivers.rs` and the dependencies in `crates/rowdeo-sidecar/Cargo.toml`.
 
-Nothing else is shared, so nothing else should change. If the core, the test bench or the extension is in the way, say what is missing and why instead of changing it: other drivers are being written at the same time. The READMEs, `CLAUDE.md` and `package.json` are updated when the driver is merged.
+Nothing else is shared, so nothing else should change. If the core, the test bench or the extension is in the way, say what is missing and why instead of changing it: other drivers are being written at the same time. The READMEs, `CLAUDE.md`, `package.json` and the lists of `wiki/Home.md` and `wiki/_Sidebar.md` are updated when the driver is merged.
 
 ## Rules
 

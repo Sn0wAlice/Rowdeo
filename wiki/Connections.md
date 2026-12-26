@@ -1,0 +1,47 @@
+# Connections
+
+## The form
+
+| Field | What it is |
+| --- | --- |
+| Name | How the connection is called in the tree, the status bar and the results. |
+| Database type | Decides which fields appear, and the usual port. |
+| Host, Port | Where the server is. The port follows the database type and the encryption until you type your own. |
+| User, Password | The password goes to your system's secret storage. When you edit a connection, leave it empty to keep the saved one. |
+| Database | Where queries run. Left empty, the server decides. |
+| Encryption | TLS with a verified certificate, or none. |
+| Read-only | On by default. |
+
+**Test Connection** connects, shows the version of the server and disconnects. It saves nothing.
+
+## Read-only and read-write
+
+A read-only connection cannot change data, whatever you run: the server refuses. Rowdeo does not read your SQL to guess. How each database does it is on its page: [PostgreSQL](PostgreSQL#read-only), [ClickHouse](ClickHouse#read-only).
+
+To write, clear the **Read-only** box of that connection. It is then marked everywhere:
+
+- `RW` in the tree;
+- a highlighted status bar item with an open padlock;
+- `READ-WRITE` above the results and in table tabs.
+
+A common setup is two connections to the same server: one read-only for every day, one read-write for when you need it.
+
+If a database has no way to enforce read-only, the form says so and the box cannot be ticked. Use an account that has no right to write.
+
+## Encryption
+
+With TLS, the certificate and the host name are checked against the certificates your system trusts. Rowdeo never falls back to an unencrypted connection by itself.
+
+For a server with a private certificate authority, add that authority to your system. There is no option to skip the check.
+
+With **None**, the password and the data travel in clear. Keep it for your own machine, or for a tunnel that already encrypts.
+
+## Where it is stored
+
+Connections are kept in the storage VS Code gives to extensions, and passwords in the secret storage. Nothing is written in your settings or your workspace, so nothing can end up in a commit.
+
+Deleting a connection deletes its password too. The database is not touched.
+
+## On a connection
+
+Right-click a connection in the tree to open a new query on it, test it, edit it, disconnect it or delete it. Its logo is in colour while it is connected and grey otherwise. Disconnecting stops the queries that run on it.

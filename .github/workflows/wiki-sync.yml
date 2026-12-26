@@ -1,0 +1,50 @@
+name: Sync wiki
+
+# Copies `wiki/` to the GitHub wiki when it changes on main. The repository is the source: pages
+# edited on GitHub are overwritten.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "wiki/**"
+      - "scripts/check-wiki.mjs"
+      - ".github/workflows/wiki-sync.yml"
+  workflow_dispatch:
+
+# The wiki belongs to the repository: pushing to it needs this.
+permissions:
+  contents: write
+
+concurrency:
+  group: wiki-sync
+
+jobs:
+  sync:
+    # A manual run from another branch must not publish it.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node scripts/check-wiki.mjs
+      - name: Copy wiki/ to the GitHub wiki
+        env:
+          WIKI: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.wiki.git
+        run: |
+          copy="$(mktemp -d)"
+          git clone --quiet --depth 1 "$WIKI" "$copy"
+          # Pages removed here are removed there too.
+          git -C "$copy" rm -r --quiet --ignore-unmatch .
+          cp -R wiki/. "$copy"
+          cd "$copy"
+          git add --all
+          if git diff --cached --quiet; then
+            echo "The wiki is already up to date"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --quiet --message "Sync from ${GITHUB_SHA::7}"
+          git push --quiet origin HEAD

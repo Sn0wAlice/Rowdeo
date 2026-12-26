@@ -1,0 +1,23 @@
+# Security
+
+## What Rowdeo guarantees
+
+- **Read-only by default, enforced by the server.** Rowdeo never decides from the text of a query whether it writes. [PostgreSQL](PostgreSQL#read-only) and [ClickHouse](ClickHouse#read-only) each have their way.
+- **Write access is a choice you make for each connection,** and it stays visible: see [Connections](Connections#read-only-and-read-write).
+- **Passwords stay in your system's secret storage.** They are never in the settings, the logs, the arguments of a process or an error message.
+- **TLS is verified by default,** with no silent fallback to an unencrypted connection.
+- **Edited values are sent as parameters,** never pasted into the SQL that runs.
+- **Content from the database is displayed as text.** It cannot become part of the page, and the pages load nothing from the internet.
+- **Off in untrusted workspaces.** Rowdeo does not start until you trust the folder.
+- **No telemetry.** Rowdeo opens no connection other than those to your databases.
+
+## What it cannot do
+
+- **Read-only protects data, not everything a server can do.** An account with high rights can still call functions that act outside a transaction, such as `pg_terminate_backend` on PostgreSQL. On a server that matters, use an account with few rights as well.
+- **A heavy query is still heavy.** A read-only query can load a production server like any other.
+- **Your `WHERE` is your own SQL.** The filter of a table tab runs as you typed it, with the rights of the connection.
+- **Encryption set to None hides nothing** from whoever is on the network.
+
+## How it is built
+
+The interface does not talk to databases. A separate local process does, started by the extension, which reads and writes messages on its standard input and output and opens no port. [Development](Development#how-it-fits-together) has the details.

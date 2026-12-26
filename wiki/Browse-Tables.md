@@ -1,0 +1,40 @@
+# Browse tables
+
+## The tree
+
+A connection opens on its databases, then schemas where the database has them, then tables, views and materialized views, then columns with their types. Tables show their size and number of rows when the server knows them; on PostgreSQL that number is an estimate.
+
+**Refresh** at the top reads everything again. In the menu of an item, it reads only that item.
+
+## The table tab
+
+Click a table or a view to see its rows. The first 1,000 load, and more follow as you scroll. Each load is a query of its own: an open tab holds no lock and no transaction on your server.
+
+### Filter
+
+Type a condition after `WHERE`, in the SQL of your database, and choose **Apply**:
+
+```sql
+amount > 100 AND name LIKE 'A%'
+```
+
+The server filters, so the whole table is searched.
+
+### Sort
+
+Click a column header to sort by it, again for the other direction, and a third time to go back to the order of the table. The server sorts, so this covers the whole table too.
+
+### Search
+
+**Search loaded rows** looks for a text in the rows already loaded, in every column and without minding capitals. It is instant but does not ask the server: the bottom of the tab says how many rows were searched. For the whole table, use `WHERE`.
+
+## The grid
+
+- Drag the edge of a header to resize a column.
+- Select a cell and copy it: you get the whole value, even when the cell shows only its start.
+- Press `Space`, or double-click where cells cannot be edited, to open the value in a side panel.
+- `NULL` is written differently from a text, so it cannot be mistaken for one.
+
+Values are shown as the server writes them, with every digit: large integers and decimals are never rounded.
+
+On a read-write connection you can also [edit the rows](Edit-Rows).
