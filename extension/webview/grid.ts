@@ -1,6 +1,7 @@
 import type { FromResults, ToResults } from "../src/messages.ts";
 import { createEmpty, type Empty } from "./empty.ts";
 import { copyRequest } from "./copy.ts";
+import { createPanel, ROW_KEYS } from "./panel.ts";
 import { Rows } from "./rows.ts";
 import { find, icon, keys, onFocus, showFacts, showMessage } from "./ui.ts";
 import { createViewer, duration, plural } from "./viewer.ts";
@@ -14,6 +15,7 @@ document.body.innerHTML = `
   <span class="select" hidden><select aria-label="Statement"></select>${icon("chevron")}</span>
   <span class="status" role="status"></span>
   <span class="actions">
+    <button class="row-panel quiet" title="Show the selected row on the side (${ROW_KEYS})">${icon("panel")} Row</button>
     <button class="copy-as quiet" title="Copy the selected cells in another format (${keys("⇧⌘C", "Ctrl+Shift+C")})">${icon("copy")} Copy As…</button>
     <button class="more" hidden>Continue</button>
     <button class="stop secondary" hidden>Cancel</button>
@@ -33,9 +35,19 @@ const copy = find<HTMLButtonElement>(".copy-as");
 const viewer = createViewer(find("main"), {
   onSelect: () => {
     showStatus();
+    panel.draw();
   },
   onRefuse: (reason) => {
     vscode.postMessage({ type: "copyRefused", reason });
+  },
+});
+const rowButton = find<HTMLButtonElement>(".row-panel");
+const panel = createPanel(find("main"), {
+  source: () => statements[shown],
+  viewer,
+  button: rowButton,
+  onJson: (request) => {
+    vscode.postMessage(request);
   },
 });
 const showEmpty = createEmpty(find("main"));
@@ -108,7 +120,7 @@ function showStatus(): void {
   showEmpty(empty());
   const rows = statements[shown];
   const time = duration(elapsed);
-  copy.hidden = !rows?.count;
+  copy.hidden = rowButton.hidden = !rows?.count;
   copy.disabled = !viewer.area();
   const selection = viewer.describe();
   document.body.classList.toggle("working", state === "running");
@@ -188,6 +200,9 @@ window.addEventListener("message", ({ data }: MessageEvent<ToResults>) => {
     case "copyAs":
       copyAs();
       break;
+    case "json":
+      panel.showJson(data);
+      break;
     case "opened":
       next();
       break;
@@ -208,6 +223,7 @@ window.addEventListener("message", ({ data }: MessageEvent<ToResults>) => {
         viewer.show(statements[shown]);
       }
       viewer.draw();
+      panel.draw();
       if (data.done) {
         setState("done");
       } else {

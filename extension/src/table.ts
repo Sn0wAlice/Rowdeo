@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import type { Connections } from "./connections.ts";
-import { copyAs, setFocus } from "./copy.ts";
+import { copyAs, rowsJson, setFocus } from "./copy.ts";
 import { errorMessage, showError } from "./form.ts";
 import type {
   Batch,
@@ -216,6 +216,9 @@ export class TableTabs {
           break;
         case "focus":
           setFocus(askSelection, message.focused);
+          break;
+        case "json":
+          post(await rowsJson(this.#sidecar, connection.driver, message));
           break;
         case "copyAs":
         case "copyRefused":

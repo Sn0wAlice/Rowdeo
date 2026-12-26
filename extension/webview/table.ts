@@ -3,6 +3,7 @@ import { copyRequest } from "./copy.ts";
 import { Edits, type Value } from "./edits.ts";
 import { createEmpty, type Empty } from "./empty.ts";
 import { createDashboard } from "./explore.ts";
+import { createPanel, ROW_KEYS } from "./panel.ts";
 import { Rows } from "./rows.ts";
 import { find, icon, keys, onFocus, showFacts, showMessage } from "./ui.ts";
 import { createViewer, duration, number, plural, type Source } from "./viewer.ts";
@@ -59,6 +60,7 @@ document.body.innerHTML = `
 <main></main>
 <footer>
   <span class="status" role="status"></span>
+  <button class="row-panel quiet" title="Show the selected row on the side (${ROW_KEYS})">${icon("panel")} Row</button>
   <button class="copy-as quiet" title="Copy the selected cells in another format (${keys("⇧⌘C", "Ctrl+Shift+C")})">${icon("copy")} Copy As…</button>
   <button class="more quiet" hidden>Load More</button>
   <button class="stop quiet" hidden>Cancel</button>
@@ -108,8 +110,24 @@ const viewer = createViewer(find("main"), {
   },
   canEdit: (row) => canEdit(idOf(row)),
   onEdit: (row, column, value) => {
-    edits.set(idOf(row), column, value);
+    edits.set([idOf(row)], column, value);
     edited();
+  },
+});
+const panel = createPanel(find("main"), {
+  source: () => source,
+  viewer,
+  button: button("row-panel"),
+  onJson: (request) => {
+    vscode.postMessage(request);
+  },
+  edit: {
+    idOf,
+    canEdit,
+    set(ids, column, value) {
+      edits.set(ids, column, value);
+      edited();
+    },
   },
 });
 
@@ -168,6 +186,7 @@ function load(fromStart: boolean, message = ""): void {
   }
   stale.delete("rows");
   vscode.postMessage({ type: "load", id, filter: applied, sort, offset });
+  showTools();
   showStatus();
 }
 
@@ -237,6 +256,7 @@ function finish(outcome: Outcome): void {
   if (view === "explore") {
     dashboard.finish();
   }
+  showTools();
   showStatus();
 }
 
@@ -379,7 +399,7 @@ function showStatus(): void {
   showEmpty(empty());
   document.body.classList.toggle("working", loading);
   stop.hidden = !loading;
-  button("copy-as").hidden = view === "explore" || source.count === 0;
+  button("copy-as").hidden = button("row-panel").hidden = view === "explore" || source.count === 0;
   button("copy-as").disabled = !viewer.area();
   if (view === "explore") {
     more.hidden = true;
@@ -458,9 +478,11 @@ function searchRows(): void {
   matches = found;
 }
 
+/** What is under review must stay as it is, and so must rows that others are about to replace. */
+const frozen = (): boolean => busy || (loading && fresh);
+
 function canEdit(id: number): boolean {
-  // What is under review must stay as it is.
-  return !busy && (id < 0 || (editing.key.length > 0 && edits.mark(id) !== "deleted"));
+  return !frozen() && (id < 0 || (editing.key.length > 0 && edits.mark(id) !== "deleted"));
 }
 
 /** Reading the table again would lose the changes. */
@@ -480,7 +502,7 @@ function showTools(): void {
   const oneCell = oneRow && left === right;
   const editable = id !== undefined && canEdit(id) && oneCell;
   const { count } = edits;
-  find(".tools").inert = busy;
+  find(".tools").inert = frozen();
   button("add").disabled = !editing.insert;
   button("copy").disabled = !editing.insert || id === undefined || !oneRow;
   button("delete").disabled = id === undefined || !oneRow || (id >= 0 && editing.key.length === 0);
@@ -497,6 +519,7 @@ function showTools(): void {
   }
   pending.hidden = count === 0;
   button("review").textContent = `Review ${plural(count, "Change")}`;
+  panel.draw();
 }
 
 function edited(): void {
@@ -560,6 +583,9 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
       return;
     case "copyAs":
       copyAs();
+      return;
+    case "json":
+      panel.showJson(data);
       return;
   }
   if (data.id !== id) {
@@ -666,10 +692,10 @@ onSelected("delete", (row) => {
   edits.delete(row);
 });
 onSelected("set-null", (row, column) => {
-  edits.set(row, column, null);
+  edits.set([row], column, null);
 });
 onSelected("set-default", (row, column) => {
-  edits.set(row, column, undefined);
+  edits.set([row], column, undefined);
 });
 for (const [name, action] of [
   [

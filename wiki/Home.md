@@ -17,6 +17,7 @@ Rowdeo is in preview. It is not on the Marketplace yet: [build it from source](G
 | [Browse tables](Browse-Tables) | The tree, the table tab, filters, sorting and search. |
 | [Explore a table](Explore-Tables) | A table as a dashboard: totals, charts, and filters in a click. |
 | [Edit rows](Edit-Rows) | Change, add and delete rows, and review the SQL before it runs. |
+| [The row panel](Row-Panel) | One row as a form or as JSON, and one value for several rows. |
 | [Run queries](Run-Queries) | SQL files, several statements, big results, cancelling. |
 | [Copy rows](Copy-Rows) | Select cells, and copy them as CSV, JSON, SQL and more. |
 | [Shortcuts and settings](Shortcuts-and-Settings) | Everything the keyboard does, and the settings. |

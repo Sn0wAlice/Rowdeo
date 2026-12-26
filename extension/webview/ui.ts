@@ -9,6 +9,7 @@ import copy from "@vscode/codicons/src/icons/copy.svg";
 import undo from "@vscode/codicons/src/icons/discard.svg";
 import error from "@vscode/codicons/src/icons/error.svg";
 import busy from "@vscode/codicons/src/icons/loading.svg";
+import panel from "@vscode/codicons/src/icons/layout-sidebar-right.svg";
 import ok from "@vscode/codicons/src/icons/pass.svg";
 import redo from "@vscode/codicons/src/icons/redo.svg";
 import refresh from "@vscode/codicons/src/icons/refresh.svg";
@@ -26,6 +27,7 @@ const ICONS = {
   down,
   error,
   ok,
+  panel,
   redo,
   refresh,
   search,

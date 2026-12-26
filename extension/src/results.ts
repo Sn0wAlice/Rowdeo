@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import type { Connections } from "./connections.ts";
-import { copyAs, setFocus } from "./copy.ts";
+import { copyAs, rowsJson, setFocus } from "./copy.ts";
 import { errorMessage, showError } from "./form.ts";
 import type { Batch, Connection, FromResults, ToResults } from "./messages.ts";
 import { SidecarError, type Sidecar } from "./sidecar.ts";
@@ -51,6 +51,8 @@ export class ResultsView implements vscode.WebviewViewProvider {
         await vscode.commands.executeCommand("rowdeo.newQuery");
       } else if (message.type === "focus") {
         setFocus(this.#askSelection, message.focused);
+      } else if (message.type === "json") {
+        this.#post(await rowsJson(this.#sidecar, this.#product, message));
       } else if (message.type === "copyAs" || message.type === "copyRefused") {
         await copyAs(this.#sidecar, this.#product, message, () => {
           view.show(false);

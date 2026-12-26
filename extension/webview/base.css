@@ -92,6 +92,11 @@ button.quiet:enabled:hover {
 button.quiet:enabled:active {
   background: var(--vscode-toolbar-activeBackground);
 }
+button.quiet[aria-pressed="true"] {
+  color: var(--vscode-foreground);
+  background: var(--vscode-toolbar-activeBackground, var(--vscode-toolbar-hoverBackground));
+  border-color: var(--vscode-contrastActiveBorder, transparent);
+}
 button.quiet:focus-visible {
   outline: 1px solid var(--vscode-focusBorder);
   outline-offset: -1px;

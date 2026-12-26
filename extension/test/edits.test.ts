@@ -13,9 +13,9 @@ const start = (): Edits => new Edits((index) => loaded[index] ?? []);
 test("lists the changes, deletions first", () => {
   const edits = start();
   const id = edits.add([undefined, undefined]);
-  edits.set(id, 1, "new");
-  edits.set(1, 1, "");
-  edits.set(0, 1, "x");
+  edits.set([id], 1, "new");
+  edits.set([1], 1, "");
+  edits.set([0], 1, "x");
   edits.delete(2);
   edits.delete(0);
   assert.equal(edits.count, 4);
@@ -49,18 +49,29 @@ test("lists the changes, deletions first", () => {
 
 test("a value set back is not a change", () => {
   const edits = start();
-  edits.set(0, 1, "x");
+  edits.set([0], 1, "x");
   assert.ok(edits.isUpdated(0, 1) && !edits.isUpdated(0, 0));
-  edits.set(0, 1, "a");
+  edits.set([0], 1, "a");
   edits.delete(1);
   edits.delete(1);
   assert.equal(edits.count, 0);
   assert.deepEqual(edits.changes(columns), []);
 });
 
+test("sets several rows in one step", () => {
+  const edits = start();
+  const id = edits.add(["9", undefined]);
+  edits.set([id, 0, 1], 1, "a");
+  // The first row already had this value.
+  assert.equal(edits.count, 2);
+  assert.deepEqual([edits.row(id)[1], edits.row(0)[1], edits.row(1)[1]], ["a", "a", "a"]);
+  edits.undo();
+  assert.deepEqual([edits.row(id)[1], edits.row(1)[1], edits.count], [undefined, null, 1]);
+});
+
 test("undoes and redoes every step", () => {
   const edits = start();
-  edits.set(0, 1, "x");
+  edits.set([0], 1, "x");
   edits.add(["9", null]);
   edits.delete(-1);
   edits.discard();

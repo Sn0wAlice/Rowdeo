@@ -7,6 +7,8 @@ Editing works in the [table tab](Browse-Tables#the-table-tab) of a [read-write c
 | To | Do |
 | --- | --- |
 | Change a value | Double-click the cell, or press `Enter`. `Enter` keeps the change, `Escape` drops it, `Shift+Enter` adds a line break. |
+| Change a row in a form | **Row**, or `Shift+Enter`: see [the row panel](Row-Panel#edit). |
+| Set a value on several rows | Select them, open **Row** and fill in the column. |
 | Write `NULL` | **Set NULL**. An empty cell is an empty text, not `NULL`. |
 | Add a row | **Add Row**. The cells you leave on `DEFAULT` are filled by the server. |
 | Copy a row | **Duplicate Row**. Identity and generated columns, and keys with a default, get new values. |

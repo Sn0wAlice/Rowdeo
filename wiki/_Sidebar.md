@@ -8,6 +8,7 @@
 - [Browse tables](Browse-Tables)
 - [Explore a table](Explore-Tables)
 - [Edit rows](Edit-Rows)
+- [The row panel](Row-Panel)
 - [Run queries](Run-Queries)
 - [Copy rows](Copy-Rows)
 - [Shortcuts and settings](Shortcuts-and-Settings)
