@@ -1,6 +1,6 @@
 # Rowdeo
 
-Rope in your data. Browse and query PostgreSQL and ClickHouse without leaving VS Code.
+Rope in your data. Browse and query PostgreSQL, ClickHouse and SQLite without leaving VS Code.
 
 Rowdeo is in preview.
 
@@ -12,9 +12,10 @@ Rowdeo is in preview.
 
 ## What it does
 
+- **Connect.** PostgreSQL, ClickHouse, SQLite, PocketBase and libSQL.
 - **Browse.** Databases, schemas, tables, views and columns, in a tree.
 - **Explore.** Click a table to see its rows. Filter with your own `WHERE`, sort by a column, search what is loaded; more rows load as you scroll.
-- **Edit.** On a read-write connection, double-click a cell to change it. Add, duplicate or delete rows, undo what you regret, then review the SQL before anything is written. PostgreSQL saves all the changes or none. Updating and deleting need a primary key; ClickHouse has none, so rows can only be added there.
+- **Edit.** On a read-write connection, double-click a cell to change it. Add, duplicate or delete rows, undo what you regret, then review the SQL before anything is written. PostgreSQL and SQLite save all the changes or none. On PostgreSQL, updating and deleting need a primary key; ClickHouse has none, so rows can only be added there.
 - **Query.** Run a whole `.sql` file or just the selection. Several statements give several results.
 - **Handle big results.** Rows load in batches and the grid only draws what you see. Loading pauses after a million rows; change that with `rowdeo.results.maxRows`.
 - **Stop for real.** Cancelling a query stops it on the server too.
@@ -22,7 +23,7 @@ Rowdeo is in preview.
 
 ## Safe by default
 
-- Connections are read-only unless you say otherwise. The database server enforces it.
+- Connections are read-only unless you say otherwise. The database enforces it. libSQL cannot, so its connections are always marked read-write.
 - Connections that can write are marked `RW`, and their tables and results say **Read-write**.
 - Passwords are kept in your system's secret storage, never in the settings.
 - TLS certificates are checked. Turning encryption off is a choice you make for each connection.

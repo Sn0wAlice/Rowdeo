@@ -2,7 +2,7 @@
 
 ## What Rowdeo guarantees
 
-- **Read-only by default, enforced by the server.** Rowdeo never decides from the text of a query whether it writes. [PostgreSQL](PostgreSQL#read-only) and [ClickHouse](ClickHouse#read-only) each have their way.
+- **Read-only by default, enforced by the server.** Rowdeo never decides from the text of a query whether it writes. [PostgreSQL](PostgreSQL#read-only), [ClickHouse](ClickHouse#read-only) and [SQLite](SQLite#read-only) each have their way. [libSQL](SQLite#libsql) has none, so its connections are always marked read-write.
 - **Write access is a choice you make for each connection,** and it stays visible: see [Connections](Connections#read-only-and-read-write).
 - **Passwords stay in your system's secret storage.** They are never in the settings, the logs, the arguments of a process or an error message.
 - **TLS is verified by default,** with no silent fallback to an unencrypted connection.

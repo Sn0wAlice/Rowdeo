@@ -13,6 +13,7 @@
 **Databases**
 - [PostgreSQL](PostgreSQL)
 - [ClickHouse](ClickHouse)
+- [SQLite, PocketBase, libSQL](SQLite)
 
 **Good to know**
 - [Security](Security)

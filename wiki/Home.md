@@ -23,12 +23,15 @@ Rowdeo is in preview. It is not on the Marketplace yet: [build it from source](G
 
 ## Databases
 
-| Database | Browse and query | Edit | Read-only enforced by the server |
+| Database | Browse and query | Edit | Read-only enforced by the database |
 | --- | --- | --- | --- |
 | [PostgreSQL](PostgreSQL) | yes | add, update, delete | yes |
 | [ClickHouse](ClickHouse) | yes | add only | yes |
+| [SQLite](SQLite) | yes | add, update, delete | yes |
+| [PocketBase](SQLite#pocketbase) | yes | add, update, delete | yes |
+| [libSQL](SQLite#libsql) | yes | add, update, delete | no |
 
-More are being written. A database is listed here once it passes the same tests as the others, on a real server.
+More are being written. A database is listed here once it passes the same tests as the others, on a real server or file.
 
 ## Work on it
 

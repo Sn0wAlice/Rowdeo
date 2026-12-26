@@ -6,17 +6,18 @@
 | --- | --- |
 | Name | How the connection is called in the tree, the status bar and the results. |
 | Database type | Decides which fields appear, and the usual port. |
+| File | For databases that are a file, such as [SQLite](SQLite#opening-a-file). It replaces the fields of a server. |
 | Host, Port | Where the server is. The port follows the database type and the encryption until you type your own. |
 | User, Password | The password goes to your system's secret storage. When you edit a connection, leave it empty to keep the saved one. |
 | Database | Where queries run. Left empty, the server decides. |
 | Encryption | TLS with a verified certificate, or none. |
-| Read-only | On by default. |
+| Read-only | On by default, where the database can enforce it. |
 
 **Test Connection** connects, shows the version of the server and disconnects. It saves nothing.
 
 ## Read-only and read-write
 
-A read-only connection cannot change data, whatever you run: the server refuses. Rowdeo does not read your SQL to guess. How each database does it is on its page: [PostgreSQL](PostgreSQL#read-only), [ClickHouse](ClickHouse#read-only).
+A read-only connection cannot change data, whatever you run: the server refuses. Rowdeo does not read your SQL to guess. How each database does it is on its page: [PostgreSQL](PostgreSQL#read-only), [ClickHouse](ClickHouse#read-only), [SQLite](SQLite#read-only).
 
 To write, clear the **Read-only** box of that connection. It is then marked everywhere:
 
@@ -26,7 +27,7 @@ To write, clear the **Read-only** box of that connection. It is then marked ever
 
 A common setup is two connections to the same server: one read-only for every day, one read-write for when you need it.
 
-If a database has no way to enforce read-only, the form says so and the box cannot be ticked. Use an account that has no right to write.
+If a database has no way to enforce read-only, as with [libSQL](SQLite#libsql), the form says so and the box cannot be ticked. Use an account that has no right to write.
 
 ## Encryption
 

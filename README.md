@@ -1,6 +1,6 @@
 # Rowdeo
 
-A VS Code extension to browse and query PostgreSQL and ClickHouse. Read-only by default.
+A VS Code extension to browse and query PostgreSQL, ClickHouse and SQLite. Read-only by default.
 
 What it does for its users is in [extension/README.md](extension/README.md), which is also its Marketplace page. The documentation is in the [wiki](https://github.com/Sn0wAlice/Rowdeo/wiki), written in [wiki/](wiki).
 
@@ -12,6 +12,8 @@ You need Rust 1.89, Node 24, Docker and VS Code.
 # Test databases, on this machine only.
 docker compose -f testdata/postgres/compose.yml up -d --wait
 docker compose -f testdata/clickhouse/compose.yml up -d --wait
+docker compose -f testdata/sqlite/compose.yml up -d --wait # libSQL and PocketBase
+cargo run -p rowdeo-sqlite --example testdata              # the SQLite file
 cd extension
 npm ci
 npm run build:dev             # Rust binary, webviews and extension

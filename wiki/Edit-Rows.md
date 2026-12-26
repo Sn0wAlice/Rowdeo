@@ -23,14 +23,14 @@ Changes wait in the tab, which gets a dot next to its name. While there are any,
 
 ## What each database allows
 
-| | PostgreSQL | ClickHouse |
-| --- | --- | --- |
-| Add rows | yes | yes |
-| Change and delete rows | with a primary key | no |
-| If something fails | nothing is written | rows written before the failure stay |
+| | PostgreSQL | ClickHouse | SQLite, PocketBase, libSQL |
+| --- | --- | --- | --- |
+| Add rows | yes | yes | yes |
+| Change and delete rows | with a primary key | no | yes |
+| If something fails | nothing is written | rows written before the failure stay | nothing is written |
 
-Without a primary key, a row cannot be told from its duplicates, so Rowdeo does not offer to change it. Views cannot be edited.
+Without a primary key, a row cannot be told from its duplicates, so Rowdeo does not offer to change it. SQLite [numbers its rows itself](SQLite#editing), so it does not need one. Views cannot be edited.
 
 ## If the row changed meanwhile
 
-On PostgreSQL, Rowdeo checks that each row is still as you loaded it. If someone changed or deleted it since, nothing is written and Rowdeo tells you. Refresh to see it as it is now.
+On PostgreSQL and SQLite, Rowdeo checks that each row is still as you loaded it. If someone changed or deleted it since, nothing is written and Rowdeo tells you. Refresh to see it as it is now.

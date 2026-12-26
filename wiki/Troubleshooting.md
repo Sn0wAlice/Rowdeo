@@ -8,7 +8,11 @@
 
 **ClickHouse closes the connection or answers something strange.** Rowdeo uses the native protocol: port 9000, or 9440 with TLS. 8123 and 8443 are for HTTP and do not work.
 
-**VS Code runs on a remote machine, in a container or in WSL.** Rowdeo connects from where the extension runs. `localhost` is then that machine, not yours.
+**"this file cannot be written".** The connection is read-write, but your system protects the file. Change its permissions, or make the connection [read-only](SQLite#read-only).
+
+**"Another program is using it."** Something else is writing to the SQLite file. Rowdeo waits 3 seconds, then gives up: try again when it is done.
+
+**VS Code runs on a remote machine, in a container or in WSL.** Rowdeo connects from where the extension runs. `localhost` and the path of a file are then those of that machine, not yours.
 
 ## Running
 
