@@ -1,6 +1,7 @@
-import type { JsonRequest, RowsJson } from "../src/messages.ts";
+import type { JsonRequest, PlacesRequest, RowPlaces, RowsJson } from "../src/messages.ts";
 import { copyRequest } from "./copy.ts";
 import type { Value } from "./edits.ts";
+import { createMap, type Map } from "./map.ts";
 import { fieldsOf, onlyObject, withBreaks, type Field } from "./record.ts";
 import { icon, keys } from "./ui.ts";
 import { number, plural, type Source, type Viewer } from "./viewer.ts";
@@ -16,7 +17,8 @@ interface Options {
   viewer: Viewer;
   /** Opens and closes the panel. */
   button: HTMLButtonElement;
-  onJson: (request: JsonRequest) => void;
+  /** The answers come back to `showJson` and `showPlaces`. */
+  ask: (request: JsonRequest | PlacesRequest) => void;
   /** Rows are known here by an id that a new row does not change. */
   edit?: {
     idOf: (row: number) => number;
@@ -29,6 +31,7 @@ export interface Panel {
   /** After a change of the selection, of the rows or of what can be edited. */
   draw(): void;
   showJson(answer: RowsJson): void;
+  showPlaces(answer: RowPlaces): void;
 }
 
 interface Entry {
@@ -37,6 +40,7 @@ interface Entry {
   setNull: HTMLButtonElement;
   setDefault: HTMLButtonElement;
   showAll: HTMLButtonElement;
+  map: Map;
   field: Field;
   /** The text the input was given: anything else was typed. */
   shown: string;
@@ -96,6 +100,10 @@ export function createPanel(host: HTMLElement, options: Options): Panel {
   let whole = new Set<number>();
   let asked = "";
   let request = 0;
+  /** The columns whose type holds places: the driver knows, so it is asked once. */
+  let placed: number[] | undefined;
+  let askedPlaces = "";
+  let placesRequest = 0;
 
   const grid = (): HTMLElement | null => host.querySelector(".scroller");
 
@@ -229,11 +237,20 @@ export function createPanel(host: HTMLElement, options: Options): Panel {
         render();
       });
       showAll.classList.add("show-all");
-      box.append(label, setNull, setDefault, showAll, input);
+      const map = createMap(name);
+      box.append(label, setNull, setDefault, showAll, input, map.element);
       const field = { value: undefined, mixed: false };
-      return { box, input, setNull, setDefault, showAll, field, shown: "", typed: false };
+      return { box, input, setNull, setDefault, showAll, map, field, shown: "", typed: false };
     });
     list.replaceChildren(...entries.map(({ box }) => box));
+    placed = undefined;
+    askedPlaces = "";
+    options.ask({
+      type: "places",
+      id: ++placesRequest,
+      columns,
+      row: columns.map(() => null),
+    });
   }
 
   function fill(entry: Entry, column: number, field: Field, editable: boolean): void {
@@ -344,6 +361,7 @@ export function createPanel(host: HTMLElement, options: Options): Panel {
         entry.box.classList.toggle("current", current);
       }
     });
+    askPlaces(source.columns);
   }
 
   /** The focus would be lost with a button that stops working. */
@@ -355,6 +373,21 @@ export function createPanel(host: HTMLElement, options: Options): Panel {
       (last ? asForm : next).focus();
     } else if (focused === next && last) {
       (first ? asForm : previous).focus();
+    }
+  }
+
+  /** The maps of the values on screen. */
+  function askPlaces(columns: Source["columns"]): void {
+    if (!placed?.length) {
+      return;
+    }
+    const row = placed.map((column) => entries[column]?.field.value ?? null);
+    const wanted = JSON.stringify(row);
+    if (askedPlaces !== wanted) {
+      askedPlaces = wanted;
+      placed.forEach((column) => entries[column]?.map.element.classList.add("waiting"));
+      const asked = columns.filter((_, column) => placed?.includes(column));
+      options.ask({ type: "places", id: ++placesRequest, columns: asked, row });
     }
   }
 
@@ -374,7 +407,7 @@ export function createPanel(host: HTMLElement, options: Options): Panel {
     const wanted = JSON.stringify([columns, rows]);
     if (asked !== wanted) {
       asked = wanted;
-      options.onJson({ type: "json", id: ++request, columns, rows });
+      options.ask({ type: "json", id: ++request, columns, rows });
     }
   }
 
@@ -481,6 +514,21 @@ export function createPanel(host: HTMLElement, options: Options): Panel {
       if (id === request) {
         json.textContent = ids.length === 1 ? onlyObject(text) : text;
       }
+    },
+    showPlaces({ id, places }) {
+      if (id !== placesRequest) {
+        return;
+      }
+      if (!placed) {
+        placed = places.map(({ column }) => column);
+        render();
+        return;
+      }
+      placed.forEach((column, i) => {
+        const map = entries[column]?.map;
+        map?.element.classList.remove("waiting");
+        map?.show(places.find((place) => place.column === i));
+      });
     },
   };
 }

@@ -2,6 +2,7 @@
 
 mod edit;
 pub mod explore;
+mod place;
 mod product;
 pub mod relations;
 pub mod script;
@@ -14,6 +15,7 @@ use std::{fmt, sync::Arc};
 pub use async_trait::async_trait;
 pub use edit::{Applied, Change, Editing, Values, value_of};
 pub use explore::{Exploration, ExploreQuery};
+pub use place::Place;
 pub use product::{Address, Capabilities, Product};
 pub use relations::Relation;
 pub use script::{Kind, Target};
@@ -209,6 +211,10 @@ pub trait Driver: Send + Sync {
     /// A value in SQL text that the user copies: it means the same for a column of this type.
     /// An error when the grid does not show all of it.
     fn literal(&self, type_name: &str, value: &Cell) -> Result<String>;
+    /// What to draw for a value. `None` when the type holds no place, whatever the value.
+    fn place(&self, _type_name: &str, _value: &str) -> Option<Result<Place>> {
+        None
+    }
     /// `product` is one of its own, and accepts `config`.
     async fn connect(
         &self,

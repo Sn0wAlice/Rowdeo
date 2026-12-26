@@ -56,7 +56,7 @@ main:has(> .empty:not([hidden])) .record {
   font-size: 11px;
 }
 /* Quiet until the field is of interest. Out of sight, they are not stops for Tab either. */
-.entry:not(:hover, :focus-within) button:not(.show-all) {
+.entry:not(:hover, :focus-within) > button:not(.show-all) {
   visibility: hidden;
 }
 .entry textarea {

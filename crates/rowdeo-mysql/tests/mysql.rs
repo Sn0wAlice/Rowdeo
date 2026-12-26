@@ -999,6 +999,24 @@ async fn connection_errors_are_clear_and_hold_no_secret(server: Server) {
     assert!(error.to_string().contains("TLS"), "{error}");
 }
 
+async fn reads_places(server: Server) {
+    let session = server.connect(true).await;
+    // MySQL reads the latitude first in this system, MariaDB does not: both store it last.
+    let paris = match server.product {
+        "mysql" => "POINT(48.85 2.35)",
+        _ => "POINT(2.35 48.85)",
+    };
+    let sql = format!(
+        "SELECT ST_GeomFromText('{paris}', 4326),
+            ST_GeomFromText('GEOMETRYCOLLECTION(POINT(1 2), LINESTRING(0 0, 1 1))')"
+    );
+    let texts = [
+        "POINT (2.35 48.85)°",
+        "GEOMETRYCOLLECTION (POINT (1 2), LINESTRING (0 0, 1 1))",
+    ];
+    rowdeo_testkit::check_places(&MysqlDriver, session.as_ref(), &sql, &texts).await;
+}
+
 async fn copies_every_type_as_sql(server: Server) {
     let session = server.connect(false).await;
     // Its catalog leaves out the backticks: such a table cannot be found there.
@@ -1178,6 +1196,7 @@ macro_rules! server {
 server! { mysql, 55500, heavy: any(),
     keeps_the_common_contract()
     follows_relations()
+    reads_places()
     copies_every_type_as_sql()
     explores_every_table_and_view()
     explores_a_big_table_by_its_first_rows()
@@ -1205,6 +1224,7 @@ server! { mysql, 55500, heavy: any(),
 server! { mariadb, 55501, heavy: any(),
     keeps_the_common_contract()
     follows_relations()
+    reads_places()
     copies_every_type_as_sql()
     explores_every_table_and_view()
     explores_a_big_table_by_its_first_rows()

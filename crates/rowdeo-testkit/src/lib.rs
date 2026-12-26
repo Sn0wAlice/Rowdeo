@@ -182,6 +182,20 @@ pub async fn read_exploration(
     Ok((exploration, parts))
 }
 
+/// The places of the only row of a query, in WKT. Those in degrees end with °.
+pub async fn check_places(driver: &dyn Driver, session: &dyn Session, sql: &str, texts: &[&str]) {
+    let mut execution = session.open().await.unwrap();
+    let (columns, rows) = run(&mut execution, sql).await.unwrap();
+    assert_eq!(columns.len(), texts.len());
+    for ((column, cell), text) in columns.iter().zip(&rows[0]).zip(texts) {
+        let place = driver.place(&column.type_name, cell.as_deref().unwrap_or_default());
+        let place = place.unwrap_or_else(|| panic!("{} holds no place", column.type_name));
+        let place = place.unwrap();
+        let sign = if place.degrees { "°" } else { "" };
+        assert_eq!(format!("{}{sign}", place.text), *text);
+    }
+}
+
 /// The rows of `name` among the parts of a column.
 pub fn part<'a>(parts: &'a Parts, name: &str) -> Vec<&'a [Cell]> {
     let named = parts.iter().filter(|row| row[0].as_deref() == Some(name));

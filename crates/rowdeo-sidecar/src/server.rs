@@ -250,6 +250,14 @@ struct FormatParams {
     rows: Vec<Vec<Cell>>,
 }
 
+/// One row that the extension already holds. Needs no connection.
+#[derive(Deserialize)]
+struct PlacesParams {
+    product: String,
+    columns: Vec<Column>,
+    row: Vec<Cell>,
+}
+
 /// Opens rows that the extension already holds, as if a query had found them.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -311,6 +319,7 @@ impl Server {
             "related" => rpc::params(params).and_then(|p| self.related(&p)),
             "target" => rpc::params(params).and_then(|p| self.target(p)),
             "format" => rpc::params(params).map(|p| server.format(p).boxed()),
+            "places" => rpc::params(params).map(|p| server.places(p).boxed()),
             "fetch" => rpc::params(params).and_then(|p| server.fetch(p)),
             "rows" => rpc::params(params).and_then(|p| self.rows(p)),
             "push" => rpc::params(params).and_then(|p| self.push(p)),
@@ -435,6 +444,24 @@ impl Server {
             params.columns,
             &params.rows,
         )?))
+    }
+
+    /// The columns that can hold a place, each with what to draw or why it cannot be.
+    async fn places(self: Arc<Self>, params: PlacesParams) -> Reply {
+        let driver = self.driver(&params.product)?;
+        if params.columns.len() != params.row.len() {
+            return Err(RpcError::app("badRows", "a row does not have every column"));
+        }
+        let cells = params.columns.iter().zip(&params.row).enumerate();
+        let places = cells.filter_map(|(at, (column, cell))| {
+            let place = driver.place(&column.type_name, cell.as_deref().unwrap_or_default())?;
+            Some(match (cell, place) {
+                (None, _) => json!({ "column": at }),
+                (_, Ok(place)) => json!({ "column": at, "place": place }),
+                (_, Err(error)) => json!({ "column": at, "error": error.to_string() }),
+            })
+        });
+        Ok(json!(places.collect::<Vec<_>>()))
     }
 
     fn driver(&self, product: &str) -> Result<Arc<dyn Driver>, RpcError> {
@@ -875,7 +902,7 @@ impl Canceller for Nothing {
 #[cfg(test)]
 mod tests {
     use rowdeo_core::{
-        Address, Applied, Capabilities, Dialect, Editing, Exploration, Kind, Node, NodeKind,
+        Address, Applied, Capabilities, Dialect, Editing, Exploration, Kind, Node, NodeKind, Place,
         Product, Relation, Result,
         explore::{Explored, Measure, Scope},
         split_statements,
@@ -925,6 +952,9 @@ mod tests {
         }
         fn literal(&self, _: &str, value: &Cell) -> Result<String> {
             Ok(value.clone().unwrap_or("NULL".into()))
+        }
+        fn place(&self, type_name: &str, value: &str) -> Option<Result<Place>> {
+            (type_name == "point").then(|| Place::from_pair(value))
         }
         async fn connect(&self, _: &'static Product, _: ConnectConfig) -> Result<Arc<dyn Session>> {
             Ok(Arc::new(self.clone()))
@@ -1231,6 +1261,26 @@ mod tests {
         assert!(reply["text"].to_string().contains("table_name"));
         params["rows"] = json!([["1"]]);
         assert_eq!(client.error_kind("format", params).await, "badRows");
+    }
+
+    #[tokio::test]
+    async fn finds_the_places_of_a_row() {
+        let mut client = Client::connected().await;
+        let column = |of: &str| json!({ "name": of, "typeName": of });
+        let mut params = json!({
+            "product": "fake", "row": ["1", "(1,2)", "x", null],
+            "columns": [column("int"), column("point"), column("point"), column("point")],
+        });
+        let places = client.ok("places", params.clone()).await;
+        assert_eq!(places[0]["column"], 1);
+        assert_eq!(
+            places[0]["place"]["shapes"][0]["lines"],
+            json!([[[1.0, 2.0]]])
+        );
+        assert!(places[1]["error"].is_string());
+        assert_eq!(places[2], json!({ "column": 3 }));
+        params["row"] = json!([]);
+        assert_eq!(client.error_kind("places", params).await, "badRows");
     }
 
     fn export(file: &std::path::Path, format: &str) -> Value {

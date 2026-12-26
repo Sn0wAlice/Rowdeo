@@ -52,7 +52,7 @@ const panel = createPanel(find("main"), {
   source: () => statements[shown],
   viewer,
   button: rowButton,
-  onJson: (request) => {
+  ask: (request) => {
     vscode.postMessage(request);
   },
 });
@@ -228,6 +228,9 @@ window.addEventListener("message", ({ data }: MessageEvent<ToResults>) => {
       break;
     case "json":
       panel.showJson(data);
+      break;
+    case "places":
+      panel.showPlaces(data);
       break;
     case "opened":
       next();

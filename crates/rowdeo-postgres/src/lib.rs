@@ -12,8 +12,9 @@ use std::{collections::HashMap, error::Error as _, sync::Arc, time::Duration};
 
 use rowdeo_core::{
     ALL_ROWS, Applied, Cell, Change, ConnectConfig, Dialect, Driver, Editing, Error, Execution,
-    Exploration, ExploreQuery, Kind, Node, Product, READ_ONLY_REFUSAL, Relation, Result, Session,
-    Syntax, TableQuery, Target, Tls, async_trait, explore::Scope, split_statements, tls_config,
+    Exploration, ExploreQuery, Kind, Node, Place, Product, READ_ONLY_REFUSAL, Relation, Result,
+    Session, Syntax, TableQuery, Target, Tls, async_trait, explore::Scope, split_statements,
+    tls_config,
 };
 use tokio::{sync::Mutex, task::JoinHandle, time::timeout};
 use tokio_postgres::{CancelToken, Client, Config, NoTls, SimpleQueryMessage, config::SslMode};
@@ -55,6 +56,21 @@ impl Driver for PostgresDriver {
 
     fn literal(&self, type_name: &str, value: &Cell) -> Result<String> {
         Ok(script::literal(type_name, value))
+    }
+
+    fn place(&self, type_name: &str, value: &str) -> Option<Result<Place>> {
+        // PostGIS and CockroachDB, then the types of PostgreSQL, which have no system.
+        Some(match type_name.split('(').next()? {
+            "geography" => Place::from_wkb(value).map(Place::on_globe),
+            "geometry" => Place::from_wkb(value),
+            "point" => Place::from_pair(value),
+            "lseg" => Place::from_lines(value),
+            // Between round brackets, it is closed.
+            "path" if value.starts_with('[') => Place::from_lines(value),
+            "path" | "polygon" => Place::from_rings(value),
+            "box" => Place::from_box(value),
+            _ => return None,
+        })
     }
 
     async fn connect(

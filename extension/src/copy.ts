@@ -5,6 +5,8 @@ import type {
   CopyRefusal,
   CopyRequest,
   JsonRequest,
+  PlacesRequest,
+  RowPlaces,
   RowsJson,
   Target,
 } from "./messages.ts";
@@ -58,6 +60,22 @@ export async function rowsJson(
     return { type, id, text: (await sidecar.request<Formatted>("format", params)).text };
   } catch (error) {
     return { type, id, text: errorMessage(error) };
+  }
+}
+
+/** Where the values of a row are, for its panel to draw. */
+export async function rowPlaces(
+  sidecar: Sidecar,
+  product: string,
+  { type, id, columns, row }: PlacesRequest,
+): Promise<RowPlaces> {
+  try {
+    return { type, id, places: await sidecar.request("places", { product, columns, row }) };
+  } catch (error) {
+    const failed = row.flatMap((cell, column) =>
+      cell === null ? [] : [{ column, error: errorMessage(error) }],
+    );
+    return { type, id, places: failed };
   }
 }
 

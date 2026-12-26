@@ -864,3 +864,19 @@ async fn follows_relations_out_of_the_schema() {
     let view = session.relations(&path("shop", "customer_totals")).await;
     assert!(view.unwrap().iter().all(|r| r.guessed && !r.incoming));
 }
+
+#[tokio::test]
+async fn reads_places() {
+    let session = connect(true).await;
+    let sql = "SELECT point(1.5, 2), lseg '[(0,0),(1,1)]', path '[(0,0),(1,1),(2,0)]',
+        path '((0,0),(1,1),(2,0))', polygon '((0,0),(1,1),(2,0))', box '((0,0),(2,1))'";
+    let texts = [
+        "POINT (1.5 2)",
+        "LINESTRING (0 0, 1 1)",
+        "LINESTRING (0 0, 1 1, 2 0)",
+        "POLYGON ((0 0, 1 1, 2 0, 0 0))",
+        "POLYGON ((0 0, 1 1, 2 0, 0 0))",
+        "POLYGON ((0 0, 2 0, 2 1, 0 1, 0 0))",
+    ];
+    rowdeo_testkit::check_places(&PostgresDriver, session.as_ref(), sql, &texts).await;
+}
