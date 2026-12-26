@@ -1,0 +1,35 @@
+# Local test databases. Throwaway credentials, reachable from this machine only.
+name: rowdeo-sqlite
+
+services:
+  libsql:
+    image: ghcr.io/tursodatabase/libsql-server:v0.24.33
+    environment:
+      # rowdeo:rowdeo_dev
+      SQLD_HTTP_AUTH: basic:cm93ZGVvOnJvd2Rlb19kZXY=
+    ports: ["127.0.0.1:55608:8080"]
+    volumes: ["./init.sql:/init.sql:ro", "./libsql-init.sh:/libsql-init.sh:ro"]
+    healthcheck:
+      # Loads the test data the first time.
+      test: ["CMD", "bash", "/libsql-init.sh"]
+      interval: 1s
+      timeout: 30s
+      retries: 60
+
+  # Makes pocketbase.db, then only waits. A PocketBase that runs in a container shares its locks
+  # with nobody outside: opening the file it is using from here could damage it.
+  pocketbase:
+    build: ./pocketbase
+    command:
+      - sh
+      - -c
+      - |
+        pocketbase migrate up --dir /made --migrationsDir /migrations &&
+        rm -f /testdata/pocketbase.db* && cp /made/data.db /testdata/pocketbase.db &&
+        touch /ready && exec sleep infinity
+    init: true
+    volumes: [".:/testdata", "./pocketbase/1_testdata.js:/migrations/1_testdata.js:ro"]
+    healthcheck:
+      test: ["CMD", "test", "-f", "/ready"]
+      interval: 1s
+      retries: 60

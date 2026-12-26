@@ -1,0 +1,161 @@
+//! What is in the database: tables and views at the root of the tree, then columns.
+
+use rowdeo_core::{Editing, Error, Node, NodeKind, Result};
+use rusqlite::types::Value;
+
+use crate::{Connection, quote, value, value::Affinity};
+
+/// A table or a view, with what reading and writing it needs.
+pub struct Table {
+    /// Quoted.
+    pub name: String,
+    pub columns: Vec<Column>,
+    /// What tells a row from all others, as shown in the grid.
+    pub key: Vec<String>,
+    /// Without a declared key, SQLite's own number for each row, shown as a first column. This is
+    /// the name it answers to.
+    pub rowid: Option<&'static str>,
+    accepts_rows: bool,
+    automatic: Vec<String>,
+}
+
+pub struct Column {
+    pub name: String,
+    pub affinity: Affinity,
+}
+
+impl Table {
+    /// SQL for one of its columns. The row number loses its meaning between quotes.
+    pub fn column(&self, name: &str) -> String {
+        match self.rowid {
+            Some(rowid) if rowid == name => rowid.to_owned(),
+            _ => quote(name),
+        }
+    }
+
+    pub fn affinity(&self, name: &str) -> Affinity {
+        let column = self.columns.iter().find(|column| column.name == name);
+        // The row number is an integer.
+        column.map_or(Affinity::Number, |column| column.affinity)
+    }
+
+    pub fn editing(self) -> Editing {
+        if !self.accepts_rows {
+            return Editing::default();
+        }
+        Editing {
+            insert: true,
+            key: self.key,
+            automatic: self.automatic,
+        }
+    }
+}
+
+fn text(value: &Value) -> String {
+    value::text(value).unwrap_or_default()
+}
+
+/// The tables SQLite keeps for itself are left out, and those behind a virtual table.
+pub async fn relations(connection: &mut dyn Connection) -> Result<Vec<Node>> {
+    let sql = r"SELECT name, type FROM pragma_table_list
+        WHERE schema = 'main' AND type <> 'shadow' AND name NOT LIKE 'sqlite\_%' ESCAPE '\'
+        ORDER BY name";
+    let rows = connection.query(sql, vec![]).await?;
+    let nodes = rows.iter().map(|row| Node {
+        kind: match &*text(&row[1]) {
+            "view" => NodeKind::View,
+            _ => NodeKind::Table,
+        },
+        name: text(&row[0]),
+        detail: (text(&row[1]) == "virtual").then(|| "virtual".into()),
+    });
+    Ok(nodes.collect())
+}
+
+/// Hidden columns of virtual tables (1) are left out: `SELECT *` does not return them either.
+const COLUMNS: &str = r#"SELECT name, type, "notnull", dflt_value, pk, hidden
+    FROM pragma_table_xinfo(?1) WHERE hidden <> 1 ORDER BY cid"#;
+
+pub async fn columns(connection: &mut dyn Connection, relation: &str) -> Result<Vec<Node>> {
+    let rows = connection
+        .query(COLUMNS, vec![Value::Text(relation.into())])
+        .await?;
+    let nodes = rows.iter().map(|row| {
+        let not_null = (row[2] == Value::Integer(1)).then(|| "not null".to_owned());
+        let parts = [Some(text(&row[1])), not_null];
+        let parts: Vec<_> = parts
+            .into_iter()
+            .flatten()
+            .filter(|p| !p.is_empty())
+            .collect();
+        Node {
+            kind: NodeKind::Column,
+            name: text(&row[0]),
+            detail: (!parts.is_empty()).then(|| parts.join(" ")),
+        }
+    });
+    Ok(nodes.collect())
+}
+
+pub async fn table(connection: &mut dyn Connection, relation: &str) -> Result<Table> {
+    let name = || vec![Value::Text(relation.into())];
+    let sql = "SELECT type, wr, strict FROM pragma_table_list WHERE schema = 'main' AND name = ?1";
+    let found = connection.query(sql, name()).await?;
+    let Some([kind, without_rowid, strict]) = found.first().map(Vec::as_slice) else {
+        return Err(Error::Unsupported(format!(
+            "there is no table \"{relation}\" any more"
+        )));
+    };
+    // Rows of a view have no identity, and what a virtual table accepts depends on its module.
+    let is_table = text(kind) == "table";
+    let (without_rowid, strict) = (
+        *without_rowid == Value::Integer(1),
+        *strict == Value::Integer(1),
+    );
+
+    let rows = connection.query(COLUMNS, name()).await?;
+    let mut key = vec![];
+    let mut automatic = vec![];
+    let mut columns = vec![];
+    for row in &rows {
+        let name = text(&row[0]);
+        if let Value::Integer(place @ 1..) = row[4] {
+            key.push((place, name.clone()));
+        }
+        // Generated, or a key with a default.
+        if row[5] != Value::Integer(0) || (row[4] != Value::Integer(0) && row[3] != Value::Null) {
+            automatic.push(name.clone());
+        }
+        columns.push(Column {
+            affinity: Affinity::of(&text(&row[1]), strict),
+            name,
+        });
+    }
+    key.sort();
+    let mut key: Vec<_> = key.into_iter().map(|(_, name)| name).collect();
+
+    let mut rowid = None;
+    if is_table && !without_rowid {
+        if key.is_empty() {
+            // A column of the table may have taken the name.
+            let free = |name: &&str| !columns.iter().any(|c| c.name.eq_ignore_ascii_case(name));
+            rowid = ["rowid", "_rowid_", "oid"].into_iter().find(free);
+            key.extend(rowid.map(str::to_owned));
+            automatic.extend(rowid.map(str::to_owned));
+        } else if let [only] = &*key {
+            // The key is the row number itself when it needs no index of its own.
+            let sql = "SELECT 1 FROM pragma_index_list(?1) WHERE origin = 'pk'";
+            if connection.query(sql, name()).await?.is_empty() && !automatic.contains(only) {
+                automatic.push(only.clone());
+            }
+        }
+    }
+    Ok(Table {
+        name: quote(relation),
+        columns,
+        key,
+        rowid,
+        accepts_rows: is_table,
+        automatic,
+    })
+}

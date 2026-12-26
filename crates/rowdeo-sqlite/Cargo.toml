@@ -1,0 +1,27 @@
+[package]
+name = "rowdeo-sqlite"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.23"
+http-body-util = "0.1"
+hyper = { version = "1.13", features = ["client", "http1"] }
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+rowdeo-core.workspace = true
+# SQLite itself is in it: nothing to install.
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "column_decltype", "hooks"] }
+rustls.workspace = true
+serde = { workspace = true }
+# Without it, the last digit of a float may change.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+tokio.workspace = true
+tokio-rustls.workspace = true
+
+[dev-dependencies]
+rowdeo-testkit.workspace = true
+
+[lints]
+workspace = true

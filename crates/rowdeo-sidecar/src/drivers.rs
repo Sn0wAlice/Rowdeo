@@ -8,5 +8,6 @@ pub fn all() -> Vec<Arc<dyn Driver>> {
     vec![
         Arc::new(rowdeo_clickhouse::ClickHouseDriver),
         Arc::new(rowdeo_postgres::PostgresDriver),
+        Arc::new(rowdeo_sqlite::SqliteDriver),
     ]
 }
