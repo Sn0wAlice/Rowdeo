@@ -22,7 +22,7 @@ To write, clear the **Read-only** box of that connection. It is then marked ever
 
 - `RW` in the tree;
 - a highlighted status bar item with an open padlock;
-- `READ-WRITE` above the results and in table tabs.
+- **Read-write**, with an open padlock, above the results and in table tabs.
 
 A common setup is two connections to the same server: one read-only for every day, one read-write for when you need it.
 
