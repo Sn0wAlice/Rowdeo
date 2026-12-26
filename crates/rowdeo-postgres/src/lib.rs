@@ -1,1 +1,236 @@
 //! PostgreSQL driver.
+
+mod execution;
+mod introspect;
+
+use std::{collections::HashMap, error::Error as _, sync::Arc, time::Duration};
+
+use rowdeo_core::{
+    Capabilities, ConnectConfig, Dialect, Driver, Error, Execution, Node, Result, Session, Tls,
+    async_trait, tls_config,
+};
+use tokio::{sync::Mutex, task::JoinHandle, time::timeout};
+use tokio_postgres::{CancelToken, Client, Config, NoTls, config::SslMode};
+use tokio_postgres_rustls::MakeRustlsConnect;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+pub struct PostgresDriver;
+
+#[async_trait]
+impl Driver for PostgresDriver {
+    fn id(&self) -> &'static str {
+        "postgres"
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            foreign_keys: true,
+            explain: true,
+            locks: true,
+            replication: true,
+        }
+    }
+
+    fn dialect(&self) -> Dialect {
+        Dialect {
+            backslash_escapes: false,
+            backtick_quotes: false,
+            nested_comments: true,
+        }
+    }
+
+    async fn connect(&self, config: ConnectConfig) -> Result<Arc<dyn Session>> {
+        let connector = Connector::new(config)?;
+        let connection = connector.connect(None).await?;
+        let row = connection
+            .client
+            .query_one(
+                "SELECT current_database()::text, current_setting('server_version')",
+                &[],
+            )
+            .await
+            .map_err(error)?;
+        Ok(Arc::new(PostgresSession {
+            connector,
+            version: format!("PostgreSQL {}", row.get::<_, String>(1)),
+            browsing: Mutex::new(HashMap::from([(row.get(0), Arc::new(connection))])),
+        }))
+    }
+}
+
+struct PostgresSession {
+    connector: Connector,
+    version: String,
+    /// Connections used by the tree view: PostgreSQL needs one per database.
+    browsing: Mutex<HashMap<String, Arc<Connection>>>,
+}
+
+impl PostgresSession {
+    async fn browse(&self, database: &str) -> Result<Arc<Connection>> {
+        let mut browsing = self.browsing.lock().await;
+        if let Some(connection) = browsing.get(database)
+            && !connection.client.is_closed()
+        {
+            return Ok(connection.clone());
+        }
+        let connection = Arc::new(self.connector.connect(Some(database)).await?);
+        browsing.insert(database.to_owned(), connection.clone());
+        Ok(connection)
+    }
+}
+
+#[async_trait]
+impl Session for PostgresSession {
+    fn server_version(&self) -> String {
+        self.version.clone()
+    }
+
+    async fn introspect(&self, path: &[String]) -> Result<Vec<Node>> {
+        match path {
+            [] => {
+                // Any database will do: the list is the same from all of them.
+                let known = self.browsing.lock().await.keys().next().cloned();
+                let connection = self.browse(&known.unwrap_or_default()).await?;
+                introspect::databases(&connection.client).await
+            }
+            [database, rest @ ..] => {
+                let connection = self.browse(database).await?;
+                match rest {
+                    [] => introspect::schemas(&connection.client).await,
+                    [schema] => introspect::relations(&connection.client, schema).await,
+                    [schema, relation] => {
+                        introspect::columns(&connection.client, schema, relation).await
+                    }
+                    _ => Ok(vec![]),
+                }
+            }
+        }
+    }
+
+    async fn open(&self) -> Result<Box<dyn Execution>> {
+        let connection = self.connector.connect(None).await?;
+        Ok(Box::new(execution::PostgresExecution::new(
+            connection,
+            self.connector.clone(),
+        )))
+    }
+}
+
+/// Opens connections with the user's settings.
+#[derive(Clone)]
+struct Connector {
+    config: Config,
+    /// `None` for plaintext.
+    tls: Option<MakeRustlsConnect>,
+    read_only: bool,
+}
+
+impl Connector {
+    fn new(options: ConnectConfig) -> Result<Self> {
+        let mut config = Config::new();
+        config
+            .host(options.host)
+            .port(options.port)
+            .user(options.user)
+            .password(options.password.expose())
+            .application_name("Rowdeo");
+        if let Some(database) = options.database {
+            config.dbname(database);
+        }
+        let tls = match options.tls {
+            Tls::Verify => {
+                config.ssl_mode(SslMode::Require);
+                Some(MakeRustlsConnect::new(tls_config()?))
+            }
+            Tls::Disable => {
+                config.ssl_mode(SslMode::Disable);
+                None
+            }
+        };
+        Ok(Self {
+            config,
+            tls,
+            read_only: options.read_only,
+        })
+    }
+
+    /// To `database`, or to the one of the settings.
+    async fn connect(&self, database: Option<&str>) -> Result<Connection> {
+        let mut config = self.config.clone();
+        if let Some(database) = database {
+            config.dbname(database);
+        }
+        let connecting = async {
+            let connection = match &self.tls {
+                Some(tls) => {
+                    let (client, io) = config.connect(tls.clone()).await?;
+                    Connection {
+                        client,
+                        io: tokio::spawn(async { drop(io.await) }),
+                    }
+                }
+                None => {
+                    let (client, io) = config.connect(NoTls).await?;
+                    Connection {
+                        client,
+                        io: tokio::spawn(async { drop(io.await) }),
+                    }
+                }
+            };
+            if self.read_only {
+                connection
+                    .client
+                    .batch_execute("SET default_transaction_read_only = on")
+                    .await?;
+            }
+            Ok(connection)
+        };
+        timeout(CONNECT_TIMEOUT, connecting)
+            .await
+            .map_err(|_| Error::Connection("the server did not answer in time".into()))?
+            .map_err(error)
+    }
+
+    async fn cancel(&self, token: &CancelToken) -> Result<()> {
+        match &self.tls {
+            Some(tls) => token.cancel_query(tls.clone()).await,
+            None => token.cancel_query(NoTls).await,
+        }
+        .map_err(error)
+    }
+}
+
+struct Connection {
+    client: Client,
+    io: JoinHandle<()>,
+}
+
+impl Drop for Connection {
+    /// Closes the socket now. Left alone, the task would first read the pending rows to the end.
+    fn drop(&mut self) {
+        self.io.abort();
+    }
+}
+
+fn error(error: tokio_postgres::Error) -> Error {
+    if let Some(db) = error.as_db_error() {
+        let mut message = db.message().to_owned();
+        for (label, text) in [("Detail", db.detail()), ("Hint", db.hint())] {
+            if let Some(text) = text {
+                message.push_str(&format!("\n{label}: {text}"));
+            }
+        }
+        return Error::Server {
+            code: Some(db.code().code().to_owned()),
+            message,
+        };
+    }
+    let mut message = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        message.push_str(&format!(": {cause}"));
+        source = cause.source();
+    }
+    Error::Connection(message)
+}

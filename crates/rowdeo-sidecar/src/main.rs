@@ -3,9 +3,15 @@
 mod rpc;
 mod server;
 
+use std::sync::Arc;
+
+use rowdeo_core::Driver;
+use rowdeo_postgres::PostgresDriver;
+
 #[tokio::main]
 async fn main() {
-    let result = server::serve(tokio::io::stdin(), tokio::io::stdout(), vec![]).await;
+    let drivers: Vec<Arc<dyn Driver>> = vec![Arc::new(PostgresDriver)];
+    let result = server::serve(tokio::io::stdin(), tokio::io::stdout(), drivers).await;
     if let Err(error) = &result {
         eprintln!("rowdeo-sidecar: {error}");
     }

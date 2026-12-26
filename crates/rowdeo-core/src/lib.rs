@@ -1,12 +1,14 @@
 //! Shared types, errors and the `Driver` trait. No database-specific code here.
 
 mod split;
+mod tls;
 
 use std::{fmt, sync::Arc};
 
 pub use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 pub use split::{Dialect, split_statements};
+pub use tls::tls_config;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
