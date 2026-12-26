@@ -73,8 +73,9 @@ export function calendarOf(groups: Group[]): Calendar {
       month: "",
     };
     const starts = written?.at !== at;
-    // Two names next to each other need room.
-    if (starts || (date.getUTCDate() === 1 && week - (written?.week ?? 0) > 2)) {
+    // Two names next to each other need room, more when the first one has a year.
+    const room = written && written.month.length > 3 ? 4 : 2;
+    if (starts || (date.getUTCDate() === 1 && week - (written?.week ?? 0) > room)) {
       const year = starts || date.getUTCMonth() === 0 ? ` ${String(date.getUTCFullYear())}` : "";
       made.month = monthName.format(date) + year;
       written = made;

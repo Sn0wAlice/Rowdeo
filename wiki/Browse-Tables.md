@@ -10,6 +10,8 @@ A connection opens on its databases, then schemas where the database has them, t
 
 Click a table or a view to see its rows. The first 1,000 load, and more follow as you scroll. Each load is a query of its own: an open tab holds no lock and no transaction on your server.
 
+![The tree on the left, and the rows of a table on the right](images/table.webp)
+
 **Explore**, at the top, shows the same table as [a dashboard](Explore-Tables).
 
 ### Filter

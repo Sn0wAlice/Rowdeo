@@ -1,7 +1,7 @@
-// Fails on a link to a page or a heading of the wiki that does not exist, and on a page that
-// the sidebar forgets. GitHub shows both without a word.
+// Fails on a link to a page, a heading or an image of the wiki that does not exist, and on a page
+// that the sidebar forgets. GitHub shows both without a word.
 
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 
 const folder = new URL("../wiki/", import.meta.url);
 const pages = new Map(
@@ -23,6 +23,10 @@ const problems = [];
 for (const [name, text] of pages) {
   for (const [, link] of withoutCode(text).matchAll(/\]\(([^)\s]+)\)/g)) {
     if (/^https?:/.test(link)) continue;
+    if (link.startsWith("images/")) {
+      if (!existsSync(new URL(link, folder))) problems.push(`${name}.md: no ${link}`);
+      continue;
+    }
     const [page, anchor] = link.split("#");
     const target = pages.get(page || name);
     if (target === undefined || (anchor && !anchors(target).includes(anchor))) {

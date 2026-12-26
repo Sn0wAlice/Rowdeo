@@ -2,6 +2,8 @@
 
 **Explore** shows a table or a view as a dashboard instead of rows. Open it with the chart button next to a table in the tree, or switch between **Rows** and **Explore** at the top of a [table tab](Browse-Tables#the-table-tab).
 
+![A table as a dashboard: totals, what stands out, and a chart for each column](images/explore.webp)
+
 ## What you see
 
 - **Totals:** the rows, the period covered by the first column of dates, how much of the table is filled (not `NULL`), and the number of columns.

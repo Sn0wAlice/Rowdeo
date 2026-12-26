@@ -114,4 +114,10 @@ test("a calendar has a strip per year, and an end", () => {
   assert.notEqual(long.since, "");
   assert.equal(long.days.at(-1)?.level, 4);
   assert.equal(calendarOf([at("1969-12-31", 1)]).days[0]?.weekday, 2);
+  // "Jan 2026" is wider than the four weeks before February.
+  const months = calendarOf([at("2026-01-01", 1), at("2026-04-01", 1)]).days;
+  assert.deepEqual(
+    months.flatMap(({ month }) => month || []),
+    ["Jan 2026", "Mar", "Apr"],
+  );
 });

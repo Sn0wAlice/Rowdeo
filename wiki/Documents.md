@@ -4,6 +4,8 @@ A `.rdeo` file is Markdown with charts of your own data. Write the text as usual
 
 The file is plain text. It reads well without Rowdeo, and Git shows its changes line by line.
 
+![A document on the left, and its preview on the right with a donut and an area chart](images/document.webp)
+
 ## Write one
 
 Create a file whose name ends in `.rdeo`:
@@ -58,6 +60,10 @@ A block reads 10,000 rows at most, or about 2 million characters. The line above
 | `table` | The rows themselves, up to 200. |
 
 They are the [charts of the grids](Charts), and [read the same way](Charts#read-the-values), with the pointer or the keyboard.
+
+This calendar only needs `SELECT created_at FROM orders`:
+
+![A year of orders as a calendar, with a square for each day](images/calendar.webp)
 
 A block draws one result. When something is wrong, in its settings or in its query, the block says what.
 
