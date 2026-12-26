@@ -1,0 +1,211 @@
+//! SQLite driver: files, and the libSQL server.
+
+mod edit;
+mod file;
+mod introspect;
+mod server;
+mod split;
+mod value;
+
+use std::{sync::Arc, time::Duration};
+
+use rowdeo_core::{
+    Address, Applied, Capabilities, Change, ConnectConfig, Driver, Editing, Error, Execution, Node,
+    Product, Result, Session, TableQuery, async_trait,
+};
+use rusqlite::types::Value;
+use tokio::time::timeout;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+const CAPABILITIES: Capabilities = Capabilities {
+    foreign_keys: true,
+    explain: true,
+    locks: false,
+    replication: false,
+};
+
+const POCKETBASE: &str = "pocketbase";
+
+const PRODUCTS: &[Product] = &[
+    Product {
+        id: "sqlite",
+        name: "SQLite",
+        address: Address::File,
+        read_only: true,
+        hint: None,
+        capabilities: CAPABILITIES,
+    },
+    // The same files, as PocketBase makes them. A product of its own to say where the file is, and
+    // when not to open it.
+    Product {
+        id: POCKETBASE,
+        name: "PocketBase",
+        address: Address::File,
+        read_only: true,
+        hint: Some(
+            "It is pb_data/data.db. If PocketBase runs in a container or on another machine, open a copy: sharing the file could damage it.",
+        ),
+        capabilities: CAPABILITIES,
+    },
+    Product {
+        id: "libsql",
+        name: "libSQL",
+        address: Address::Server {
+            port: 8080,
+            tls_port: Some(443),
+            user: false,
+        },
+        // Only a token can be read-only, and the server does not say whether it is.
+        read_only: false,
+        hint: Some("The host without libsql://. An access token goes in Password, with no user."),
+        capabilities: CAPABILITIES,
+    },
+];
+
+pub struct SqliteDriver;
+
+#[async_trait]
+impl Driver for SqliteDriver {
+    fn products(&self) -> &'static [Product] {
+        PRODUCTS
+    }
+
+    fn split<'a>(&self, text: &'a str) -> Vec<&'a str> {
+        split::split(text)
+    }
+
+    async fn connect(
+        &self,
+        product: &'static Product,
+        config: ConnectConfig,
+    ) -> Result<Arc<dyn Session>> {
+        let read_only = config.read_only;
+        let connector = match &config.file {
+            Some(file) => Connector::File(file::File::new(file, read_only)?),
+            None if config.database.is_some() => {
+                return Err(Error::Unsupported(
+                    "a libSQL address has only one database: leave Database empty".into(),
+                ));
+            }
+            None => Connector::Server(server::Server::new(config)?),
+        };
+        // Opening a file reads nothing: this is what finds out that it is not a database.
+        let sql = "SELECT sqlite_version(), (SELECT count(*) FROM sqlite_schema)";
+        let mut connection = connector.connect().await?;
+        let version = timeout(CONNECT_TIMEOUT, connection.query(sql, vec![])).await;
+        let version = version.map_err(|_| no_answer())??;
+        let version = version.first().and_then(|row| value::text(&row[0]));
+        let version = version.unwrap_or_default();
+        Ok(Arc::new(SqliteSession {
+            version: match product.id {
+                "sqlite" => format!("SQLite {version}"),
+                _ => format!("{} (SQLite {version})", product.name),
+            },
+            is_pocketbase: product.id == POCKETBASE,
+            connector,
+            read_only,
+        }))
+    }
+}
+
+fn no_answer() -> Error {
+    Error::Connection("the server did not answer in time".into())
+}
+
+/// A connection for the driver's own statements too.
+#[async_trait]
+trait Connection: Execution {
+    /// Runs a short statement to its end.
+    async fn query(&mut self, sql: &str, params: Vec<Value>) -> Result<Vec<Vec<Value>>>;
+}
+
+enum Connector {
+    File(file::File),
+    Server(server::Server),
+}
+
+impl Connector {
+    async fn connect(&self) -> Result<Box<dyn Connection>> {
+        Ok(match self {
+            Self::File(file) => Box::new(file.connect().await?),
+            Self::Server(server) => {
+                let connecting = timeout(CONNECT_TIMEOUT, server.connect()).await;
+                Box::new(connecting.map_err(|_| no_answer())??)
+            }
+        })
+    }
+}
+
+/// Holds no connection: an open file could keep other programs from writing, or from replacing it.
+struct SqliteSession {
+    connector: Connector,
+    version: String,
+    read_only: bool,
+    is_pocketbase: bool,
+}
+
+#[async_trait]
+impl Session for SqliteSession {
+    fn server_version(&self) -> String {
+        self.version.clone()
+    }
+
+    async fn introspect(&self, path: &[String]) -> Result<Vec<Node>> {
+        let mut connection = self.connector.connect().await?;
+        match path {
+            [] => introspect::relations(&mut *connection).await,
+            [relation] => introspect::columns(&mut *connection, relation).await,
+            _ => Ok(vec![]),
+        }
+    }
+
+    async fn open(&self) -> Result<Box<dyn Execution>> {
+        Ok(self.connector.connect().await?)
+    }
+
+    async fn open_table(&self, query: &TableQuery) -> Result<(Box<dyn Execution>, String)> {
+        let mut connection = self.connector.connect().await?;
+        let table = introspect::table(&mut *connection, table_name(&query.path)?).await?;
+        let key: Vec<_> = table.key.iter().map(|name| table.column(name)).collect();
+        let mut statement = query.select(&table.name, &key.join(", "), |name| table.column(name));
+        if let Some(rowid) = table.rowid {
+            statement = statement.replacen('*', &format!("{rowid}, *"), 1);
+        }
+        Ok((connection, statement))
+    }
+
+    async fn editing(&self, path: &[String]) -> Result<Editing> {
+        let name = table_name(path)?;
+        // PocketBase keeps its own tables in memory while it runs: the definition of the
+        // collections, its settings and its accounts only change through it.
+        if self.read_only || (self.is_pocketbase && name.starts_with('_')) {
+            return Ok(Editing::default());
+        }
+        let mut connection = self.connector.connect().await?;
+        Ok(introspect::table(&mut *connection, name).await?.editing())
+    }
+
+    async fn preview(&self, path: &[String], changes: &[Change]) -> Result<String> {
+        let mut connection = self.connector.connect().await?;
+        let table = introspect::table(&mut *connection, table_name(path)?).await?;
+        edit::preview(&mut *connection, &table, changes).await
+    }
+
+    async fn apply(&self, path: &[String], changes: &[Change]) -> Result<Applied> {
+        let mut connection = self.connector.connect().await?;
+        let table = introspect::table(&mut *connection, table_name(path)?).await?;
+        edit::apply(&mut *connection, &table, changes).await
+    }
+}
+
+fn table_name(path: &[String]) -> Result<&str> {
+    match path {
+        [name] => Ok(name),
+        _ => Err(Error::Unsupported("this is not a table".into())),
+    }
+}
+
+fn quote(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}

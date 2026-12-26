@@ -10,6 +10,7 @@ futures-util.workspace = true
 rowdeo-clickhouse = { path = "../rowdeo-clickhouse" }
 rowdeo-core.workspace = true
 rowdeo-postgres = { path = "../rowdeo-postgres" }
+rowdeo-sqlite = { path = "../rowdeo-sqlite" }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

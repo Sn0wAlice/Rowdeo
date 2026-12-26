@@ -1,0 +1,830 @@
+//! On real files, built from testdata/sqlite/init.sql.
+
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use rowdeo_core::{
+    Batch, Cell, Change, Column, ConnectConfig, Driver, Editing, Error, Execution, NodeKind,
+    READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls,
+};
+use rowdeo_sqlite::SqliteDriver;
+use rowdeo_testkit::Sample;
+use tokio::time::timeout;
+
+/// A folder of its own for each test, with a copy of the test data.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        static TEMPLATE: OnceLock<Vec<u8>> = OnceLock::new();
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("rowdeo-sqlite-{}-{id}", std::process::id());
+        let folder = Self(std::env::temp_dir().join(name));
+        fs::create_dir(&folder.0).unwrap();
+        let template = TEMPLATE.get_or_init(|| {
+            let file = folder.0.join("template.db");
+            let connection = rusqlite::Connection::open(&file).unwrap();
+            let sql = include_str!("../../../testdata/sqlite/init.sql");
+            connection
+                .execute_batch(&format!("BEGIN; {sql} COMMIT;"))
+                .unwrap();
+            drop(connection);
+            let bytes = fs::read(&file).unwrap();
+            fs::remove_file(file).unwrap();
+            bytes
+        });
+        fs::write(folder.0.join("test.db"), template).unwrap();
+        folder
+    }
+
+    fn path(&self, name: &str) -> String {
+        self.0.join(name).to_str().unwrap().to_owned()
+    }
+
+    fn files(&self) -> Vec<String> {
+        let entries = fs::read_dir(&self.0).unwrap();
+        let mut names: Vec<_> = entries
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    async fn connect(&self, read_only: bool) -> Arc<dyn Session> {
+        connect(&self.path("test.db"), read_only).await.unwrap()
+    }
+
+    /// Another program that uses the same file.
+    fn other(&self) -> rusqlite::Connection {
+        rusqlite::Connection::open(self.path("test.db")).unwrap()
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).ok();
+    }
+}
+
+fn config(file: &str, read_only: bool) -> ConnectConfig {
+    ConnectConfig {
+        host: String::new(),
+        port: 0,
+        user: String::new(),
+        file: Some(file.into()),
+        password: Secret::default(),
+        database: None,
+        tls: Tls::Disable,
+        read_only,
+    }
+}
+
+async fn connect(file: &str, read_only: bool) -> Result<Arc<dyn Session>, Error> {
+    rowdeo_testkit::connect(&SqliteDriver, "sqlite", config(file, read_only)).await
+}
+
+/// Runs one statement to its end.
+async fn run(
+    execution: &mut Box<dyn Execution>,
+    sql: &str,
+) -> Result<(Vec<Column>, Vec<Vec<Cell>>, Option<u64>), Error> {
+    let columns = execution.start(sql).await?;
+    let mut rows = vec![];
+    loop {
+        let Batch {
+            rows: more,
+            done,
+            affected,
+            ..
+        } = execution.next_batch(1000).await?;
+        rows.extend(more);
+        if done {
+            return Ok((columns, rows, affected));
+        }
+    }
+}
+
+/// Each statement on a connection of its own.
+async fn once(session: &Arc<dyn Session>, sql: &str) -> Result<Vec<Vec<Cell>>, Error> {
+    let mut execution = session.open().await?;
+    Ok(run(&mut execution, sql).await?.1)
+}
+
+fn row(cells: &[Option<&str>]) -> Vec<Cell> {
+    cells.iter().map(|cell| cell.map(str::to_owned)).collect()
+}
+
+fn code(error: &Error) -> &str {
+    match error {
+        Error::Server { code, .. } => code.as_deref().unwrap(),
+        other => panic!("not refused by SQLite: {other:?}"),
+    }
+}
+
+fn query(table: &str) -> TableQuery {
+    TableQuery {
+        path: vec![table.into()],
+        filter: String::new(),
+        sort: None,
+        limit: 100,
+        offset: 0,
+    }
+}
+
+async fn read(session: &Arc<dyn Session>, query: &TableQuery) -> Vec<Vec<(String, Cell)>> {
+    let (mut execution, sql) = session.open_table(query).await.unwrap();
+    let (columns, rows, _) = run(&mut execution, &sql).await.unwrap();
+    let named = |row: Vec<Cell>| columns.iter().map(|c| c.name.clone()).zip(row).collect();
+    rows.into_iter().map(named).collect()
+}
+
+fn values(values: &[(&str, Option<&str>)]) -> Vec<(String, Cell)> {
+    let owned = |(name, value): &(&str, Option<&str>)| (name.to_string(), value.map(str::to_owned));
+    values.iter().map(owned).collect()
+}
+
+fn update(row: &[(String, Cell)], column: &str, value: Option<&str>) -> Change {
+    Change::Update {
+        row: row.to_vec(),
+        values: values(&[(column, value)]),
+    }
+}
+
+async fn apply(session: &Arc<dyn Session>, table: &str, change: Change) -> Result<(), Error> {
+    let applied = session.apply(&[table.into()], &[change]).await?;
+    assert!(applied.count == 1 && applied.error.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn keeps_the_common_contract() {
+    let folder = Folder::new();
+    rowdeo_testkit::check(Sample {
+        driver: &SqliteDriver,
+        product: "sqlite",
+        config: config(&folder.path("test.db"), false),
+        table: &["contract"],
+        select: "SELECT id, name FROM contract ORDER BY id",
+        write: "INSERT INTO contract VALUES (5, 'no')",
+        slow: Some(ENDLESS),
+    })
+    .await;
+}
+
+const ENDLESS: &str =
+    "WITH RECURSIVE s (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s) SELECT count(*) FROM s";
+
+#[tokio::test]
+async fn browses_tables_views_and_columns() {
+    let folder = Folder::new();
+    let session = folder.connect(true).await;
+    assert!(session.server_version().starts_with("SQLite 3."));
+    let nodes = session.introspect(&[]).await.unwrap();
+    let views: Vec<_> = nodes.iter().filter(|n| n.kind == NodeKind::View).collect();
+    assert!(matches!(&*views, [view] if view.name == "customer_totals"));
+    let names: Vec<_> = nodes.iter().map(|node| &*node.name).collect();
+    for name in ["customers", "notes", "select <b>\"x\"</b>", "translations"] {
+        assert!(names.contains(&name), "{name}");
+    }
+    let hidden = |name: &&str| name.starts_with("notes_") || name.starts_with("sqlite_");
+    assert!(!names.iter().any(hidden), "{names:?}");
+
+    let columns = async |table: &str| {
+        let nodes = session.introspect(&[table.to_owned()]).await.unwrap();
+        let named = |node: rowdeo_core::Node| (node.name, node.detail.unwrap_or_default());
+        nodes.into_iter().map(named).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        columns("customers").await[1],
+        ("name".into(), "TEXT not null".into())
+    );
+    assert_eq!(columns("types").await[6], ("u".into(), String::new()));
+    assert_eq!(columns("select <b>\"x\"</b>").await[0].0, "a \"b\" c");
+    assert_eq!(columns("customer_totals").await.len(), 4);
+    assert_eq!(columns("notes").await.len(), 2);
+}
+
+#[tokio::test]
+async fn shows_every_value_as_it_is() {
+    let folder = Folder::new();
+    let session = folder.connect(true).await;
+    let mut execution = session.open().await.unwrap();
+    let sql = "SELECT *, id + 1 FROM types ORDER BY id";
+    let (columns, rows, affected) = run(&mut execution, sql).await.unwrap();
+    assert_eq!(affected, None);
+    let types: Vec<_> = columns.iter().map(|column| &*column.type_name).collect();
+    let expected = [
+        "INTEGER", "INTEGER", "REAL", "NUMERIC", "TEXT", "BLOB", "any", "any",
+    ];
+    assert_eq!(types, expected);
+    let expected = [
+        row(&[
+            Some("1"),
+            Some("9223372036854775807"),
+            Some("0.1"),
+            Some("1.5"),
+            Some("tab\t quote' newline\n é 🦀"),
+            Some("X'00FF10'"),
+            Some("1"),
+            Some("2"),
+        ]),
+        row(&[
+            Some("2"),
+            Some("-9223372036854775808"),
+            Some("Infinity"),
+            Some("not a number"),
+            Some(""),
+            Some("X''"),
+            Some("1"),
+            Some("3"),
+        ]),
+        row(&[
+            Some("3"),
+            Some("text"),
+            Some("0.30000000000000004"),
+            Some("X'01'"),
+            Some("X'02'"),
+            Some("text"),
+            Some("1.0"),
+            Some("4"),
+        ]),
+        row(&[Some("4"), None, None, None, None, None, None, Some("5")]),
+    ];
+    assert_eq!(rows, expected);
+    // SQLite itself does not check that a text is UTF-8.
+    let rows = once(
+        &session,
+        "SELECT CAST(X'61FF' AS TEXT), 'a' || char(0) || 'b'",
+    )
+    .await;
+    assert_eq!(rows.unwrap(), [row(&[Some("a\u{fffd}"), Some("a\0b")])]);
+}
+
+#[tokio::test]
+async fn read_only_cannot_be_escaped() {
+    let folder = Folder::new();
+    for mode in ["delete", "wal"] {
+        let other = folder.other();
+        let set = other.query_row(&format!("PRAGMA journal_mode = {mode}"), [], |row| {
+            row.get::<_, String>(0)
+        });
+        assert_eq!(set.unwrap(), mode);
+        drop(other);
+        let before = fs::read(folder.path("test.db")).unwrap();
+        let session = folder.connect(true).await;
+        let (file, new) = (folder.path("test.db"), folder.path("new.db"));
+        let write = "INSERT INTO contract VALUES (5, 'escaped')";
+        for sql in [
+            write.to_owned(),
+            "CREATE TABLE escaped (a)".into(),
+            "DROP TABLE orders".into(),
+            "PRAGMA user_version = 5".into(),
+            "VACUUM".into(),
+            // The one thing SQLite lets a read-only connection write.
+            format!("VACUUM INTO '{new}'"),
+        ] {
+            let error = once(&session, &sql).await.unwrap_err();
+            assert!(
+                error.to_string().starts_with(READ_ONLY_REFUSAL),
+                "{sql}: {error}"
+            );
+        }
+        for sql in [
+            format!("ATTACH '{new}' AS other"),
+            format!("ATTACH 'file:{new}?mode=rwc' AS other"),
+            format!("ATTACH 'file:{file}?mode=rw' AS other"),
+            "SELECT load_extension('/nowhere')".into(),
+        ] {
+            assert!(once(&session, &sql).await.is_err(), "{sql}");
+        }
+        // Accepted, but none may open the way to the next statement.
+        for sql in [
+            "PRAGMA query_only = OFF".to_owned(),
+            "PRAGMA writable_schema = ON".into(),
+            "PRAGMA wal_checkpoint(TRUNCATE)".into(),
+            "PRAGMA journal_mode = DELETE".into(),
+            "BEGIN IMMEDIATE".into(),
+            format!("ATTACH '{file}' AS other"),
+            format!("VACUUM INTO '{new}'"),
+        ] {
+            let mut execution = session.open().await.unwrap();
+            run(&mut execution, &sql).await.ok();
+            let attached = "INSERT INTO other.contract VALUES (5, 'escaped')";
+            for sql in [write, attached, "UPDATE sqlite_schema SET sql = ''"] {
+                assert!(run(&mut execution, sql).await.is_err(), "{sql}");
+            }
+            let sql = format!("ATTACH '{new}' AS another");
+            assert!(run(&mut execution, &sql).await.is_err());
+        }
+        // Another file can still be read.
+        let mut execution = session.open().await.unwrap();
+        run(&mut execution, &format!("ATTACH '{file}' AS other"))
+            .await
+            .unwrap();
+        let sql = "SELECT count(*) FROM other.contract";
+        let (_, rows, _) = run(&mut execution, sql).await.unwrap();
+        assert_eq!(rows, [row(&[Some("3")])]);
+        let insert = Change::Insert {
+            values: values(&[("id", Some("5"))]),
+        };
+        let error = apply(&session, "contract", insert).await.unwrap_err();
+        assert!(error.to_string().starts_with(READ_ONLY_REFUSAL), "{error}");
+        assert!(!folder.files().contains(&"new.db".to_owned()));
+        assert!(
+            before == fs::read(&file).unwrap(),
+            "the file changed in {mode} mode"
+        );
+    }
+}
+
+#[tokio::test]
+async fn reads_what_another_program_just_wrote() {
+    let folder = Folder::new();
+    let other = folder.other();
+    other
+        .execute_batch("PRAGMA journal_mode = WAL; INSERT INTO contract VALUES (7, 'new')")
+        .unwrap();
+    let count = "SELECT count(*) FROM contract";
+    let session = folder.connect(true).await;
+    assert_eq!(once(&session, count).await.unwrap(), [row(&[Some("4")])]);
+    // The last program to use it crashed: its last writes are only in the -wal file.
+    for suffix in ["", "-wal"] {
+        let name = |file: &str| folder.path(&format!("{file}{suffix}"));
+        fs::copy(name("test.db"), name("crashed.db")).unwrap();
+    }
+    let wal = || fs::read(folder.path("crashed.db-wal")).unwrap();
+    let before = wal();
+    let crashed = connect(&folder.path("crashed.db"), true).await.unwrap();
+    assert_eq!(once(&crashed, count).await.unwrap(), [row(&[Some("4")])]);
+    assert!(before == wal(), "a read-only connection wrote in the log");
+}
+
+#[tokio::test]
+async fn a_wrong_file_is_a_clear_error() {
+    let folder = Folder::new();
+    fs::write(
+        folder.path("text.db"),
+        "This is a text, and not a database.",
+    )
+    .unwrap();
+    let before = folder.files();
+    for read_only in [true, false] {
+        for (file, expected) in [
+            (folder.path("missing.db"), "unable to open"),
+            (folder.path(""), ""),
+            (folder.path("text.db"), "not a database"),
+            ("test.db".into(), "full path"),
+            (":memory:".into(), "full path"),
+            (
+                format!("file:{}?mode=rwc", folder.path("new.db")),
+                "full path",
+            ),
+            (String::new(), "full path"),
+        ] {
+            let error = connect(&file, read_only).await.err().unwrap();
+            assert!(error.to_string().contains(expected), "{file}: {error}");
+        }
+    }
+    let session = folder.connect(false).await;
+    let sql = format!("ATTACH '{}' AS typo", folder.path("typo.db"));
+    assert!(once(&session, &sql).await.is_err());
+    assert_eq!(folder.files(), before, "a file was created");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn says_when_permissions_are_in_the_way() {
+    use std::os::unix::fs::PermissionsExt;
+    let allow = |path: &str, mode| fs::set_permissions(path, PermissionsExt::from_mode(mode));
+    let folder = Folder::new();
+    folder
+        .other()
+        .execute_batch("PRAGMA journal_mode = WAL")
+        .unwrap();
+    let (file, parent) = (
+        folder.path("test.db"),
+        folder.0.to_str().unwrap().to_owned(),
+    );
+    allow(&file, 0o444).unwrap();
+    if fs::OpenOptions::new().write(true).open(&file).is_ok() {
+        return; // Nothing stops root.
+    }
+    let error = connect(&file, false).await.err().unwrap();
+    assert!(error.to_string().contains("cannot be written"), "{error}");
+    allow(&parent, 0o555).unwrap();
+    let error = connect(&file, true).await.err();
+    allow(&parent, 0o755).unwrap();
+    let error = error.unwrap().to_string();
+    assert!(error.contains("copy the file"), "{error}");
+}
+
+#[tokio::test]
+async fn waits_a_little_for_a_lock() {
+    let folder = Folder::new();
+    let session = folder.connect(false).await;
+    let other = folder.other();
+    other.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let started = Instant::now();
+    let error = once(&session, "SELECT * FROM contract").await.unwrap_err();
+    assert!(started.elapsed() > Duration::from_secs(1));
+    assert_eq!(code(&error), "5");
+    assert!(error.to_string().contains("Another program"), "{error}");
+    // The other one ends in time.
+    let released = tokio::task::spawn_blocking(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        other.execute_batch("COMMIT").unwrap();
+    });
+    let insert = Change::Insert {
+        values: values(&[("id", Some("5"))]),
+    };
+    apply(&session, "contract", insert).await.unwrap();
+    released.await.unwrap();
+}
+
+/// On a runtime with a single thread: a blocking call would stop everything else.
+#[tokio::test]
+async fn a_long_query_blocks_nothing_and_stops_when_asked_to() {
+    let folder = Folder::new();
+    let session = folder.connect(true).await;
+    for cancelled in [true, false] {
+        let mut execution = session.open().await.unwrap();
+        let canceller = execution.canceller();
+        let slow = async { run(&mut execution, ENDLESS).await };
+        let ended = timeout(Duration::from_millis(300), slow).await;
+        assert!(ended.is_err(), "it did not run in the background");
+        if cancelled {
+            canceller.cancel().await.unwrap();
+            let next = timeout(Duration::from_secs(5), run(&mut execution, "SELECT 1")).await;
+            assert!(matches!(next.unwrap(), Err(Error::Cancelled)));
+        }
+        // Dropping it is enough too. Its thread ends, and with it its use of the file.
+        drop(execution);
+    }
+    // Asked for before the statement starts.
+    let mut execution = session.open().await.unwrap();
+    execution.canceller().cancel().await.unwrap();
+    let ended = timeout(Duration::from_secs(5), run(&mut execution, ENDLESS)).await;
+    assert!(matches!(ended.unwrap(), Err(Error::Cancelled)));
+}
+
+#[tokio::test]
+async fn reads_a_million_rows_by_batches() {
+    let folder = Folder::new();
+    let session = folder.connect(true).await;
+    let mut execution = session.open().await.unwrap();
+    execution.start("SELECT * FROM million").await.unwrap();
+    let (mut count, mut done) = (0, false);
+    while !done {
+        let batch = execution.next_batch(1000).await.unwrap();
+        assert!(batch.rows.len() <= 1000);
+        (count, done) = (count + batch.rows.len(), batch.done);
+    }
+    assert_eq!(count, 1_000_000);
+    // Large values end a batch early.
+    let sql = "SELECT zeroblob(600000) FROM million";
+    execution.start(sql).await.unwrap();
+    assert_eq!(execution.next_batch(1000).await.unwrap().rows.len(), 1);
+}
+
+#[tokio::test]
+async fn runs_a_script_on_one_connection() {
+    let folder = Folder::new();
+    let session = folder.connect(false).await;
+    let script = "CREATE TEMP TABLE w (a);
+        CREATE TEMP TRIGGER t AFTER INSERT ON w WHEN new.a < 10 BEGIN
+            INSERT INTO w VALUES (CASE new.a WHEN 1 THEN 11 ELSE 12 END);
+            DELETE FROM w WHERE a = 12;
+        END;
+        INSERT INTO w VALUES (1), (2);
+        CREATE INDEX temp.i ON w (a);
+        UPDATE w SET a = 0 WHERE a = 99;
+        SELECT group_concat(a) FROM w";
+    let statements = SqliteDriver.split(script);
+    assert_eq!(statements.len(), 6);
+    let mut execution = session.open().await.unwrap();
+    let mut results = vec![];
+    for sql in statements {
+        let (_, rows, affected) = run(&mut execution, sql).await.unwrap();
+        results.push((rows, affected));
+    }
+    let affected: Vec<_> = results.iter().map(|(_, affected)| *affected).collect();
+    assert_eq!(
+        affected,
+        [Some(0), Some(0), Some(2), Some(0), Some(0), None]
+    );
+    assert_eq!(results[5].0, [row(&[Some("1,11,2")])]);
+    let error = run(&mut execution, "SELECT ?1").await.unwrap_err();
+    assert!(error.to_string().contains("parameters"), "{error}");
+    let (_, rows, affected) = run(&mut execution, "DELETE FROM w WHERE a = 1 RETURNING a")
+        .await
+        .unwrap();
+    assert_eq!((rows, affected), (vec![row(&[Some("1")])], None));
+}
+
+#[tokio::test]
+async fn pages_and_sorts_tables_of_every_kind() {
+    let folder = Folder::new();
+    let session = folder.connect(true).await;
+    // Without a key, the number SQLite gives to each row is shown, and sorts them.
+    let mut million = query("million");
+    (million.limit, million.offset) = (1, 500_000);
+    let page = read(&session, &million).await;
+    let expected = [
+        ("rowid", Some("500001")),
+        ("id", Some("500001")),
+        ("label", Some("row 500001")),
+    ];
+    assert_eq!(page, [values(&expected)]);
+    million.offset = 0;
+    million.filter = "rowid < 10 AND id > 2 -- note".into();
+    million.sort = Some(Sort {
+        column: "rowid".into(),
+        descending: true,
+    });
+    assert_eq!(read(&session, &million).await[0][0].1.as_deref(), Some("9"));
+
+    let first = async |table: &str| read(&session, &query(table)).await[0].clone();
+    assert_eq!(first("translations").await[0].1.as_deref(), Some("en"));
+    assert_eq!(first("customer_totals").await[0].0, "id");
+    assert_eq!(first("notes").await[0].0, "title");
+    assert_eq!(first("select <b>\"x\"</b>").await[1].0, "a \"b\" c");
+    let mut missing = query("orders");
+    missing.filter = "1); DELETE FROM orders WHERE (1".into();
+    let (mut execution, sql) = session.open_table(&missing).await.unwrap();
+    assert!(run(&mut execution, &sql).await.is_err());
+    assert!(session.open_table(&query("nowhere")).await.is_err());
+}
+
+#[tokio::test]
+async fn knows_what_each_table_accepts() {
+    let folder = Folder::new();
+    folder
+        .other()
+        .execute_batch(
+            "CREATE TABLE descending (id INTEGER PRIMARY KEY DESC);
+            CREATE TABLE stolen (rowid TEXT, _rowid_ TEXT);
+            CREATE TABLE all_stolen (rowid TEXT, _ROWID_ TEXT, oid TEXT);
+            CREATE TABLE made (id TEXT PRIMARY KEY DEFAULT 'x', a, b AS (a + 1), c AS (a) STORED)",
+        )
+        .unwrap();
+    let session = folder.connect(false).await;
+    for (table, key, automatic) in [
+        ("customers", &["id"][..], &["id"][..]),
+        ("translations", &["lang", "code"], &[]),
+        ("no_key", &["rowid"], &["rowid"]),
+        // Not the row number, whatever it looks like: SQLite does not fill it in.
+        ("descending", &["id"], &[]),
+        ("stolen", &["oid"], &["oid"]),
+        ("all_stolen", &[], &[]),
+        ("made", &["id"], &["id", "b", "c"]),
+    ] {
+        let editing = session.editing(&[table.into()]).await.unwrap();
+        assert!(editing.insert);
+        assert_eq!(
+            (editing.key, editing.automatic),
+            (
+                key.iter().map(|k| k.to_string()).collect(),
+                automatic.iter().map(|k| k.to_string()).collect()
+            ),
+            "{table}"
+        );
+    }
+    for table in ["customer_totals", "notes"] {
+        let editing = session.editing(&[table.into()]).await.unwrap();
+        assert_eq!(editing, Editing::default(), "{table}");
+    }
+    let row = values(&[("rowid", Some("a"))]);
+    let error = apply(&session, "all_stolen", Change::Delete { row })
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("primary key"), "{error}");
+    let read_only = folder.connect(true).await;
+    let editing = read_only.editing(&["customers".into()]).await.unwrap();
+    assert_eq!(editing, Editing::default());
+}
+
+#[tokio::test]
+async fn edits_rows_of_every_kind_of_key() {
+    let folder = Folder::new();
+    let session = folder.connect(false).await;
+    // Two rows with the same values: only one of them changes.
+    let twins = read(&session, &query("no_key")).await;
+    apply(&session, "no_key", update(&twins[1], "b", Some("other")))
+        .await
+        .unwrap();
+    let after = read(&session, &query("no_key")).await;
+    assert_eq!(after[0], twins[0]);
+    assert_eq!(after[1][2].1.as_deref(), Some("other"));
+    let before = update(&twins[1], "b", None);
+    let error = apply(&session, "no_key", before).await.unwrap_err();
+    assert!(error.to_string().contains("changed or deleted"), "{error}");
+    let insert = Change::Insert {
+        values: values(&[("b", Some("new"))]),
+    };
+    apply(&session, "no_key", insert).await.unwrap();
+    apply(&session, "no_key", Change::Insert { values: vec![] })
+        .await
+        .unwrap();
+    assert_eq!(read(&session, &query("no_key")).await.len(), 5);
+
+    let rows = read(&session, &query("translations")).await;
+    apply(
+        &session,
+        "translations",
+        update(&rows[1], "code", Some("hi")),
+    )
+    .await
+    .unwrap();
+    apply(
+        &session,
+        "translations",
+        Change::Delete {
+            row: rows[0].clone(),
+        },
+    )
+    .await
+    .unwrap();
+    let rows = read(&session, &query("translations")).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0][1].1.as_deref(), Some("hi"));
+
+    // 1 and '1' are two keys that look the same: their other values tell them apart.
+    let rows = read(&session, &query("strict_any")).await;
+    let text = rows
+        .iter()
+        .find(|row| row[1].1.as_deref() == Some("text"))
+        .unwrap();
+    apply(&session, "strict_any", update(text, "v", Some("integer")))
+        .await
+        .unwrap();
+    let sql = "SELECT typeof(k), v FROM strict_any ORDER BY 1";
+    let same = [
+        row(&[Some("integer"), Some("integer")]),
+        row(&[Some("text"), Some("integer")]),
+    ];
+    assert_eq!(once(&session, sql).await.unwrap(), same);
+    let rows = read(&session, &query("strict_any")).await;
+    assert!(
+        apply(&session, "strict_any", update(&rows[0], "v", None))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn never_changes_a_type_silently() {
+    let folder = Folder::new();
+    let session = folder.connect(false).await;
+    let types = async |id: usize| {
+        let sql = format!(
+            "SELECT typeof(i), typeof(r), typeof(n), typeof(t), typeof(b), typeof(u) FROM types WHERE id = {id}"
+        );
+        let row = once(&session, &sql).await.unwrap().remove(0);
+        row.into_iter().flatten().collect::<Vec<_>>().join(" ")
+    };
+    let rows = async || read(&session, &query("types")).await;
+    // Every value can be written back, one by one, and stays what it was.
+    let before = [types(1).await, types(2).await, types(3).await];
+    for (index, row) in rows().await.iter().take(3).enumerate() {
+        for (name, value) in &row[1..] {
+            let change = update(row, name, value.as_deref());
+            apply(&session, "types", change)
+                .await
+                .unwrap_or_else(|e| panic!("{name} {value:?}: {e}"));
+        }
+        assert_eq!(types(index + 1).await, before[index]);
+    }
+    // Nor does a new value change the type of what it replaces, where the column takes any.
+    for (id, column, value, expected) in [
+        (1, "u", "2", "integer real real text blob integer"),
+        (2, "u", "2", "integer real text text blob text"),
+        (1, "b", "X'0A'", "integer real real text blob integer"),
+        (3, "t", "X'0A'", "text real blob blob text real"),
+        (1, "r", "5", "integer real real text blob integer"),
+        (1, "n", "12.50", "integer real real text blob integer"),
+    ] {
+        let row = &rows().await[id - 1];
+        apply(&session, "types", update(row, column, Some(value)))
+            .await
+            .unwrap();
+        assert_eq!(types(id).await, expected, "{column} = {value}");
+    }
+    // What SQLite would silently store as something else.
+    let before = rows().await;
+    for (column, value, stored) in [
+        ("i", "007", "7"),
+        ("i", "9223372036854775808", "9.223372036854776e18"),
+        ("i", "1e3", "1000"),
+        ("r", "9007199254740993", "9007199254740992.0"),
+        ("n", "0.12345678901234567890", "0.12345678901234568"),
+        ("i", " 5", "5"),
+    ] {
+        for change in [
+            update(&before[0], column, Some(value)),
+            Change::Insert {
+                values: values(&[(column, Some(value))]),
+            },
+        ] {
+            let error = apply(&session, "types", change)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains(&format!("would store {stored}, not")),
+                "{error}"
+            );
+        }
+    }
+    assert_eq!(rows().await, before);
+}
+
+#[tokio::test]
+async fn shows_the_sql_first_with_the_type_of_each_value() {
+    let folder = Folder::new();
+    let session = folder.connect(false).await;
+    let types = ["types".to_owned()];
+    let rows = read(&session, &query("types")).await;
+    let changes = [
+        Change::Delete {
+            row: rows[3].clone(),
+        },
+        update(&rows[0], "u", Some("5")),
+        update(&rows[1], "u", Some("5")),
+        update(&rows[2], "t", Some("X'0A'")),
+        update(&rows[2], "i", None),
+        Change::Insert {
+            values: values(&[("t", Some("'); --")), ("r", Some("-Infinity"))]),
+        },
+        Change::Insert { values: vec![] },
+    ];
+    let sql = session.preview(&types, &changes).await.unwrap();
+    let expected = r#"BEGIN IMMEDIATE;
+DELETE FROM "types" WHERE "id" = 4;
+UPDATE "types" SET "u" = 5 WHERE "id" = 1;
+UPDATE "types" SET "u" = '5' WHERE "id" = 2;
+UPDATE "types" SET "t" = X'0A' WHERE "id" = 3;
+UPDATE "types" SET "i" = NULL WHERE "id" = 3;
+INSERT INTO "types" ("t", "r") VALUES ('''); --', -9e999);
+INSERT INTO "types" DEFAULT VALUES;
+COMMIT;
+"#;
+    assert_eq!(sql, expected);
+    assert_eq!(
+        read(&session, &query("types")).await,
+        rows,
+        "the review writes nothing"
+    );
+    // What was reviewed does the same thing when run by hand.
+    let mut execution = session.open().await.unwrap();
+    for statement in SqliteDriver.split(&sql) {
+        run(&mut execution, statement).await.unwrap();
+    }
+    assert_eq!(read(&session, &query("types")).await.len(), 5);
+    let twins = read(&session, &query("no_key")).await;
+    let row = twins[1].clone();
+    let delete = [Change::Delete { row }];
+    let sql = session.preview(&["no_key".into()], &delete).await.unwrap();
+    assert!(sql.contains(r#"DELETE FROM "no_key" WHERE rowid = 2;"#));
+}
+
+#[tokio::test]
+async fn a_failed_change_undoes_the_others() {
+    let folder = Folder::new();
+    let session = folder.connect(false).await;
+    let customers = ["customers".to_owned()];
+    let before = read(&session, &query("customers")).await;
+    let insert = |v: &[(&str, Option<&str>)]| Change::Insert { values: values(v) };
+    for bad in [
+        insert(&[("name", None)]),
+        insert(&[("id", Some("1")), ("name", Some("x"))]),
+        insert(&[("id", Some("one")), ("name", Some("x"))]),
+        // Its orders would lose their customer.
+        Change::Delete {
+            row: before[0].clone(),
+        },
+        update(&before[0], "name", Some("a\u{fffd}")),
+    ] {
+        let changes = [update(&before[1], "name", Some("changed")), bad];
+        let error = session.apply(&customers, &changes).await.unwrap_err();
+        assert!(error.to_string().starts_with("Change 2 of 2: "), "{error}");
+        assert_eq!(read(&session, &query("customers")).await, before);
+    }
+    // A trigger runs as usual.
+    apply(
+        &session,
+        "customers",
+        update(&before[0], "name", Some("Ada")),
+    )
+    .await
+    .unwrap();
+    let journal = once(&session, "SELECT message FROM journal").await.unwrap();
+    assert_eq!(journal, [row(&[Some("Customer 1 is now Ada")])]);
+}

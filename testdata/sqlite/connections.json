@@ -1,0 +1,5 @@
+[
+  { "driver": "sqlite", "name": "SQLite", "file": "rowdeo.db" },
+  { "driver": "pocketbase", "name": "PocketBase", "file": "pocketbase.db" },
+  { "driver": "libsql", "name": "libSQL", "port": 55608 }
+]
