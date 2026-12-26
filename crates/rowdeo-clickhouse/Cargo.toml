@@ -5,5 +5,14 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[dependencies]
+chrono.workspace = true
+futures-util.workspace = true
+nativeclick.workspace = true
+rowdeo-core.workspace = true
+rustls.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+
 [lints]
 workspace = true

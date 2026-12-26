@@ -1,0 +1,331 @@
+//! Against the real server of docker-compose.yml: `docker compose up -d --wait` first.
+
+use std::{sync::Arc, time::Duration};
+
+use rowdeo_clickhouse::ClickHouseDriver;
+use rowdeo_core::{
+    Cell, Column, ConnectConfig, Driver, Error, Execution, NodeKind, Secret, Session, Tls,
+};
+use tokio::time::{sleep, timeout};
+
+fn config(read_only: bool) -> ConnectConfig {
+    ConnectConfig {
+        host: "127.0.0.1".into(),
+        port: 59000,
+        user: "rowdeo".into(),
+        password: Secret::new("rowdeo_dev"),
+        database: Some("demo".into()),
+        tls: Tls::Disable,
+        read_only,
+    }
+}
+
+async fn connect(read_only: bool) -> Arc<dyn Session> {
+    ClickHouseDriver
+        .connect(config(read_only))
+        .await
+        .expect("the databases of docker-compose.yml must be running")
+}
+
+/// Runs one statement to its end.
+async fn run(
+    execution: &mut Box<dyn Execution>,
+    sql: &str,
+) -> Result<(Vec<Column>, Vec<Vec<Cell>>), Error> {
+    let columns = execution.start(sql).await?;
+    let mut rows = vec![];
+    loop {
+        let batch = execution.next_batch(1000).await?;
+        rows.extend(batch.rows);
+        if batch.done {
+            return Ok((columns, rows));
+        }
+    }
+}
+
+/// The only value of a query, on its own connection.
+async fn value(session: &Arc<dyn Session>, sql: &str) -> Cell {
+    let mut execution = session.open().await.unwrap();
+    run(&mut execution, sql).await.unwrap().1[0][0].clone()
+}
+
+fn code(error: Error) -> String {
+    match error {
+        Error::Server { code, .. } => code.unwrap(),
+        other => panic!("not refused by the server: {other:?}"),
+    }
+}
+
+async fn names(session: &Arc<dyn Session>, path: &[&str]) -> Vec<(NodeKind, String)> {
+    let path: Vec<_> = path.iter().map(ToString::to_string).collect();
+    let nodes = session.introspect(&path).await.unwrap();
+    nodes.into_iter().map(|n| (n.kind, n.name)).collect()
+}
+
+/// Waits until `sql` returns `expected`.
+async fn until(session: &Arc<dyn Session>, sql: &str, expected: &str) {
+    timeout(Duration::from_secs(10), async {
+        while value(session, sql).await.as_deref() != Some(expected) {
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("never {expected}: {sql}"));
+}
+
+#[tokio::test]
+async fn browses_every_level() {
+    use NodeKind::*;
+    let session = connect(true).await;
+    assert!(session.server_version().starts_with("ClickHouse 26.3"));
+    let databases = names(&session, &[]).await;
+    assert!(databases.contains(&(Database, "demo".into())));
+    let tables = names(&session, &["demo"]).await;
+    for (kind, name) in [
+        (Table, "events"),
+        (View, "events_by_kind"),
+        (Table, "select <b>x</b>"),
+    ] {
+        assert!(tables.contains(&(kind, name.into())), "{name}");
+    }
+    assert_eq!(
+        names(&session, &["demo", "select <b>x</b>"]).await,
+        ["a `b` c", "Été"].map(|name| (Column, name.to_owned()))
+    );
+    let path = ["demo", "events"].map(str::to_owned);
+    let columns = session.introspect(&path).await.unwrap();
+    assert_eq!(columns[1].detail.as_deref(), Some("LowCardinality(String)"));
+    // Names are bound, never part of the SQL.
+    assert_eq!(names(&session, &["' OR 1 = 1 --"]).await, []);
+}
+
+/// Every column of `from` must read exactly as the server prints it.
+async fn same_as_server(from: &str) {
+    let session = connect(true).await;
+    let mut execution = session.open().await.unwrap();
+    let (columns, rows) = run(&mut execution, &format!("SELECT * FROM {from}"))
+        .await
+        .unwrap();
+    assert!(!rows.is_empty());
+    for (i, column) in columns.iter().enumerate() {
+        let name = column.name.replace('\\', "\\\\").replace('`', "\\`");
+        let sql = format!("SELECT toString(`{name}`) AS text FROM {from}");
+        let (_, expected) = run(&mut execution, &sql).await.unwrap();
+        for (row, expected) in rows.iter().zip(expected) {
+            assert_eq!(row[i], expected[0], "{} {}", column.name, column.type_name);
+        }
+    }
+}
+
+#[tokio::test]
+async fn reads_every_type_as_the_server_prints_it() {
+    same_as_server("(SELECT * FROM demo.types ORDER BY id)").await;
+    same_as_server(
+        "(SELECT toDateTime64('1950-01-01 00:00:00.5', 3, 'UTC') AS old,
+            toDateTime('2024-07-01 12:00:00', 'America/New_York') AS summer,
+            [toDate('2024-01-01')] AS days, [toDateTime64('2024-01-01', 2, 'UTC')] AS times,
+            [toUUID('3f2504e0-4f89-11d3-9a0c-0305e82c3301')] AS ids, [toIPv4('1.2.3.4')] AS ips,
+            CAST(['a\\'b'], 'Array(Enum8(\\'a\\\\\\'b\\' = 1))') AS enums,
+            ['q\\'uote', 'back\\\\slash', 'line\\n\\ttab\\r\\0\\b\\f'] AS escapes,
+            [1e300, 1e21, 1e20, 123456789.125, 1e-6, 1e-7, 1.5e-10, 0, -0., nan, -inf] AS floats,
+            toFloat32(0.1) AS f32, toFloat32(1e30) AS f32big, toBFloat16(1.5) AS bf,
+            toDecimal32(-0.05, 4) AS dec, toDecimal32(100, 2) AS round, [toDecimal64(1.5, 3)] AS decs,
+            map('a', [1, 2], 'b', []) AS lists, tuple(1) AS single, (1, 2)::Point AS p,
+            [(1.5, 2), (3, 4)]::Ring AS ring, toIntervalDay(3) AS span,
+            '{\"a\":12345678901234567,\"b\":[1,\"x\"]}'::JSON AS js, 'x'::Variant(String, Int8) AS var,
+            [1::Dynamic, 'x'::Dynamic, NULL::Dynamic] AS dyns, [true, false] AS flags,
+            '-12:30:15'::Time AS t, '100:00:01.250'::Time64(3) AS t64, NULL AS nothing, [] AS empty)",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn reads_big_numbers_and_nulls() {
+    let session = connect(true).await;
+    let mut execution = session.open().await.unwrap();
+    let sql = "SELECT u64, i128, dec, dt64, arr, nullable, lc, named FROM demo.types ORDER BY id FORMAT JSON";
+    let (columns, rows) = run(&mut execution, sql).await.unwrap();
+    assert_eq!(columns[2].type_name, "Decimal(76, 20)");
+    let first: Vec<_> = rows[0][..7]
+        .iter()
+        .map(|cell| cell.as_deref().unwrap())
+        .collect();
+    assert_eq!(
+        first,
+        [
+            "18446744073709551615",
+            "-170141183460469231731687303715884105728",
+            "12345678901234567890123456789012345678901234567890.1234567890123456789",
+            "2024-02-29 12:34:56.123456789",
+            "[18446744073709551615,NULL]",
+            "-9223372036854775808",
+            "x"
+        ]
+    );
+    assert_eq!(rows[1][5..7], [None, None]);
+    // Bytes that are not text stay readable.
+    let raw = value(&session, "SELECT unhex('61FF00C3')").await;
+    assert_eq!(raw.as_deref(), Some("a\\xFF\0\\xC3"));
+}
+
+#[tokio::test]
+async fn dates_without_a_time_zone_use_the_one_of_the_session() {
+    // Read-only sessions cannot change their settings.
+    let session = connect(false).await;
+    let mut execution = session.open().await.unwrap();
+    run(&mut execution, "SET session_timezone = 'Asia/Tokyo'")
+        .await
+        .unwrap();
+    let sql = "SELECT toDateTime(0) AS at, [toDateTime64(0, 1)] AS list";
+    let (columns, rows) = run(&mut execution, sql).await.unwrap();
+    assert_eq!(columns[0].type_name, "DateTime('Asia/Tokyo')");
+    assert_eq!(rows[0][0].as_deref(), Some("1970-01-01 09:00:00"));
+    assert_eq!(rows[0][1].as_deref(), Some("['1970-01-01 09:00:00.0']"));
+}
+
+#[tokio::test]
+async fn columns_with_the_same_name_are_never_lost_in_silence() {
+    let session = connect(true).await;
+    for sql in [
+        "SELECT 1 AS a, a",
+        "SELECT 1 AS a, a -- x",
+        "SELECT 1 AS a, a\nFORMAT JSON",
+    ] {
+        let mut execution = session.open().await.unwrap();
+        let error = run(&mut execution, sql).await.unwrap_err();
+        assert!(error.to_string().contains("\"a\""), "{sql}: {error}");
+    }
+}
+
+#[tokio::test]
+async fn read_only_cannot_be_escaped() {
+    let session = connect(true).await;
+    for sql in [
+        "INSERT INTO demo.ready VALUES (2)",
+        "INSERT INTO demo.ready SELECT 2",
+        "INSERT INTO demo.ready SETTINGS readonly = 0 VALUES (2)",
+        "INSERT INTO FUNCTION file('escaped.csv') SELECT 1",
+        "INSERT INTO FUNCTION null('a UInt8') SELECT 1",
+        "CREATE TEMPORARY TABLE t ENGINE = File(CSV) AS SELECT 1 AS a",
+        "SET readonly = 2",
+        "CREATE TABLE demo.escaped (a Int8) ENGINE = Memory",
+        "DROP TABLE demo.ready",
+        "TRUNCATE TABLE demo.ready",
+        "ALTER TABLE demo.ready DELETE WHERE 1",
+        "DELETE FROM demo.ready WHERE 1",
+        "OPTIMIZE TABLE demo.ready",
+        "CREATE USER escaped",
+        "SET readonly = 0",
+        "SELECT 1 SETTINGS readonly = 0",
+    ] {
+        let mut execution = session.open().await.unwrap();
+        let error = run(&mut execution, sql).await.unwrap_err();
+        assert_eq!(code(error), "164", "{sql}");
+        let error = run(&mut execution, "INSERT INTO demo.ready VALUES (2)").await;
+        assert_eq!(code(error.unwrap_err()), "164", "after {sql}");
+    }
+    let mut execution = session.open().await.unwrap();
+    let two = "SELECT 1; INSERT INTO demo.ready VALUES (2)";
+    assert_eq!(code(run(&mut execution, two).await.unwrap_err()), "62");
+    let left = value(&session, "SELECT count() FROM demo.ready").await;
+    assert_eq!(left.as_deref(), Some("1"));
+}
+
+#[tokio::test]
+async fn writes_when_asked_to() {
+    let session = connect(false).await;
+    let mut execution = session.open().await.unwrap();
+    // Left out of the shared test data: the table goes away with the connection.
+    for sql in [
+        "CREATE TEMPORARY TABLE w (a Int32, s String)",
+        "INSERT INTO w VALUES (1, 'a;b'), (2, 'c')",
+        "INSERT INTO w SELECT 3, 'd'",
+        "INSERT INTO w FORMAT JSONEachRow {\"a\": 4, \"s\": \"e\"}",
+    ] {
+        let (columns, rows) = run(&mut execution, sql).await.unwrap();
+        assert!(columns.is_empty() && rows.is_empty(), "{sql}");
+    }
+    let sql = "SELECT arrayStringConcat(groupArray(s), ',') FROM (SELECT s FROM w ORDER BY a)";
+    let (_, rows) = run(&mut execution, sql).await.unwrap();
+    assert_eq!(rows[0][0].as_deref(), Some("a;b,c,d,e"));
+}
+
+#[tokio::test]
+async fn cancel_stops_the_query_on_the_server() {
+    let session = connect(false).await;
+    for (tag, sql) in [
+        (
+            "one",
+            "SELECT /* cancel one */ sum(sipHash64(number)) FROM numbers(1000000000000)",
+        ),
+        (
+            "two",
+            "INSERT /* cancel two */ INTO FUNCTION null('a UInt64') SELECT sipHash64(number) FROM numbers(1000000000000)",
+        ),
+    ] {
+        let mut execution = session.open().await.unwrap();
+        let canceller = execution.canceller();
+        let running = format!(
+            "SELECT count() FROM system.processes
+                WHERE query LIKE '%/* cancel {tag} */%' AND query NOT LIKE '%system.processes%'"
+        );
+        let query = tokio::spawn(async move { run(&mut execution, sql).await.unwrap_err() });
+        until(&session, &running, "1").await;
+        canceller.cancel().await.unwrap();
+        timeout(Duration::from_secs(5), query)
+            .await
+            .expect("the reader is still waiting")
+            .unwrap();
+        until(&session, &running, "0").await;
+    }
+}
+
+#[tokio::test]
+async fn an_idle_reader_blocks_the_server_and_dropping_it_frees_it() {
+    let session = connect(true).await;
+    let mut execution = session.open().await.unwrap();
+    let sql = "SELECT /* slow reader */ number, repeat('x', 1000) AS s FROM numbers(1000000000)";
+    execution.start(sql).await.unwrap();
+    let batch = execution.next_batch(10).await.unwrap();
+    assert_eq!((batch.rows.len(), batch.done), (10, false));
+    let state = "SELECT toString(ifNull(max(read_rows), 0)) FROM system.processes
+        WHERE query LIKE 'SELECT /* slow reader */%'";
+    // Long enough to read hundreds of millions of rows if nothing held the server back.
+    sleep(Duration::from_secs(2)).await;
+    let read: u64 = value(&session, state).await.unwrap().parse().unwrap();
+    assert!((1..500_000).contains(&read), "{read} rows read");
+    drop(execution);
+    until(&session, state, "0").await;
+}
+
+#[tokio::test]
+async fn reads_a_million_rows() {
+    let session = connect(true).await;
+    let mut execution = session.open().await.unwrap();
+    execution.start("SELECT * FROM demo.million").await.unwrap();
+    let (mut count, mut done) = (0, false);
+    while !done {
+        let batch = execution.next_batch(1000).await.unwrap();
+        assert!(batch.rows.len() <= 1000);
+        (count, done) = (count + batch.rows.len(), batch.done);
+    }
+    assert_eq!(count, 1_000_000);
+}
+
+#[tokio::test]
+async fn connection_errors_are_clear_and_hold_no_secret() {
+    let mut wrong = config(true);
+    wrong.password = Secret::new("hunter2");
+    let error = ClickHouseDriver.connect(wrong).await.err().unwrap();
+    let message = error.to_string();
+    assert!(
+        !message.contains("hunter2") && !message.contains("0x"),
+        "{message}"
+    );
+    assert_eq!(code(error), "516");
+    // This port has no TLS: falling back to plaintext would leak the password.
+    let mut secure = config(true);
+    secure.tls = Tls::Verify;
+    let error = ClickHouseDriver.connect(secure).await.err().unwrap();
+    assert!(error.to_string().contains("TLS"), "{error}");
+}

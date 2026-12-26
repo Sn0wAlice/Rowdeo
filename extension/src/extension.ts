@@ -32,7 +32,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   });
   sidecar = started;
   const connections = new Connections(started, context.globalState, context.secrets);
-  if (DEV && connections.list().length === 0) {
+  if (DEV) {
     await saveTestConnections(connections);
   }
   const tree = new ConnectionTree(extensionUri, started, connections);
@@ -192,17 +192,18 @@ export async function deactivate(): Promise<void> {
 
 /** The databases of docker-compose.yml. */
 async function saveTestConnections(connections: Connections): Promise<void> {
-  const common = {
-    driver: "postgres",
-    host: "127.0.0.1",
-    port: 55432,
-    user: "rowdeo",
-    database: "rowdeo",
-    tls: "disable",
-  } as const;
-  await connections.save({ ...common, name: "Docker PostgreSQL", readOnly: true }, "rowdeo_dev");
-  await connections.save(
-    { ...common, name: "Docker PostgreSQL (writable)", readOnly: false },
-    "rowdeo_dev",
-  );
+  const servers = [
+    { driver: "postgres", label: "PostgreSQL", port: 55432, database: "rowdeo" },
+    { driver: "clickhouse", label: "ClickHouse", port: 59000, database: "demo" },
+  ];
+  const known = new Set(connections.list().map(({ driver }) => driver));
+  for (const { label, ...server } of servers.filter(({ driver }) => !known.has(driver))) {
+    const common = { ...server, host: "127.0.0.1", user: "rowdeo", tls: "disable" } as const;
+    const name = `Docker ${label}`;
+    await connections.save({ ...common, name, readOnly: true }, "rowdeo_dev");
+    await connections.save(
+      { ...common, name: `${name} (writable)`, readOnly: false },
+      "rowdeo_dev",
+    );
+  }
 }

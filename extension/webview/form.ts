@@ -8,12 +8,16 @@ document.body.innerHTML = `
   <h1></h1>
   <label>Name <input name="name" required autofocus></label>
   <label>Database type
-    <select name="driver"><option value="postgres">PostgreSQL</option></select>
+    <select name="driver">
+      <option value="postgres">PostgreSQL</option>
+      <option value="clickhouse">ClickHouse</option>
+    </select>
   </label>
   <div class="row">
     <label>Host <input name="host" required value="localhost" spellcheck="false"></label>
     <label class="port">Port <input name="port" type="number" min="1" max="65535" required value="5432"></label>
   </div>
+  <p class="hint" id="native" hidden>The port of the native protocol, not the HTTP one (8123 or 8443).</p>
   <div class="row">
     <label>User <input name="user" required spellcheck="false" autocomplete="off"></label>
     <label>Password <input name="password" type="password" autocomplete="off"></label>
@@ -52,6 +56,24 @@ function showWarning(): void {
   find<HTMLElement>(".warning").hidden = input("readOnly").checked;
 }
 
+/** Usual ports, with and without TLS. */
+const PORTS: Record<string, { verify: string; disable: string }> = {
+  postgres: { verify: "5432", disable: "5432" },
+  clickhouse: { verify: "9440", disable: "9000" },
+};
+
+/** Follows the database type and the encryption, unless the user typed a port of their own. */
+function suggestPort(): void {
+  const driver = input("driver").value;
+  const port = input("port");
+  if (
+    Object.values(PORTS).some(({ verify, disable }) => [verify, disable, ""].includes(port.value))
+  ) {
+    port.value = PORTS[driver]?.[input("tls").value === "disable" ? "disable" : "verify"] ?? "";
+  }
+  find<HTMLElement>("#native").hidden = driver !== "clickhouse";
+}
+
 function fill(connection: Connection): void {
   for (const name of ["name", "driver", "host", "user", "tls"] as const) {
     input(name).value = connection[name];
@@ -60,6 +82,7 @@ function fill(connection: Connection): void {
   input("database").value = connection.database ?? "";
   input("readOnly").checked = connection.readOnly;
   input("password").placeholder = "unchanged";
+  find<HTMLElement>("#native").hidden = connection.driver !== "clickhouse";
   showWarning();
 }
 
@@ -88,6 +111,8 @@ function busy(isBusy: boolean): void {
 }
 
 input("readOnly").addEventListener("change", showWarning);
+input("driver").addEventListener("change", suggestPort);
+input("tls").addEventListener("change", suggestPort);
 form.addEventListener("submit", (event) => {
   event.preventDefault();
   const test = event.submitter?.getAttribute("value") === "test";

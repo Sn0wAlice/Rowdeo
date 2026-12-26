@@ -5,12 +5,13 @@ mod server;
 
 use std::sync::Arc;
 
+use rowdeo_clickhouse::ClickHouseDriver;
 use rowdeo_core::Driver;
 use rowdeo_postgres::PostgresDriver;
 
 #[tokio::main]
 async fn main() {
-    let drivers: Vec<Arc<dyn Driver>> = vec![Arc::new(PostgresDriver)];
+    let drivers: Vec<Arc<dyn Driver>> = vec![Arc::new(PostgresDriver), Arc::new(ClickHouseDriver)];
     let result = server::serve(tokio::io::stdin(), tokio::io::stdout(), drivers).await;
     if let Err(error) = &result {
         eprintln!("rowdeo-sidecar: {error}");

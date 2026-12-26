@@ -1,1 +1,232 @@
 //! ClickHouse driver, over the native protocol.
+
+mod execution;
+mod introspect;
+mod text;
+
+use std::{
+    net::{Shutdown, TcpStream as Socket},
+    sync::Arc,
+    time::Duration,
+};
+
+use futures_util::StreamExt;
+use nativeclick::{Client, ClientOptions, NativeclickError, block::Block};
+use rowdeo_core::{
+    Capabilities, ConnectConfig, Dialect, Driver, Error, Execution, Node, Result, Session, Tls,
+    async_trait, tls_config,
+};
+use rustls::pki_types::ServerName;
+use tokio::{net::TcpStream, sync::Mutex, time::timeout};
+use tokio_rustls::TlsConnector;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+const SESSION_SETTINGS: [&str; 5] = [
+    // Types on a single line.
+    "print_pretty_type_names = 0",
+    // The client buffers a few dozen blocks: smaller ones bound the memory.
+    "max_block_size = 8192",
+    // The client sends these three with every query. `readonly = 1` refuses that, unless they
+    // already have the same value.
+    "output_format_native_write_json_as_string = 1",
+    "output_format_native_use_flattened_dynamic_and_json_serialization = 1",
+    "date_time_input_format = 'best_effort'",
+];
+
+pub struct ClickHouseDriver;
+
+#[async_trait]
+impl Driver for ClickHouseDriver {
+    fn id(&self) -> &'static str {
+        "clickhouse"
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            foreign_keys: false,
+            explain: true,
+            locks: false,
+            replication: true,
+        }
+    }
+
+    fn dialect(&self) -> Dialect {
+        Dialect {
+            backslash_escapes: true,
+            backtick_quotes: true,
+            nested_comments: true,
+            hash_comments: true,
+        }
+    }
+
+    async fn connect(&self, config: ConnectConfig) -> Result<Arc<dyn Session>> {
+        let connector = Connector::new(config)?;
+        let connection = connector.connect().await?;
+        let server = connection.client.server_info();
+        Ok(Arc::new(ClickHouseSession {
+            version: format!(
+                "{} {}.{}.{}",
+                server.name, server.version_major, server.version_minor, server.version_patch
+            ),
+            connector,
+            browsing: Mutex::new(Arc::new(connection)),
+        }))
+    }
+}
+
+struct ClickHouseSession {
+    connector: Connector,
+    version: String,
+    /// Connection used by the tree view.
+    browsing: Mutex<Arc<Connection>>,
+}
+
+#[async_trait]
+impl Session for ClickHouseSession {
+    fn server_version(&self) -> String {
+        self.version.clone()
+    }
+
+    async fn introspect(&self, path: &[String]) -> Result<Vec<Node>> {
+        let connection = {
+            let mut browsing = self.browsing.lock().await;
+            if browsing.client.is_closed() {
+                *browsing = Arc::new(self.connector.connect().await?);
+            }
+            browsing.clone()
+        };
+        match path {
+            [] => introspect::databases(&connection.client).await,
+            [database] => introspect::tables(&connection.client, database).await,
+            [database, table] => introspect::columns(&connection.client, database, table).await,
+            _ => Ok(vec![]),
+        }
+    }
+
+    async fn open(&self) -> Result<Box<dyn Execution>> {
+        let connection = self.connector.connect().await?;
+        Ok(Box::new(execution::ClickHouseExecution::new(connection)))
+    }
+}
+
+/// Opens connections with the user's settings.
+struct Connector {
+    config: ConnectConfig,
+    /// `None` for plaintext.
+    tls: Option<(TlsConnector, ServerName<'static>)>,
+}
+
+impl Connector {
+    fn new(config: ConnectConfig) -> Result<Self> {
+        let tls = match config.tls {
+            Tls::Verify => {
+                let host = ServerName::try_from(config.host.clone())
+                    .map_err(|_| Error::Connection("this host name is not valid".into()))?;
+                Some((TlsConnector::from(Arc::new(tls_config()?)), host))
+            }
+            Tls::Disable => None,
+        };
+        Ok(Self { config, tls })
+    }
+
+    async fn connect(&self) -> Result<Connection> {
+        timeout(CONNECT_TIMEOUT, self.open())
+            .await
+            .map_err(|_| Error::Connection("the server did not answer in time".into()))?
+    }
+
+    async fn open(&self) -> Result<Connection> {
+        let options = ClientOptions {
+            username: self.config.user.clone(),
+            password: self.config.password.expose().to_owned(),
+            default_database: self.config.database.clone().unwrap_or_default(),
+            ..ClientOptions::default()
+        };
+        let address = (&*self.config.host, self.config.port);
+        let (stream, socket) = open_socket(address).await.map_err(io_error)?;
+        let client = match &self.tls {
+            Some((tls, host)) => {
+                let stream = tls.connect(host.clone(), stream).await.map_err(|error| {
+                    Error::Connection(format!("error performing TLS handshake: {error}"))
+                })?;
+                let (read, write) = tokio::io::split(stream);
+                Client::connect_stream(read, write, options).await
+            }
+            None => {
+                let (read, write) = stream.into_split();
+                Client::connect_stream(read, write, options).await
+            }
+        };
+        let connection = Connection {
+            client: client.map_err(error)?,
+            socket: Arc::new(socket),
+        };
+        for setting in SESSION_SETTINGS {
+            // A server too old or too strict for one of them is still usable.
+            let set = read(&connection.client, &format!("SET {setting}")).await;
+            if let Err(error @ Error::Connection(_)) = set {
+                return Err(error);
+            }
+        }
+        if self.config.read_only {
+            // 2 would still let `INSERT INTO FUNCTION file(...)` and `url(...)` through. The
+            // price of 1 is that no setting can change, not even in the SETTINGS of a query.
+            read(&connection.client, "SET readonly = 1").await?;
+        }
+        Ok(connection)
+    }
+}
+
+/// The stream, and a second handle on its socket to close it at any time.
+async fn open_socket(address: (&str, u16)) -> std::io::Result<(TcpStream, Socket)> {
+    let stream = TcpStream::connect(address).await?;
+    stream.set_nodelay(true)?;
+    let stream = stream.into_std()?;
+    let socket = stream.try_clone()?;
+    Ok((TcpStream::from_std(stream)?, socket))
+}
+
+struct Connection {
+    client: Client,
+    socket: Arc<Socket>,
+}
+
+impl Drop for Connection {
+    /// The server stops the running query when its client is gone.
+    fn drop(&mut self) {
+        self.socket.shutdown(Shutdown::Both).ok();
+    }
+}
+
+/// Runs a short internal query to its end.
+async fn read(client: &Client, sql: &str) -> Result<Vec<Block>> {
+    let mut blocks = client.query_raw(sql).await.map_err(error)?;
+    let mut all = vec![];
+    while let Some(block) = blocks.next().await {
+        all.push(block.map_err(error)?);
+    }
+    Ok(all)
+}
+
+fn io_error(error: std::io::Error) -> Error {
+    Error::Connection(format!("error connecting to server: {error}"))
+}
+
+fn error(error: NativeclickError) -> Error {
+    match error {
+        // Without the stack trace of the server.
+        NativeclickError::ServerException { code, message, .. } => Error::Server {
+            code: Some(code.to_string()),
+            message: message
+                .strip_prefix("DB::Exception: ")
+                .unwrap_or(&message)
+                .to_owned(),
+        },
+        NativeclickError::ConnectionClosed
+        | NativeclickError::Io(_)
+        | NativeclickError::ProtocolError(_)
+        | NativeclickError::Timeout => Error::Connection(error.to_string()),
+        _ => Error::Unsupported(error.to_string()),
+    }
+}

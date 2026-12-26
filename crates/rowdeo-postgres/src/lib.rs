@@ -37,6 +37,7 @@ impl Driver for PostgresDriver {
             backslash_escapes: false,
             backtick_quotes: false,
             nested_comments: true,
+            hash_comments: false,
         }
     }
 

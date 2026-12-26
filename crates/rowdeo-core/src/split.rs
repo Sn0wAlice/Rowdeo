@@ -10,6 +10,8 @@ pub struct Dialect {
     pub backtick_quotes: bool,
     /// `/* /* */ */` is one comment.
     pub nested_comments: bool,
+    /// `# text` and `#!text` are comments up to the end of the line.
+    pub hash_comments: bool,
 }
 
 /// Statements of `sql`, trimmed, without their `;`. Those holding only comments are left out.
@@ -30,7 +32,11 @@ pub fn split_statements(sql: &str, dialect: Dialect) -> Vec<&str> {
                 at += 1;
                 (start, has_code) = (at, false);
             }
-            b'-' if rest.starts_with(b"--") => {
+            b'-' | b'#'
+                if rest.starts_with(b"--")
+                    || (dialect.hash_comments
+                        && (rest.starts_with(b"# ") || rest.starts_with(b"#!"))) =>
+            {
                 at += rest.iter().position(|b| *b == b'\n').unwrap_or(rest.len());
             }
             b'/' if rest.starts_with(b"/*") => at += comment_len(rest, dialect.nested_comments),
@@ -120,11 +126,13 @@ mod tests {
         backslash_escapes: false,
         backtick_quotes: false,
         nested_comments: true,
+        hash_comments: false,
     };
     const BACKSLASH: Dialect = Dialect {
         backslash_escapes: true,
         backtick_quotes: true,
         nested_comments: false,
+        hash_comments: true,
     };
 
     #[test]
@@ -135,6 +143,16 @@ mod tests {
             ["select 1", "/* ; */ select 'é;🦀'"]
         );
         assert!(split_statements(" -- nothing", POSTGRES).is_empty());
+    }
+
+    #[test]
+    fn knows_hash_comments() {
+        let sql = "select 1 # a ; b\n; #! c ;\nselect 2";
+        assert_eq!(split_statements(sql, BACKSLASH).len(), 2);
+        assert_eq!(
+            split_statements("select 1 # 2; select 3", POSTGRES).len(),
+            2
+        );
     }
 
     #[test]
