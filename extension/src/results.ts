@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import type { Connections } from "./connections.ts";
 import { copyAs, setFocus } from "./copy.ts";
+import { exportHeld } from "./export.ts";
 import { errorMessage, showError } from "./form.ts";
 import type { Batch, Connection, FromResults, ToResults } from "./messages.ts";
 import { SidecarError, type Sidecar } from "./sidecar.ts";
@@ -29,6 +30,8 @@ export class ResultsView implements vscode.WebviewViewProvider {
   #view: vscode.WebviewView | undefined;
   #ready = Promise.withResolvers<undefined>();
   #run: Run | undefined;
+  /** Who waits for the rows of an export. */
+  #taken: ((rows: string | null | undefined) => void) | undefined;
   /** Id of the `Product` that the rows on screen come from. */
   #product = "";
 
@@ -51,6 +54,21 @@ export class ResultsView implements vscode.WebviewViewProvider {
         await vscode.commands.executeCommand("rowdeo.newQuery");
       } else if (message.type === "focus") {
         setFocus(this.#askSelection, message.focused);
+      } else if (message.type === "exportRows") {
+        this.#taken?.(message.rows);
+      } else if (message.type === "export") {
+        const next = (): Promise<string | null | undefined> =>
+          new Promise((resolve) => {
+            this.#taken = resolve;
+            if (this.#view) {
+              this.#post({ type: "exportNext" });
+            } else {
+              resolve(undefined);
+            }
+          });
+        const { columns, count } = message;
+        await exportHeld(this.#sidecar, this.#product, columns, count, next).catch(showError);
+        this.#post({ type: "exportEnd" });
       } else if (message.type === "copyAs" || message.type === "copyRefused") {
         await copyAs(this.#sidecar, this.#product, message, () => {
           view.show(false);
@@ -61,6 +79,7 @@ export class ResultsView implements vscode.WebviewViewProvider {
     });
     view.onDidDispose(() => {
       this.#view = undefined;
+      this.#taken?.(undefined);
       setFocus(this.#askSelection, false);
       this.#ready = Promise.withResolvers();
       void this.cancel();

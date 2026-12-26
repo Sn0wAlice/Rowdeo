@@ -23,6 +23,11 @@ export class Rows {
     }
   }
 
+  /** All the rows so far, as they came. */
+  json(): string[] {
+    return this.#batches.map(({ json }) => json);
+  }
+
   get(index: number): Row {
     let [low, high] = [0, this.#batches.length - 1];
     while (low < high) {

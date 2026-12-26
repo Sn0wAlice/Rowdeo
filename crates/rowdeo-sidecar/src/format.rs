@@ -1,6 +1,6 @@
-//! Rows as text, for the clipboard.
+//! Rows as text, for the clipboard and for files.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use rowdeo_core::{
     Cell, Column, Driver, Kind, Result, Target,
@@ -8,6 +8,8 @@ use rowdeo_core::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::page;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,6 +20,8 @@ pub enum Format {
     Json,
     Markdown,
     Html,
+    /// A web page that searches and sorts its rows by itself.
+    Page,
     Xml,
     Insert,
     Update,
@@ -34,43 +38,127 @@ pub struct Formatted {
 }
 
 pub fn format(
-    driver: &dyn Driver,
+    driver: Arc<dyn Driver>,
     format: Format,
     target: Option<Target>,
-    columns: &[Column],
+    columns: Vec<Column>,
     rows: &[Vec<Cell>],
 ) -> Result<Formatted> {
-    let target = target.unwrap_or_else(|| Target::unknown(driver));
-    let kinds: Vec<_> = columns
-        .iter()
-        .map(|column| driver.kind(&column.type_name))
-        .collect();
-    let cells = || rows.iter().flatten();
-    let text = match format {
-        Format::Csv | Format::SafeCsv => csv(columns, rows, format == Format::SafeCsv),
-        Format::Json => json(columns, &kinds, rows),
-        Format::Markdown => markdown(columns, &kinds, rows),
-        Format::Html => html(columns, rows),
-        Format::Xml => xml(columns, rows),
-        Format::Insert => script::insert(driver, &target, columns, rows)?,
-        Format::Update => script::update(driver, &target, columns, rows)?,
-        Format::List => script::list(driver, columns, rows)?,
-    };
+    let mut writer = Writer::new(driver, format, target, columns, "");
+    let text = writer.start() + &writer.rows(rows)? + writer.end();
     Ok(Formatted {
         text,
-        formulas: match format {
-            Format::Csv => {
-                let names = columns.iter().map(|column| &column.name);
-                let values = names.chain(cells().flatten());
-                values.filter(|text| is_formula(text)).count()
-            }
-            _ => 0,
-        },
+        formulas: writer.formulas,
         nulls: match format {
-            Format::List => cells().filter(|cell| cell.is_none()).count(),
+            Format::List => rows.iter().flatten().filter(|cell| cell.is_none()).count(),
             _ => 0,
         },
     })
+}
+
+/// Writes rows as they come: `start`, `rows` as many times as needed, then `end`.
+pub struct Writer {
+    driver: Arc<dyn Driver>,
+    format: Format,
+    target: Target,
+    columns: Vec<Column>,
+    kinds: Vec<Kind>,
+    title: String,
+    is_empty: bool,
+    /// Values left as they are, that a spreadsheet would run as formulas.
+    pub formulas: usize,
+}
+
+impl Writer {
+    /// `target` is `None` when the rows are not those of a table.
+    pub fn new(
+        driver: Arc<dyn Driver>,
+        format: Format,
+        target: Option<Target>,
+        columns: Vec<Column>,
+        title: &str,
+    ) -> Self {
+        Self {
+            target: target.unwrap_or_else(|| Target::unknown(driver.as_ref())),
+            kinds: kinds(driver.as_ref(), &columns),
+            driver,
+            format,
+            columns,
+            title: title.to_owned(),
+            is_empty: true,
+            formulas: 0,
+        }
+    }
+
+    pub fn start(&mut self) -> String {
+        let columns = &self.columns;
+        match self.format {
+            Format::Csv | Format::SafeCsv => {
+                let names = columns.iter().map(|column| &*column.name);
+                self.formulas += self.count_formulas(names.clone());
+                csv_line(names.map(Some), self.format == Format::SafeCsv)
+            }
+            Format::Json => "[".into(),
+            Format::Markdown => markdown_start(columns, &self.kinds),
+            Format::Html => html_start(columns),
+            Format::Page => page::start(columns, &self.kinds, &self.title),
+            Format::Xml => "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rows>\n".into(),
+            Format::Insert | Format::Update | Format::List => String::new(),
+        }
+    }
+
+    pub fn rows(&mut self, rows: &[Vec<Cell>]) -> Result<String> {
+        let (driver, columns) = (self.driver.as_ref(), &self.columns);
+        let text = match self.format {
+            Format::Csv | Format::SafeCsv => {
+                let cells = rows.iter().flatten().filter_map(Option::as_deref);
+                self.formulas += self.count_formulas(cells);
+                let safe = self.format == Format::SafeCsv;
+                let line = |row: &Vec<Cell>| csv_line(row.iter().map(Option::as_deref), safe);
+                rows.iter().map(line).collect()
+            }
+            Format::Json => {
+                let names = unique_names(columns);
+                let objects = rows.iter().map(|row| json_object(&names, &self.kinds, row));
+                let first = if self.is_empty { "\n" } else { ",\n" };
+                match rows {
+                    [] => String::new(),
+                    _ => first.to_owned() + &join(objects, ",\n"),
+                }
+            }
+            Format::Markdown => rows.iter().map(|row| markdown_row(row)).collect(),
+            Format::Html => rows.iter().map(|row| html_row(row)).collect(),
+            Format::Page => page::rows(rows),
+            Format::Xml => xml_rows(columns, rows),
+            Format::Insert => script::insert(driver, &self.target, columns, rows)?,
+            Format::Update => script::update(driver, &self.target, columns, rows)?,
+            Format::List => script::list(driver, columns, rows)?,
+        };
+        self.is_empty &= rows.is_empty();
+        Ok(text)
+    }
+
+    pub fn end(&self) -> &'static str {
+        match self.format {
+            Format::Json => "\n]\n",
+            Format::Html => "</tbody>\n</table>\n",
+            Format::Page => page::END,
+            Format::Xml => "</rows>\n",
+            _ => "",
+        }
+    }
+
+    fn count_formulas<'a>(&self, texts: impl Iterator<Item = &'a str>) -> usize {
+        match self.format {
+            Format::Csv => texts.filter(|text| is_formula(text)).count(),
+            _ => 0,
+        }
+    }
+}
+
+pub fn kinds(driver: &dyn Driver, columns: &[Column]) -> Vec<Kind> {
+    let kind = |column: &Column| driver.kind(&column.type_name);
+    columns.iter().map(kind).collect()
 }
 
 fn is_formula(text: &str) -> bool {
@@ -79,7 +167,7 @@ fn is_formula(text: &str) -> bool {
 }
 
 /// NULL is an empty field, and an empty text is `""`, as PostgreSQL writes and reads them.
-fn csv(columns: &[Column], rows: &[Vec<Cell>], safe: bool) -> String {
+fn csv_line<'a>(cells: impl Iterator<Item = Option<&'a str>>, safe: bool) -> String {
     let field = |text: &str| {
         let text = match safe && is_formula(text) {
             true => format!("'{text}"),
@@ -90,60 +178,50 @@ fn csv(columns: &[Column], rows: &[Vec<Cell>], safe: bool) -> String {
         }
         text
     };
-    let mut lines = vec![join(columns.iter().map(|column| field(&column.name)), ",")];
-    lines.extend(rows.iter().map(|row| {
-        let fields = row.iter().map(|cell| cell.as_deref().map(field));
-        join(fields.map(Option::unwrap_or_default), ",")
-    }));
-    lines.join("\n") + "\n"
+    join(cells.map(|cell| cell.map(field).unwrap_or_default()), ",") + "\n"
 }
 
 fn join(parts: impl Iterator<Item = String>, separator: &str) -> String {
     parts.collect::<Vec<_>>().join(separator)
 }
 
-fn json(columns: &[Column], kinds: &[Kind], rows: &[Vec<Cell>]) -> String {
-    // Most readers keep only one of two keys with the same name.
+/// Most readers keep only one of two columns with the same name: the second becomes `name_2`.
+pub fn unique_names(columns: &[Column]) -> Vec<String> {
     let mut used: HashSet<_> = columns.iter().map(|column| column.name.clone()).collect();
     let mut seen = HashSet::new();
-    let names: Vec<_> = columns
-        .iter()
-        .map(|column| {
-            if seen.insert(&column.name) {
-                return quoted(&column.name);
-            }
-            let mut names = (2..).map(|number| format!("{}_{number}", column.name));
-            let name = names.find(|name| !used.contains(name)).unwrap_or_default();
-            used.insert(name.clone());
-            quoted(&name)
-        })
-        .collect();
-    let objects = rows.iter().map(|row| {
-        let fields = names
-            .iter()
-            .zip(kinds)
-            .zip(row)
-            .map(|((name, kind), cell)| {
-                let value = match (kind, cell.as_deref()) {
-                    (_, None) => "null".into(),
-                    (Kind::Boolean, Some("t" | "true")) => "true".into(),
-                    (Kind::Boolean, Some("f" | "false")) => "false".into(),
-                    (Kind::Number, Some(text)) if is_exact_in_json(text) => text.to_owned(),
-                    (_, Some(text)) => quoted(text),
-                };
-                format!("    {name}: {value}")
-            });
-        format!("  {{\n{}\n  }}", join(fields, ",\n"))
+    let names = columns.iter().map(|column| {
+        if seen.insert(&column.name) {
+            return column.name.clone();
+        }
+        let mut names = (2..).map(|number| format!("{}_{number}", column.name));
+        let name = names.find(|name| !used.contains(name)).unwrap_or_default();
+        used.insert(name.clone());
+        name
     });
-    format!("[\n{}\n]\n", join(objects, ",\n"))
+    names.collect()
+}
+
+fn json_object(names: &[String], kinds: &[Kind], row: &[Cell]) -> String {
+    let fields = names.iter().zip(kinds).zip(row);
+    let fields = fields.map(|((name, kind), cell)| {
+        let value = match (kind, cell.as_deref()) {
+            (_, None) => "null".into(),
+            (Kind::Boolean, Some("t" | "true")) => "true".into(),
+            (Kind::Boolean, Some("f" | "false")) => "false".into(),
+            (kind, Some(text)) if kind.is_number() && is_short_number(text) => text.to_owned(),
+            (_, Some(text)) => quoted(text),
+        };
+        format!("    {}: {value}", quoted(name))
+    });
+    format!("  {{\n{}\n  }}", join(fields, ",\n"))
 }
 
 fn quoted(text: &str) -> String {
     Value::from(text).to_string()
 }
 
-/// JSON readers keep numbers as 64-bit floats: all digits survive up to 15 of them.
-fn is_exact_in_json(text: &str) -> bool {
+/// Readers of JSON and Excel keep numbers as 64-bit floats: all digits survive up to 15 of them.
+pub fn is_short_number(text: &str) -> bool {
     let mantissa = text.split(['e', 'E']).next().unwrap_or_default();
     let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
     let digits = digits.trim_start_matches('0');
@@ -152,22 +230,24 @@ fn is_exact_in_json(text: &str) -> bool {
         && (digits.is_empty() || text.parse::<f64>().is_ok_and(f64::is_normal))
 }
 
-fn markdown(columns: &[Column], kinds: &[Kind], rows: &[Vec<Cell>]) -> String {
-    let line = |cells: Vec<String>| format!("| {} |\n", cells.join(" | "));
-    let mut text = line(columns.iter().map(|c| markdown_text(&c.name)).collect());
-    let rule = |kind: &Kind| match kind {
-        Kind::Number => "---:".to_owned(),
-        _ => "---".to_owned(),
-    };
-    text += &line(kinds.iter().map(rule).collect());
-    for row in rows {
-        let cell = |cell: &Cell| match cell {
-            Some(text) => markdown_text(text),
-            None => "*NULL*".into(),
-        };
-        text += &line(row.iter().map(cell).collect());
-    }
-    text
+fn markdown_line(cells: impl Iterator<Item = String>) -> String {
+    format!("| {} |\n", join(cells, " | "))
+}
+
+fn markdown_start(columns: &[Column], kinds: &[Kind]) -> String {
+    let names = columns.iter().map(|column| markdown_text(&column.name));
+    let rules = kinds.iter().map(|kind| match kind.is_number() {
+        true => "---:".to_owned(),
+        false => "---".to_owned(),
+    });
+    markdown_line(names) + &markdown_line(rules)
+}
+
+fn markdown_row(row: &[Cell]) -> String {
+    markdown_line(row.iter().map(|cell| match cell {
+        Some(text) => markdown_text(text),
+        None => "*NULL*".into(),
+    }))
 }
 
 fn markdown_text(text: &str) -> String {
@@ -194,43 +274,42 @@ fn markdown_text(text: &str) -> String {
     escaped
 }
 
-fn markup(text: &str) -> String {
+pub fn markup(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
 }
 
-fn html(columns: &[Column], rows: &[Vec<Cell>]) -> String {
-    let content = |text: &str| {
-        markup(text)
-            .replace("\r\n", "\n")
-            .replace(['\n', '\r'], "<br>")
-    };
+fn html_text(text: &str) -> String {
+    markup(text)
+        .replace("\r\n", "\n")
+        .replace(['\n', '\r'], "<br>")
+}
+
+fn html_start(columns: &[Column]) -> String {
     let names = columns
         .iter()
-        .map(|column| format!("<th>{}</th>", content(&column.name)));
-    let mut text = format!(
-        "<table>\n<thead>\n<tr>{}</tr>\n</thead>\n<tbody>\n",
-        join(names, "")
-    );
-    for row in rows {
-        let cells = row.iter().map(|cell| match cell {
-            Some(text) => format!("<td>{}</td>", content(text)),
-            None => "<td><em>NULL</em></td>".into(),
-        });
-        text += &format!("<tr>{}</tr>\n", join(cells, ""));
-    }
-    text + "</tbody>\n</table>\n"
+        .map(|column| format!("<th>{}</th>", html_text(&column.name)));
+    let names = join(names, "");
+    format!("<table>\n<thead>\n<tr>{names}</tr>\n</thead>\n<tbody>\n")
+}
+
+fn html_row(row: &[Cell]) -> String {
+    let cells = row.iter().map(|cell| match cell {
+        Some(text) => format!("<td>{}</td>", html_text(text)),
+        None => "<td><em>NULL</em></td>".into(),
+    });
+    format!("<tr>{}</tr>\n", join(cells, ""))
 }
 
 /// Names go in attributes: most are not valid names of elements.
-fn xml(columns: &[Column], rows: &[Vec<Cell>]) -> String {
+fn xml_rows(columns: &[Column], rows: &[Vec<Cell>]) -> String {
     let names: Vec<_> = columns
         .iter()
         .map(|column| xml_text(&column.name))
         .collect();
-    let mut text = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rows>\n");
+    let mut text = String::new();
     for row in rows {
         text += "  <row>\n";
         for (name, cell) in names.iter().zip(row) {
@@ -243,7 +322,7 @@ fn xml(columns: &[Column], rows: &[Vec<Cell>]) -> String {
         }
         text += "  </row>\n";
     }
-    text + "</rows>\n"
+    text
 }
 
 fn xml_text(text: &str) -> String {
@@ -262,13 +341,28 @@ fn xml_text(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::drivers;
 
-    fn columns(names: &[&str]) -> Vec<Column> {
-        let column = |name: &&str| Column {
+    fn postgres() -> Arc<dyn Driver> {
+        let mut drivers = drivers::all().into_iter();
+        let is_postgres = |driver: &Arc<dyn Driver>| driver.products()[0].id == "postgres";
+        drivers.find(is_postgres).unwrap()
+    }
+
+    /// Written in two parts, as a file is. PostgreSQL gives the kinds.
+    fn write(format: Format, columns: &[(&str, &str)], rows: &[Vec<Cell>]) -> (String, usize) {
+        let columns = columns.iter().map(|(name, type_name)| Column {
             name: name.to_string(),
-            type_name: String::new(),
-        };
-        names.iter().map(column).collect()
+            type_name: type_name.to_string(),
+        });
+        let mut writer = Writer::new(postgres(), format, None, columns.collect(), "");
+        let (first, others) = rows.split_at(1);
+        let text = writer.start()
+            + &writer.rows(first).unwrap()
+            + &writer.rows(&[]).unwrap()
+            + &writer.rows(others).unwrap()
+            + writer.end();
+        (text, writer.formulas)
     }
 
     fn row(values: &[Option<&str>]) -> Vec<Cell> {
@@ -277,13 +371,12 @@ mod tests {
 
     #[test]
     fn csv_tells_null_from_empty_and_can_disarm_formulas() {
-        let columns = columns(&["a", "b,\"c\""]);
+        let columns = [("a", "text"), ("b,\"c\"", "text")];
         let rows = [row(&[None, Some("")]), row(&[Some("=1+1"), Some("x\ny")])];
-        assert_eq!(
-            csv(&columns, &rows, false),
-            "a,\"b,\"\"c\"\"\"\n,\"\"\n=1+1,\"x\ny\"\n"
-        );
-        assert!(csv(&columns, &rows, true).contains("\n'=1+1,"));
+        let text = "a,\"b,\"\"c\"\"\"\n,\"\"\n=1+1,\"x\ny\"\n";
+        assert_eq!(write(Format::Csv, &columns, &rows), (text.into(), 1));
+        let (safe, formulas) = write(Format::SafeCsv, &columns, &rows);
+        assert!(safe.contains("\n'=1+1,") && formulas == 0);
         for text in ["=1", "+a", "-1+1", "@x", "\t=1", "-"] {
             assert!(is_formula(text), "{text}");
         }
@@ -294,13 +387,17 @@ mod tests {
 
     #[test]
     fn json_keeps_every_digit_and_every_column() {
-        let columns = columns(&["n", "n", "n_2", "b"]);
-        let kinds = [Kind::Number, Kind::Number, Kind::Text, Kind::Boolean];
+        let columns = [
+            ("n", "numeric"),
+            ("n", "float8"),
+            ("n_2", "text"),
+            ("b", "bool"),
+        ];
         let rows = [
             row(&[Some("1.50"), Some("9007199254740993"), Some("1"), Some("t")]),
             row(&[Some("NaN"), Some("1e999"), None, Some("false")]),
         ];
-        let text = json(&columns, &kinds, &rows);
+        let text = write(Format::Json, &columns, &rows).0;
         assert!(
             text.contains("\"n\": 1.50,\n    \"n_3\": \"9007199254740993\""),
             "{text}"
@@ -314,23 +411,22 @@ mod tests {
 
     #[test]
     fn markup_stays_text() {
-        let columns = columns(&["user_id", "<b>"]);
+        let columns = [("user_id", "int4"), ("<b>", "text")];
         let rows = [
             row(&[Some("a|b\r\n_c_ \\"), None]),
             row(&[Some("<i>&\""), Some("\u{1}\n")]),
         ];
-        let kinds = [Kind::Number, Kind::Text];
         assert_eq!(
-            markdown(&columns, &kinds, &rows[..1]),
+            write(Format::Markdown, &columns, &rows[..1]).0,
             "| user_id | \\<b\\> |\n| ---: | --- |\n| a\\|b<br>\\_c\\_ \\\\ | *NULL* |\n"
         );
-        let html = html(&columns, &rows);
+        let html = write(Format::Html, &columns, &rows).0;
         assert!(html.contains("<th>&lt;b&gt;</th>"), "{html}");
         assert!(
             html.contains("<td>a|b<br>_c_ \\</td><td><em>NULL</em></td>"),
             "{html}"
         );
-        let xml = xml(&columns, &rows);
+        let xml = write(Format::Xml, &columns, &rows).0;
         assert!(
             xml.contains("<column name=\"&lt;b&gt;\" null=\"true\"/>"),
             "{xml}"

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import type { Connections } from "./connections.ts";
 import { copyAs, setFocus } from "./copy.ts";
+import { exportTable } from "./export.ts";
 import { errorMessage, showError } from "./form.ts";
 import type {
   Batch,
@@ -233,6 +234,11 @@ export class TableTabs {
           } catch (error) {
             showError(error);
           }
+          break;
+        case "export":
+          await exportTable(this.#sidecar, this.#connections, connection, path, message).catch(
+            showError,
+          );
           break;
         case "pending":
           panel.title = `${message.count > 0 ? "● " : ""}${path.at(-1) ?? ""}`;

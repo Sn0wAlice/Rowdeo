@@ -15,6 +15,7 @@ document.body.innerHTML = `
   <span class="status" role="status"></span>
   <span class="actions">
     <button class="copy-as quiet" title="Copy the selected cells in another format (${keys("⇧⌘C", "Ctrl+Shift+C")})">${icon("copy")} Copy As…</button>
+    <button class="export quiet" title="Write these rows to a file">${icon("export")} Export…</button>
     <button class="more" hidden>Continue</button>
     <button class="stop secondary" hidden>Cancel</button>
   </span>
@@ -30,6 +31,7 @@ const more = find(".more");
 const stop = find(".stop");
 const errorBox = find(".message");
 const copy = find<HTMLButtonElement>(".copy-as");
+const exportButton = find<HTMLButtonElement>(".export");
 const viewer = createViewer(find("main"), {
   onSelect: () => {
     showStatus();
@@ -50,6 +52,8 @@ let maxRows = 0;
 /** Rows loaded, all statements together, and how many before asking to continue. */
 let loaded = 0;
 let limit = 0;
+/** What an export still has to send: another query may replace the rows meanwhile. */
+let exporting: string[] | undefined;
 let startedAt = 0;
 let elapsed = 0;
 
@@ -110,6 +114,8 @@ function showStatus(): void {
   const time = duration(elapsed);
   copy.hidden = !rows?.count;
   copy.disabled = !viewer.area();
+  exportButton.hidden = !rows?.count;
+  exportButton.disabled = exporting !== undefined;
   const selection = viewer.describe();
   document.body.classList.toggle("working", state === "running");
   if (state === "done" && rows?.count) {
@@ -188,6 +194,13 @@ window.addEventListener("message", ({ data }: MessageEvent<ToResults>) => {
     case "copyAs":
       copyAs();
       break;
+    case "exportNext":
+      vscode.postMessage({ type: "exportRows", rows: exporting?.shift() ?? null });
+      break;
+    case "exportEnd":
+      exporting = undefined;
+      showStatus();
+      break;
     case "opened":
       next();
       break;
@@ -225,6 +238,14 @@ window.addEventListener("message", ({ data }: MessageEvent<ToResults>) => {
 });
 
 copy.addEventListener("click", copyAs);
+exportButton.addEventListener("click", () => {
+  const rows = statements[shown];
+  if (rows) {
+    exporting = rows.json();
+    showStatus();
+    vscode.postMessage({ type: "export", columns: rows.columns, count: rows.count });
+  }
+});
 more.addEventListener("click", () => {
   limit = loaded + maxRows;
   startedAt = performance.now() - elapsed;

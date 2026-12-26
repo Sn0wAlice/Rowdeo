@@ -7,8 +7,11 @@ use crate::{edit, error, introspect, products::Flavor, qualified};
 
 pub fn kind(type_name: &str) -> Kind {
     match type_name {
-        "int2" | "int4" | "int8" | "float4" | "float8" | "numeric" | "oid" => Kind::Number,
+        "int2" | "int4" | "int8" | "numeric" | "oid" => Kind::Number,
+        "float4" | "float8" => Kind::Float,
         "bool" => Kind::Boolean,
+        "date" => Kind::Date,
+        "timestamp" | "timestamptz" => Kind::Timestamp,
         _ => Kind::Text,
     }
 }
@@ -16,13 +19,7 @@ pub fn kind(type_name: &str) -> Kind {
 pub fn literal(type_name: &str, value: &Cell) -> String {
     match value {
         // Without quotes, 0.1 is a `numeric`, which no `float4` is equal to.
-        Some(text)
-            if kind(type_name) == Kind::Number
-                && !type_name.starts_with("float")
-                && is_plain_number(text) =>
-        {
-            text.clone()
-        }
+        Some(text) if kind(type_name) == Kind::Number && is_plain_number(text) => text.clone(),
         value => edit::literal(value),
     }
 }

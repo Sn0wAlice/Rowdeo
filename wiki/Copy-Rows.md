@@ -55,4 +55,4 @@ Copying takes what you see, your changes included. **Copy As…** takes new rows
 
 ### Size
 
-The clipboard takes up to 20 million characters. Beyond that, Rowdeo asks you to select less.
+The clipboard takes up to 20 million characters. Beyond that, Rowdeo asks you to select less: [export the rows](Export-Rows) to a file instead.

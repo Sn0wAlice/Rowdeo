@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import { Completion } from "./completion.ts";
 import { addressOf, Connections } from "./connections.ts";
 import { askSelection } from "./copy.ts";
+import { exportQuery, exportTable } from "./export.ts";
 import { openConnectionForm, showError } from "./form.ts";
 import { driverIcon, writableBadge } from "./icons.ts";
 import type { Connection } from "./messages.ts";
@@ -109,17 +110,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     return picked?.connection;
   };
 
-  const runQuery = async (): Promise<void> => {
+  /** The selection of the SQL file, or all of it, and where it runs. */
+  const queryToRun = async (): Promise<[Connection, string, vscode.TextDocument] | undefined> => {
     const editor = vscode.window.activeTextEditor;
     if (!editor) {
-      return;
+      return undefined;
     }
     const { document, selection } = editor;
     const sql = document.getText(selection.isEmpty ? undefined : selection);
     const connection = connectionOf(document.uri) ?? (await selectConnection(document.uri));
-    if (connection) {
-      await results.run(connection, sql);
-    }
+    return connection && [connection, sql, document];
   };
 
   /** Without a connection, the first run asks for one. */
@@ -188,7 +188,19 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     connections.onDidChange(showStatus),
     vscode.window.registerWebviewViewProvider("rowdeo.welcome", welcomeView(extensionUri)),
     connections.onDidChange(showWelcome),
-    command("runQuery", runQuery),
+    command("runQuery", async () => {
+      const query = await queryToRun();
+      return query && results.run(query[0], query[1]);
+    }),
+    command("exportQuery", async () => {
+      const query = await queryToRun();
+      return query && exportQuery(started, connections, ...query);
+    }),
+    command("exportTable", (element?: Element) =>
+      element?.type === "node"
+        ? exportTable(started, connections, element.connection, element.path)
+        : undefined,
+    ),
     command("selectConnection", async () => {
       const uri = vscode.window.activeTextEditor?.document.uri;
       return uri && selectConnection(uri);

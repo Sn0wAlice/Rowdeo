@@ -15,7 +15,10 @@ fn name(type_name: &str) -> &str {
 pub fn kind(type_name: &str) -> Kind {
     let name = name(type_name);
     match name.trim_end_matches(|c: char| c.is_ascii_digit()) {
-        "Int" | "UInt" | "Float" | "BFloat" | "Decimal" => Kind::Number,
+        "Int" | "UInt" | "Decimal" => Kind::Number,
+        "Float" | "BFloat" => Kind::Float,
+        "Date" => Kind::Date,
+        "DateTime" => Kind::Timestamp,
         "Bool" => Kind::Boolean,
         _ => Kind::Text,
     }

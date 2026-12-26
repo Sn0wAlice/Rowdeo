@@ -11,8 +11,12 @@ fn name(type_name: &str) -> &str {
 
 pub fn kind(type_name: &str) -> Kind {
     match name(type_name) {
-        "tinyint" | "smallint" | "mediumint" | "int" | "bigint" | "decimal" | "float"
-        | "double" | "year" => Kind::Number,
+        "tinyint" | "smallint" | "mediumint" | "int" | "bigint" | "decimal" | "year" => {
+            Kind::Number
+        }
+        "float" | "double" => Kind::Float,
+        "date" => Kind::Date,
+        "datetime" | "timestamp" => Kind::Timestamp,
         _ => Kind::Text,
     }
 }
@@ -22,7 +26,7 @@ pub fn literal(type_name: &str, cell: &Cell) -> Result<String> {
         return Ok(value::literal(cell));
     };
     Ok(match name(type_name) {
-        _ if kind(type_name) == Kind::Number && is_plain_number(text) => text.clone(),
+        _ if kind(type_name).is_number() && is_plain_number(text) => text.clone(),
         // The grid shows them in base 16 and 2.
         "bit" => format!("CAST(CONV({}, 2, 10) AS UNSIGNED)", value::literal(cell)),
         "blob" | "binary" | "varbinary" | "geometry" | "vector" => {

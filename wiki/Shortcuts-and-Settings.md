@@ -41,7 +41,7 @@ In a table tab, `Cmd+Z` or `Ctrl+Z` undoes a change, and with `Shift` does it ag
 
 ## Commands
 
-From the command palette: **Rowdeo: Add Connection**, **New Query**, **Refresh** and **Cancel Query**. In a SQL file, also **Run Query** and **Select Connection for This File**.
+From the command palette: **Rowdeo: Add Connection**, **New Query**, **Refresh** and **Cancel Query**. In a SQL file, also **Run Query**, [**Export Query to File…**](Export-Rows) and **Select Connection for This File**.
 
 ## Settings
 

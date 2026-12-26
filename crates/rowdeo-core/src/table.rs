@@ -9,9 +9,14 @@ pub struct TableQuery {
     /// What the user typed after WHERE: their own SQL, run with their own rights.
     pub filter: String,
     pub sort: Option<Sort>,
+    /// `ALL_ROWS` for no limit.
     pub limit: u32,
     pub offset: u64,
 }
+
+/// Reads the whole table in one go, for an export: only the columns of the table, in the order the
+/// server likes unless `sort` asks for one.
+pub const ALL_ROWS: u32 = 0;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -35,12 +40,15 @@ impl TableQuery {
             let direction = if sort.descending { "DESC" } else { "ASC" };
             format!("{} {direction}", quote(&sort.column))
         });
-        let key = (!key.is_empty()).then(|| key.to_owned());
+        let is_page = self.limit != ALL_ROWS;
+        let key = (is_page && !key.is_empty()).then(|| key.to_owned());
         let order: Vec<_> = sort.into_iter().chain(key).collect();
         if !order.is_empty() {
             sql.push_str(&format!(" ORDER BY {}", order.join(", ")));
         }
-        sql.push_str(&format!(" LIMIT {} OFFSET {}", self.limit, self.offset));
+        if is_page {
+            sql.push_str(&format!(" LIMIT {} OFFSET {}", self.limit, self.offset));
+        }
         sql
     }
 }
@@ -113,6 +121,11 @@ mod tests {
         assert_eq!(
             query.select("t", "id", quote),
             "SELECT * FROM t WHERE (a = 1 -- note\n) ORDER BY <a> DESC, id LIMIT 10 OFFSET 0"
+        );
+        query.limit = ALL_ROWS;
+        assert_eq!(
+            query.select("t", "id", quote),
+            "SELECT * FROM t WHERE (a = 1 -- note\n) ORDER BY <a> DESC"
         );
     }
 }

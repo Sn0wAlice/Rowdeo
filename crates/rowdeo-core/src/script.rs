@@ -13,9 +13,21 @@ const ROWS_PER_INSERT: usize = 500;
 /// What a type holds, for the formats that tell numbers from texts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
+    /// Whole or decimal, exact.
     Number,
+    Float,
     Boolean,
+    /// Written `2024-02-29`.
+    Date,
+    /// Written `2024-02-29 12:34:56.123456`, with `+02` at the end when it has a time zone.
+    Timestamp,
     Text,
+}
+
+impl Kind {
+    pub fn is_number(self) -> bool {
+        matches!(self, Self::Number | Self::Float)
+    }
 }
 
 /// What writing the rows of a table as SQL needs to know of it.
@@ -60,7 +72,7 @@ impl Target {
     fn literal(&self, driver: &dyn Driver, column: &Column, cell: &Cell) -> Result<String> {
         if cell.is_some() && self.ambiguous.contains(&column.name) {
             return Err(Error::Unsupported(format!(
-                "Column \"{}\": its text does not say exactly what it holds. Select the others.",
+                "Column \"{}\": its text does not say exactly what it holds. Leave this column out.",
                 column.name
             )));
         }

@@ -12,8 +12,8 @@ mod value;
 use std::{sync::Arc, time::Duration};
 
 use rowdeo_core::{
-    Address, Applied, Capabilities, Cell, Change, ConnectConfig, Driver, Editing, Error, Execution,
-    Exploration, ExploreQuery, Kind, Node, Product, Result, Session, TableQuery, Target,
+    ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Driver, Editing, Error,
+    Execution, Exploration, ExploreQuery, Kind, Node, Product, Result, Session, TableQuery, Target,
     async_trait,
 };
 use rusqlite::types::Value;
@@ -181,7 +181,9 @@ impl Session for SqliteSession {
         let table = introspect::table(&mut *connection, table_name(&query.path)?).await?;
         let key: Vec<_> = table.key.iter().map(|name| table.column(name)).collect();
         let mut statement = query.select(&table.name, &key.join(", "), |name| table.column(name));
-        if let Some(rowid) = table.rowid {
+        if let Some(rowid) = table.rowid
+            && query.limit != ALL_ROWS
+        {
             statement = statement.replacen('*', &format!("{rowid}, *"), 1);
         }
         Ok((connection, statement))
