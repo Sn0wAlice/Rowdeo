@@ -1,0 +1,158 @@
+import { randomUUID } from "node:crypto";
+import * as vscode from "vscode";
+import type { Connections } from "./connections.ts";
+import { errorMessage } from "./form.ts";
+import type { Column, Connection, FromResults, ToResults } from "./messages.ts";
+import { SidecarError, type Sidecar } from "./sidecar.ts";
+import { webviewHtml, webviewRoot } from "./webview.ts";
+
+/** Upper bound of a batch; the sidecar also bounds its size. */
+const BATCH_ROWS = 5000;
+
+interface Batch {
+  statement: number;
+  columns: Column[] | null;
+  rows: (string | null)[][];
+  affected: number | null;
+  statementDone: boolean;
+  done: boolean;
+}
+
+interface Run {
+  queryId: string;
+  /** The sidecar knows the query: there is something to cancel. */
+  sent: boolean;
+}
+
+/** The results view of the bottom panel: one run at a time. */
+export class ResultsView implements vscode.WebviewViewProvider {
+  static readonly id = "rowdeo.results";
+
+  readonly #extensionUri: vscode.Uri;
+  readonly #sidecar: Sidecar;
+  readonly #connections: Connections;
+  #view: vscode.WebviewView | undefined;
+  #ready = Promise.withResolvers<undefined>();
+  #run: Run | undefined;
+
+  constructor(extensionUri: vscode.Uri, sidecar: Sidecar, connections: Connections) {
+    this.#extensionUri = extensionUri;
+    this.#sidecar = sidecar;
+    this.#connections = connections;
+  }
+
+  resolveWebviewView(view: vscode.WebviewView): void {
+    const root = webviewRoot(this.#extensionUri);
+    this.#view = view;
+    view.webview.options = { enableScripts: true, localResourceRoots: [root] };
+    view.webview.onDidReceiveMessage(async (message: FromResults) => {
+      if (message.type === "ready") {
+        this.#ready.resolve(undefined);
+      } else if (message.type === "fetch") {
+        await this.#fetch();
+      } else {
+        await this.cancel();
+      }
+    });
+    view.onDidDispose(() => {
+      this.#view = undefined;
+      this.#ready = Promise.withResolvers();
+      void this.cancel();
+    });
+    view.webview.html = webviewHtml(view.webview, root, "grid");
+  }
+
+  async run(connection: Connection, sql: string): Promise<void> {
+    if (this.#run) {
+      const stop = "Cancel It and Run";
+      const question = "Rowdeo is still running a query.";
+      if ((await vscode.window.showWarningMessage(question, stop)) !== stop) {
+        return;
+      }
+      await this.cancel();
+    }
+    const run: Run = { queryId: randomUUID(), sent: false };
+    this.#run = run;
+    if (this.#view) {
+      this.#view.show(true);
+    } else {
+      await vscode.commands.executeCommand(`${ResultsView.id}.focus`, { preserveFocus: true });
+    }
+    await this.#ready.promise;
+    this.#post({
+      type: "start",
+      connection: connection.name,
+      readOnly: connection.readOnly,
+      maxRows: vscode.workspace.getConfiguration("rowdeo").get("results.maxRows", 1_000_000),
+    });
+    try {
+      const sessionId = await this.#connections.session(connection.id);
+      if (this.#run !== run) {
+        return;
+      }
+      run.sent = true;
+      await this.#sidecar.request("query", { sessionId, queryId: run.queryId, sql });
+      if (this.#run === run) {
+        // From here the webview asks for each batch, when it has room for it.
+        this.#post({ type: "opened" });
+      }
+    } catch (error) {
+      this.#fail(run, error);
+    }
+  }
+
+  async cancel(): Promise<void> {
+    const run = this.#run;
+    if (!run) {
+      return;
+    }
+    this.#run = undefined;
+    this.#post({ type: "cancelled" });
+    if (run.sent) {
+      try {
+        await this.#sidecar.request("cancel", { queryId: run.queryId });
+      } catch (error) {
+        void vscode.window.showErrorMessage(
+          `Rowdeo could not cancel the query: ${errorMessage(error)}`,
+        );
+      }
+    }
+  }
+
+  async #fetch(): Promise<void> {
+    const run = this.#run;
+    if (!run) {
+      return;
+    }
+    try {
+      const batch = await this.#sidecar.request<Batch>("fetch", {
+        queryId: run.queryId,
+        maxRows: BATCH_ROWS,
+      });
+      if (this.#run !== run) {
+        return;
+      }
+      if (batch.done) {
+        this.#run = undefined;
+      }
+      const rows = JSON.stringify(batch.rows);
+      this.#post({ type: "batch", ...batch, rows, count: batch.rows.length });
+    } catch (error) {
+      this.#fail(run, error);
+    }
+  }
+
+  #fail(run: Run, error: unknown): void {
+    if (this.#run !== run) {
+      return;
+    }
+    this.#run = undefined;
+    // The connection was closed or edited meanwhile.
+    const cancelled = error instanceof SidecarError && error.kind === "cancelled";
+    this.#post(cancelled ? { type: "cancelled" } : { type: "error", message: errorMessage(error) });
+  }
+
+  #post(message: ToResults): void {
+    void this.#view?.webview.postMessage(message);
+  }
+}

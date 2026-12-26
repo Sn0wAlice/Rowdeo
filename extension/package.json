@@ -24,13 +24,16 @@
     "virtualWorkspaces": true
   },
   "scripts": {
-    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node22 --external:vscode --sourcemap --outfile=dist/extension.js",
-    "typecheck": "tsc",
+    "build": "npm run build:webview && npm run build:extension -- --define:DEV=false --minify",
+    "typecheck": "tsc && tsc -p webview",
     "lint": "eslint --max-warnings 0 .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "node --test \"test/**/*.test.ts\"",
-    "check": "npm run typecheck && npm run lint && npm run format:check && npm test && npm run build"
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm test && npm run build",
+    "build:dev": "cargo build -p rowdeo-sidecar && npm run build:webview && npm run build:extension -- --define:DEV=true --sourcemap",
+    "build:extension": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node22 --external:vscode --outfile=dist/extension.js",
+    "build:webview": "esbuild webview/form.ts webview/form.css webview/grid.ts webview/grid.css --bundle --format=iife --target=chrome140 --minify --outdir=dist/webview"
   },
   "devDependencies": {
     "@types/node": "22.20.8",
@@ -40,5 +43,211 @@
     "prettier": "3.10.3",
     "typescript": "6.0.3",
     "typescript-eslint": "8.77.0"
+  },
+  "activationEvents": [
+    "onLanguage:sql"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "rowdeo.runQuery",
+        "title": "Run Query",
+        "category": "Rowdeo",
+        "icon": "$(play)"
+      },
+      {
+        "command": "rowdeo.cancelQuery",
+        "title": "Cancel Query",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.selectConnection",
+        "title": "Select Connection for This File",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.addConnection",
+        "title": "Add Connection",
+        "category": "Rowdeo",
+        "icon": "$(add)"
+      },
+      {
+        "command": "rowdeo.editConnection",
+        "title": "Edit Connection",
+        "category": "Rowdeo",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "rowdeo.testConnection",
+        "title": "Test Connection",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.deleteConnection",
+        "title": "Delete Connection",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.disconnect",
+        "title": "Disconnect",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.newQuery",
+        "title": "New Query",
+        "category": "Rowdeo",
+        "icon": "$(new-file)"
+      },
+      {
+        "command": "rowdeo.refresh",
+        "title": "Refresh",
+        "category": "Rowdeo",
+        "icon": "$(refresh)"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "rowdeo",
+          "title": "Rowdeo",
+          "icon": "media/rowdeo.svg"
+        }
+      ],
+      "panel": [
+        {
+          "id": "rowdeo-results",
+          "title": "Rowdeo Results",
+          "icon": "media/rowdeo.svg"
+        }
+      ]
+    },
+    "views": {
+      "rowdeo": [
+        {
+          "id": "rowdeo.connections",
+          "name": "Connections"
+        }
+      ],
+      "rowdeo-results": [
+        {
+          "id": "rowdeo.results",
+          "name": "Results",
+          "type": "webview"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "rowdeo.connections",
+        "contents": "Connect to a database to browse and query it.\n[Add Connection](command:rowdeo.addConnection)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "rowdeo.addConnection",
+          "when": "view == rowdeo.connections",
+          "group": "navigation@1"
+        },
+        {
+          "command": "rowdeo.refresh",
+          "when": "view == rowdeo.connections",
+          "group": "navigation@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "rowdeo.newQuery",
+          "when": "view == rowdeo.connections && viewItem =~ /^connection:/",
+          "group": "inline@1"
+        },
+        {
+          "command": "rowdeo.newQuery",
+          "when": "view == rowdeo.connections && viewItem =~ /^connection:/",
+          "group": "1_query@1"
+        },
+        {
+          "command": "rowdeo.testConnection",
+          "when": "view == rowdeo.connections && viewItem =~ /^connection:/",
+          "group": "2_connection@1"
+        },
+        {
+          "command": "rowdeo.editConnection",
+          "when": "view == rowdeo.connections && viewItem =~ /^connection:/",
+          "group": "2_connection@2"
+        },
+        {
+          "command": "rowdeo.disconnect",
+          "when": "view == rowdeo.connections && viewItem == connection:on",
+          "group": "2_connection@3"
+        },
+        {
+          "command": "rowdeo.deleteConnection",
+          "when": "view == rowdeo.connections && viewItem =~ /^connection:/",
+          "group": "3_delete@1"
+        },
+        {
+          "command": "rowdeo.refresh",
+          "when": "view == rowdeo.connections && viewItem =~ /^(connection:on|database|schema|table|view|materializedView)$/",
+          "group": "4_refresh@1"
+        }
+      ],
+      "editor/title/run": [
+        {
+          "command": "rowdeo.runQuery",
+          "when": "editorLangId == sql",
+          "group": "navigation@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "rowdeo.runQuery",
+          "when": "editorLangId == sql"
+        },
+        {
+          "command": "rowdeo.selectConnection",
+          "when": "editorLangId == sql"
+        },
+        {
+          "command": "rowdeo.editConnection",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.testConnection",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.deleteConnection",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.disconnect",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.newQuery",
+          "when": "false"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "rowdeo.runQuery",
+        "key": "ctrl+alt+enter",
+        "mac": "cmd+alt+enter",
+        "when": "editorTextFocus && editorLangId == sql"
+      }
+    ],
+    "configuration": {
+      "title": "Rowdeo",
+      "properties": {
+        "rowdeo.results.maxRows": {
+          "type": "integer",
+          "default": 1000000,
+          "minimum": 1000,
+          "description": "Rows loaded before the results view stops and asks whether to continue."
+        }
+      }
+    }
   }
 }

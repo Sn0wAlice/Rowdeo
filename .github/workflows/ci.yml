@@ -41,5 +41,10 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: extension/package-lock.json
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # The tests run the real sidecar against the real databases.
+      - run: cargo build -p rowdeo-sidecar --locked
+      - run: docker compose up -d --wait
+        working-directory: .
       - run: npm ci
       - run: npm run check

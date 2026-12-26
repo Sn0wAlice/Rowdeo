@@ -1,5 +1,208 @@
 import * as vscode from "vscode";
+import { Connections } from "./connections.ts";
+import { errorMessage, openConnectionForm } from "./form.ts";
+import { driverIcon, writableBadge } from "./icons.ts";
+import type { Connection } from "./messages.ts";
+import { ResultsView } from "./results.ts";
+import { Sidecar } from "./sidecar.ts";
+import { ConnectionTree, type Element } from "./tree.ts";
 
-export function activate(context: vscode.ExtensionContext): void {
-  context.subscriptions.push(vscode.window.createOutputChannel("Rowdeo", { log: true }));
+/** True in `npm run build:dev` only; the code it guards is left out of the published bundle. */
+declare const DEV: boolean;
+
+let sidecar: Sidecar | undefined;
+
+export async function activate(context: vscode.ExtensionContext): Promise<void> {
+  const { extensionUri, subscriptions, workspaceState } = context;
+  const log = vscode.window.createOutputChannel("Rowdeo", { log: true });
+  const binary = process.platform === "win32" ? "rowdeo-sidecar.exe" : "rowdeo-sidecar";
+  const started = new Sidecar({
+    path: vscode.Uri.joinPath(extensionUri, ...(DEV ? ["..", "target", "debug"] : ["bin"]), binary)
+      .fsPath,
+    log: (text) => {
+      log.warn(text.trimEnd());
+    },
+    onCrash: () => {
+      log.error("The database process stopped unexpectedly");
+      connections.forgetSessions();
+      void vscode.window.showWarningMessage(
+        "Rowdeo's database process stopped. It restarts with your next action.",
+      );
+    },
+  });
+  sidecar = started;
+  const connections = new Connections(started, context.globalState, context.secrets);
+  if (DEV && connections.list().length === 0) {
+    await saveTestConnections(connections);
+  }
+  const tree = new ConnectionTree(extensionUri, started, connections);
+  const results = new ResultsView(extensionUri, started, connections);
+  const status = vscode.window.createStatusBarItem(
+    "rowdeo.connection",
+    vscode.StatusBarAlignment.Right,
+    100,
+  );
+  status.name = "Rowdeo Connection";
+  status.command = "rowdeo.selectConnection";
+
+  // Which connection each SQL file runs on.
+  const fileKey = (uri: vscode.Uri): string => `connection:${uri.toString()}`;
+  const connectionOf = (uri: vscode.Uri): Connection | undefined =>
+    connections.get(workspaceState.get(fileKey(uri), ""));
+
+  const showStatus = (): void => {
+    const document = vscode.window.activeTextEditor?.document;
+    if (document?.languageId !== "sql") {
+      status.hide();
+      return;
+    }
+    const connection = connectionOf(document.uri);
+    const writable = connection?.readOnly === false;
+    status.text = connection
+      ? `$(${writable ? "unlock" : "server"}) ${connection.name}${writable ? " (read-write)" : ""}`
+      : "$(server) Select a connection";
+    status.tooltip = "Rowdeo: connection this file runs on";
+    status.backgroundColor = writable
+      ? new vscode.ThemeColor("statusBarItem.warningBackground")
+      : undefined;
+    status.show();
+  };
+
+  const selectConnection = async (uri: vscode.Uri): Promise<Connection | undefined> => {
+    const list = connections.list();
+    if (list.length === 0) {
+      openConnectionForm(extensionUri, connections);
+      return undefined;
+    }
+    const picked = await vscode.window.showQuickPick(
+      list.map((connection) => ({
+        label: connection.name,
+        iconPath: driverIcon(extensionUri, connection.driver),
+        description: connection.readOnly ? "read-only" : "read-write",
+        detail: `${connection.user}@${connection.host}:${String(connection.port)}`,
+        connection,
+      })),
+      { title: "Run this file on" },
+    );
+    if (picked) {
+      await workspaceState.update(fileKey(uri), picked.connection.id);
+      showStatus();
+    }
+    return picked?.connection;
+  };
+
+  const runQuery = async (): Promise<void> => {
+    const editor = vscode.window.activeTextEditor;
+    if (!editor) {
+      return;
+    }
+    const { document, selection } = editor;
+    const sql = document.getText(selection.isEmpty ? undefined : selection);
+    const connection = connectionOf(document.uri) ?? (await selectConnection(document.uri));
+    if (connection) {
+      await results.run(connection, sql);
+    }
+  };
+
+  const newQuery = async (connection: Connection): Promise<void> => {
+    const document = await vscode.workspace.openTextDocument({ language: "sql" });
+    await workspaceState.update(fileKey(document.uri), connection.id);
+    await vscode.window.showTextDocument(document);
+    showStatus();
+  };
+
+  const testConnection = async (connection: Connection): Promise<void> => {
+    const version = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `Testing ${connection.name}…` },
+      () => connections.test(connection, "", connection.id),
+    );
+    void vscode.window.showInformationMessage(`${connection.name}: connected to ${version}`);
+  };
+
+  const deleteConnection = async (connection: Connection): Promise<void> => {
+    const answer = await vscode.window.showWarningMessage(
+      `Delete the connection "${connection.name}"?`,
+      { modal: true, detail: "Its saved password is deleted too. The database is not touched." },
+      "Delete",
+    );
+    if (answer === "Delete") {
+      await connections.remove(connection.id);
+    }
+  };
+
+  const command = <T extends unknown[]>(
+    name: string,
+    action: (...args: T) => Promise<unknown> | undefined,
+  ): vscode.Disposable =>
+    vscode.commands.registerCommand(`rowdeo.${name}`, async (...args: T) => {
+      try {
+        await action(...args);
+      } catch (error) {
+        void vscode.window.showErrorMessage(`Rowdeo: ${errorMessage(error)}`);
+      }
+    });
+  const onConnection = (
+    name: string,
+    action: (connection: Connection) => Promise<void> | undefined,
+  ): vscode.Disposable =>
+    command(name, (element?: Element) =>
+      element?.type === "connection" ? action(element.connection) : undefined,
+    );
+
+  subscriptions.push(
+    log,
+    status,
+    vscode.window.createTreeView("rowdeo.connections", { treeDataProvider: tree }),
+    vscode.window.registerWebviewViewProvider(ResultsView.id, results, {
+      webviewOptions: { retainContextWhenHidden: true },
+    }),
+    vscode.window.registerFileDecorationProvider(writableBadge),
+    vscode.window.onDidChangeActiveTextEditor(showStatus),
+    vscode.workspace.onDidOpenTextDocument(showStatus),
+    connections.onDidChange(showStatus),
+    command("runQuery", runQuery),
+    command("selectConnection", async () => {
+      const uri = vscode.window.activeTextEditor?.document.uri;
+      return uri && selectConnection(uri);
+    }),
+    command("cancelQuery", () => results.cancel()),
+    command("addConnection", () => {
+      openConnectionForm(extensionUri, connections);
+      return undefined;
+    }),
+    command("refresh", (element?: Element) => {
+      tree.refresh(element);
+      return undefined;
+    }),
+    onConnection("editConnection", (connection) => {
+      openConnectionForm(extensionUri, connections, connection);
+      return undefined;
+    }),
+    onConnection("newQuery", newQuery),
+    onConnection("testConnection", testConnection),
+    onConnection("deleteConnection", deleteConnection),
+    onConnection("disconnect", (connection) => connections.disconnect(connection.id)),
+  );
+  showStatus();
+}
+
+export async function deactivate(): Promise<void> {
+  await sidecar?.stop();
+}
+
+/** The databases of docker-compose.yml. */
+async function saveTestConnections(connections: Connections): Promise<void> {
+  const common = {
+    driver: "postgres",
+    host: "127.0.0.1",
+    port: 55432,
+    user: "rowdeo",
+    database: "rowdeo",
+    tls: "disable",
+  } as const;
+  await connections.save({ ...common, name: "Docker PostgreSQL", readOnly: true }, "rowdeo_dev");
+  await connections.save(
+    { ...common, name: "Docker PostgreSQL (writable)", readOnly: false },
+    "rowdeo_dev",
+  );
 }

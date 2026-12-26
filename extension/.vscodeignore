@@ -1,3 +1,7 @@
 **
-!dist/extension.js
+!dist/**
+!media/**
+!bin/**
 !package.json
+**/*.map
+media/**/*.md

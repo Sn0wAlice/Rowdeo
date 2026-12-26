@@ -1,0 +1,101 @@
+body {
+  color: var(--vscode-foreground);
+  font: var(--vscode-font-size) var(--vscode-font-family);
+}
+form {
+  max-width: 520px;
+  margin: 24px auto;
+  display: grid;
+  gap: 14px;
+}
+h1 {
+  margin: 0 0 4px;
+  font-size: 1.6em;
+  font-weight: 600;
+}
+p {
+  margin: 0;
+}
+label {
+  flex: 1;
+  display: grid;
+  gap: 4px;
+}
+.row {
+  display: flex;
+  gap: 12px;
+}
+.port {
+  flex: 0 0 110px;
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+input:not([type="checkbox"]),
+select {
+  box-sizing: border-box;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, var(--vscode-widget-border, transparent));
+  border-radius: 2px;
+  font: inherit;
+}
+input::placeholder {
+  color: var(--vscode-input-placeholderForeground);
+}
+:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+.hint {
+  margin-top: -8px;
+  color: var(--vscode-descriptionForeground);
+}
+.warning {
+  padding: 8px 10px;
+  border-left: 3px solid var(--vscode-editorWarning-foreground);
+  background: var(--vscode-inputValidation-warningBackground);
+}
+.warning[hidden] {
+  display: none;
+}
+.buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+button {
+  padding: 6px 14px;
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  border: 0;
+  border-radius: 2px;
+  font: inherit;
+  cursor: pointer;
+}
+button:hover {
+  background: var(--vscode-button-hoverBackground);
+}
+button.secondary {
+  color: var(--vscode-button-secondaryForeground);
+  background: var(--vscode-button-secondaryBackground);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.result {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ok {
+  color: var(--vscode-testing-iconPassed);
+}
+.failed {
+  color: var(--vscode-errorForeground);
+}
