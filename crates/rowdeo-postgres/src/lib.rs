@@ -7,7 +7,7 @@ use std::{collections::HashMap, error::Error as _, sync::Arc, time::Duration};
 
 use rowdeo_core::{
     Capabilities, ConnectConfig, Dialect, Driver, Error, Execution, Node, READ_ONLY_REFUSAL,
-    Result, Session, Tls, async_trait, tls_config,
+    Result, Session, TableQuery, Tls, async_trait, tls_config,
 };
 use tokio::{sync::Mutex, task::JoinHandle, time::timeout};
 use tokio_postgres::{CancelToken, Client, Config, NoTls, config::SslMode};
@@ -116,6 +116,32 @@ impl Session for PostgresSession {
             self.connector.clone(),
         )))
     }
+
+    async fn open_table(&self, query: &TableQuery) -> Result<(Box<dyn Execution>, String)> {
+        let [database, schema, relation] = &*query.path else {
+            return Err(Error::Unsupported("this is not a table".into()));
+        };
+        let browsing = self.browse(database).await?;
+        let key = introspect::primary_key(&browsing.client, schema, relation).await?;
+        let key: Vec<_> = key.iter().map(|name| quote(name)).collect();
+        let table = format!("{}.{}", quote(schema), quote(relation));
+        let statement = query.select(&table, &key.join(", "), quote);
+        let connection = self.connector.connect(Some(database)).await?;
+        if key.is_empty() {
+            // Then only the order of the storage makes the pages follow each other. By default,
+            // a scan may start in the middle of the table, or be shared between processes.
+            let settings =
+                "SET synchronize_seqscans = off; SET max_parallel_workers_per_gather = 0";
+            let set = connection.client.batch_execute(settings).await;
+            set.map_err(error)?;
+        }
+        let execution = execution::PostgresExecution::new(connection, self.connector.clone());
+        Ok((Box::new(execution), statement))
+    }
+}
+
+fn quote(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
 }
 
 /// Opens connections with the user's settings.

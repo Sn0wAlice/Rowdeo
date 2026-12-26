@@ -1,0 +1,60 @@
+@import "./grid.css";
+
+header {
+  flex-wrap: wrap;
+  padding: 6px 12px;
+}
+form {
+  flex: 1 1 320px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+form label {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+input {
+  box-sizing: border-box;
+  height: 24px;
+  padding: 0 8px;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, var(--vscode-widget-border, transparent));
+  border-radius: 2px;
+  font: inherit;
+}
+input::placeholder {
+  color: var(--vscode-input-placeholderForeground);
+}
+.filter {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--vscode-editor-font-family), monospace;
+}
+.search {
+  flex: 0 1 200px;
+}
+footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+  padding: 0 12px;
+  border-top: 1px solid var(--vscode-panel-border);
+  font-variant-numeric: tabular-nums;
+}
+.th button {
+  padding: 0;
+  color: inherit;
+  background: none;
+  font-weight: inherit;
+}
+.th[aria-sort="ascending"] button::after {
+  content: " ↑";
+}
+.th[aria-sort="descending"] button::after {
+  content: " ↓";
+}

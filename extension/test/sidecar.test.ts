@@ -50,6 +50,25 @@ test("runs a query, line separators included", async () => {
   await assert.rejects(sidecar.request("introspect", {}), { kind: "connection" });
 });
 
+test("reads a table", async () => {
+  const { sidecar } = start();
+  const sessionId = await connect(sidecar);
+  const table = {
+    path: ["rowdeo", "shop", "orders"],
+    filter: "id < 10",
+    sort: { column: "id", descending: true },
+    limit: 1,
+    offset: 1,
+  };
+  await sidecar.request("table", { sessionId, queryId: "q", table });
+  const batch = await sidecar.request<{ rows: string[][] }>("fetch", { queryId: "q", maxRows: 9 });
+  assert.equal(batch.rows[0]?.[0], "8");
+  table.path = ["rowdeo"];
+  const notATable = sidecar.request("table", { sessionId, queryId: "r", table });
+  await assert.rejects(notATable, { kind: "unsupported" });
+  await sidecar.stop();
+});
+
 test("a crash fails the pending requests, then a new process starts", async () => {
   const { sidecar, crashes } = start();
   const sessionId = await connect(sidecar);

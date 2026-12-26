@@ -1,6 +1,7 @@
 //! Shared types, errors and the `Driver` trait. No database-specific code here.
 
 mod split;
+mod table;
 mod tls;
 
 use std::{fmt, sync::Arc};
@@ -8,6 +9,7 @@ use std::{fmt, sync::Arc};
 pub use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 pub use split::{Dialect, split_statements};
+pub use table::{Sort, TableQuery, size_text};
 pub use tls::tls_config;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -170,6 +172,8 @@ pub trait Session: Send + Sync {
     async fn introspect(&self, path: &[String]) -> Result<Vec<Node>>;
     /// Opens a dedicated server connection to run statements on.
     async fn open(&self) -> Result<Box<dyn Execution>>;
+    /// Opens a connection where the table is, with the statement that reads it.
+    async fn open_table(&self, query: &TableQuery) -> Result<(Box<dyn Execution>, String)>;
 }
 
 /// Statements running one after the other on one server connection, closed on drop.

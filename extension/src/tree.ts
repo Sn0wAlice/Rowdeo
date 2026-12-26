@@ -16,6 +16,7 @@ interface Node {
 export type Element =
   | { type: "connection"; connection: Connection }
   | { type: "node"; connection: Connection; path: string[]; node: Node }
+  | { type: "group"; label: string; children: Element[] }
   | { type: "message"; text: string; failed: boolean };
 
 const ICONS: Record<NodeKind, string> = {
@@ -25,6 +26,13 @@ const ICONS: Record<NodeKind, string> = {
   view: "eye",
   materializedView: "layers",
   column: "symbol-field",
+};
+
+/** Tables and views are shown by kind. */
+const GROUPS: Partial<Record<NodeKind, string>> = {
+  table: "Tables",
+  view: "Views",
+  materializedView: "Materialized Views",
 };
 
 export class ConnectionTree implements vscode.TreeDataProvider<Element> {
@@ -48,11 +56,17 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
   }
 
   getTreeItem(element: Element): vscode.TreeItem {
-    const { None, Collapsed } = vscode.TreeItemCollapsibleState;
+    const { None, Collapsed, Expanded } = vscode.TreeItemCollapsibleState;
     if (element.type === "message") {
       const item = new vscode.TreeItem(element.text, None);
       item.tooltip = element.text;
       item.iconPath = new vscode.ThemeIcon(element.failed ? "error" : "info");
+      return item;
+    }
+    if (element.type === "group") {
+      const { label, children } = element;
+      const item = new vscode.TreeItem(label, label === GROUPS.table ? Expanded : Collapsed);
+      item.description = String(children.length);
       return item;
     }
     if (element.type === "connection") {
@@ -76,6 +90,14 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
     if (node.detail !== null) {
       item.description = node.detail;
     }
+    if (node.kind in GROUPS) {
+      const { connection, path } = element;
+      item.command = {
+        command: "rowdeo.openTable",
+        title: "Open Table",
+        arguments: [connection, path, ICONS[node.kind]],
+      };
+    }
     return item;
   }
 
@@ -88,6 +110,9 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
     if (element.type === "message") {
       return [];
     }
+    if (element.type === "group") {
+      return element.children;
+    }
     const { connection } = element;
     const path = element.type === "node" ? element.path : [];
     try {
@@ -99,12 +124,22 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
       if (nodes.length === 0) {
         return [{ type: "message", text: "Empty", failed: false }];
       }
-      return nodes.map((node) => ({
+      const children = nodes.map((node) => ({
         type: "node" as const,
         connection,
         path: [...path, node.name],
         node,
       }));
+      if (!nodes.some(({ kind }) => kind in GROUPS)) {
+        return children;
+      }
+      return Object.entries(GROUPS)
+        .map(([kind, label]) => ({
+          type: "group" as const,
+          label,
+          children: children.filter(({ node }) => node.kind === kind),
+        }))
+        .filter((group) => group.children.length > 0);
     } catch (error) {
       return [{ type: "message", text: errorMessage(error), failed: true }];
     }

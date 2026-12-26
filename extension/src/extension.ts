@@ -5,6 +5,7 @@ import { driverIcon, writableBadge } from "./icons.ts";
 import type { Connection } from "./messages.ts";
 import { ResultsView } from "./results.ts";
 import { Sidecar } from "./sidecar.ts";
+import { TableTabs } from "./table.ts";
 import { ConnectionTree, type Element } from "./tree.ts";
 
 /** True in `npm run build:dev` only; the code it guards is left out of the published bundle. */
@@ -37,6 +38,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   }
   const tree = new ConnectionTree(extensionUri, started, connections);
   const results = new ResultsView(extensionUri, started, connections);
+  const tables = new TableTabs(extensionUri, started, connections);
   const status = vscode.window.createStatusBarItem(
     "rowdeo.connection",
     vscode.StatusBarAlignment.Right,
@@ -168,6 +170,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     command("cancelQuery", () => results.cancel()),
     command("addConnection", () => {
       openConnectionForm(extensionUri, connections);
+      return undefined;
+    }),
+    command("openTable", (connection: Connection, path: string[], icon: string) => {
+      tables.show(connection, path, icon);
       return undefined;
     }),
     command("refresh", (element?: Element) => {

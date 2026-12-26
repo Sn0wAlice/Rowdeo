@@ -14,7 +14,7 @@ use futures_util::StreamExt;
 use nativeclick::{Client, ClientOptions, NativeclickError, block::Block};
 use rowdeo_core::{
     Capabilities, ConnectConfig, Dialect, Driver, Error, Execution, Node, READ_ONLY_REFUSAL,
-    Result, Session, Tls, async_trait, tls_config,
+    Result, Session, TableQuery, Tls, async_trait, tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{net::TcpStream, sync::Mutex, time::timeout};
@@ -82,6 +82,16 @@ struct ClickHouseSession {
     browsing: Mutex<Arc<Connection>>,
 }
 
+impl ClickHouseSession {
+    async fn browse(&self) -> Result<Arc<Connection>> {
+        let mut browsing = self.browsing.lock().await;
+        if browsing.client.is_closed() {
+            *browsing = Arc::new(self.connector.connect().await?);
+        }
+        Ok(browsing.clone())
+    }
+}
+
 #[async_trait]
 impl Session for ClickHouseSession {
     fn server_version(&self) -> String {
@@ -89,13 +99,7 @@ impl Session for ClickHouseSession {
     }
 
     async fn introspect(&self, path: &[String]) -> Result<Vec<Node>> {
-        let connection = {
-            let mut browsing = self.browsing.lock().await;
-            if browsing.client.is_closed() {
-                *browsing = Arc::new(self.connector.connect().await?);
-            }
-            browsing.clone()
-        };
+        let connection = self.browse().await?;
         match path {
             [] => introspect::databases(&connection.client).await,
             [database] => introspect::tables(&connection.client, database).await,
@@ -108,6 +112,21 @@ impl Session for ClickHouseSession {
         let connection = self.connector.connect().await?;
         Ok(Box::new(execution::ClickHouseExecution::new(connection)))
     }
+
+    async fn open_table(&self, query: &TableQuery) -> Result<(Box<dyn Execution>, String)> {
+        let [database, table] = &*query.path else {
+            return Err(Error::Unsupported("this is not a table".into()));
+        };
+        let browsing = self.browse().await?;
+        let key = introspect::sorting_key(&browsing.client, database, table).await?;
+        let table = format!("{}.{}", quote(database), quote(table));
+        let statement = query.select(&table, &key, quote);
+        Ok((self.open().await?, statement))
+    }
+}
+
+fn quote(name: &str) -> String {
+    format!("`{}`", name.replace('\\', "\\\\").replace('`', "\\`"))
 }
 
 /// Opens connections with the user's settings.

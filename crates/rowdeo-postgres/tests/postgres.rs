@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Duration};
 
 use rowdeo_core::{
     Batch, Cell, Column, ConnectConfig, Driver, Error, Execution, NodeKind, READ_ONLY_REFUSAL,
-    Secret, Session, Tls,
+    Secret, Session, Sort, TableQuery, Tls,
 };
 use rowdeo_postgres::PostgresDriver;
 use tokio::{
@@ -340,4 +340,96 @@ async fn untrusted_certificates_are_refused() {
     let error = PostgresDriver.connect(secure).await.err().unwrap();
     assert!(error.to_string().contains("certificate"), "{error}");
     assert!(!accepted.await.unwrap());
+}
+
+async fn table(session: &Arc<dyn Session>, query: &TableQuery) -> Result<Vec<Vec<Cell>>, Error> {
+    let (mut execution, statement) = session.open_table(query).await?;
+    Ok(run(&mut execution, &statement).await?.1)
+}
+
+fn table_query(path: [&str; 3]) -> TableQuery {
+    TableQuery {
+        path: path.map(str::to_owned).to_vec(),
+        filter: String::new(),
+        sort: None,
+        limit: 2,
+        offset: 0,
+    }
+}
+
+fn first_cells(rows: &[Vec<Cell>]) -> Vec<&str> {
+    rows.iter().map(|row| row[0].as_deref().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn reads_tables_page_by_page() {
+    let session = connect(true).await;
+    let mut query = table_query(["rowdeo", "shop", "orders"]);
+    query.offset = 2;
+    // By primary key, though nothing asked for an order.
+    let rows = table(&session, &query).await.unwrap();
+    assert_eq!(first_cells(&rows), ["3", "4"]);
+    query.sort = Some(Sort {
+        column: "customer_id".into(),
+        descending: true,
+    });
+    query.filter = "id > 100 -- not the first ones".into();
+    let rows = table(&session, &query).await.unwrap();
+    assert_eq!(first_cells(&rows), ["399", "499"]);
+    // Another database than the one of the connection, then names to escape.
+    let other = table_query(["rowdeo_other", "public", "notes"]);
+    assert_eq!(table(&session, &other).await.unwrap().len(), 1);
+    let mut odd = table_query(["rowdeo", "Odd \"names\"", "select <b>x</b>"]);
+    odd.sort = Some(Sort {
+        column: "a \"b\" c".into(),
+        descending: false,
+    });
+    assert_eq!(table(&session, &odd).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn pages_follow_each_other_without_a_key() {
+    let session = connect(true).await;
+    // Another reader in the middle of the table: a plain scan would start from there.
+    let mut other = session.open().await.unwrap();
+    let sql = "SELECT * FROM public.million";
+    other.start(sql).await.unwrap();
+    other.next_batch(5000).await.unwrap();
+    let mut query = table_query(["rowdeo", "public", "million"]);
+    for (offset, expected) in [
+        (0, ["1", "2"]),
+        (2, ["3", "4"]),
+        (500_000, ["500001", "500002"]),
+    ] {
+        query.offset = offset;
+        let rows = table(&session, &query).await.unwrap();
+        assert_eq!(first_cells(&rows), expected);
+    }
+}
+
+#[tokio::test]
+async fn a_filter_cannot_add_a_statement() {
+    let session = connect(false).await;
+    let mut query = table_query(["rowdeo", "shop", "orders"]);
+    query.filter = "true); DELETE FROM shop.orders WHERE (true".into();
+    assert_eq!(code(table(&session, &query).await.unwrap_err()), "42601");
+    let count = value(&session, "SELECT count(*) FROM shop.orders").await;
+    assert_eq!(count.as_deref(), Some("1000"));
+}
+
+#[tokio::test]
+async fn shows_the_size_of_tables() {
+    let session = connect(true).await;
+    let path = ["rowdeo", "shop"].map(str::to_owned);
+    let nodes = session.introspect(&path).await.unwrap();
+    let detail = |name| {
+        nodes
+            .iter()
+            .find(|n| n.name == name)
+            .unwrap()
+            .detail
+            .clone()
+    };
+    assert!(detail("orders").unwrap().starts_with("1K rows, "));
+    assert_eq!(detail("customer_totals"), None);
 }

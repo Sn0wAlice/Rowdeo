@@ -12,7 +12,9 @@ use std::{
 };
 
 use futures_util::{FutureExt, future::BoxFuture, future::join_all};
-use rowdeo_core::{Canceller, ConnectConfig, Driver, Error, Execution, Session, split_statements};
+use rowdeo_core::{
+    Canceller, ConnectConfig, Driver, Error, Execution, Session, TableQuery, split_statements,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{
@@ -187,6 +189,15 @@ struct QueryParams {
     sql: String,
 }
 
+/// Like a query, on a statement written by the driver.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TableParams {
+    session_id: String,
+    query_id: String,
+    table: TableQuery,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct FetchParams {
@@ -210,6 +221,7 @@ impl Server {
             "disconnect" => rpc::params(params).and_then(|p| self.disconnect(&p)),
             "introspect" => rpc::params(params).and_then(|p| self.introspect(p)),
             "query" => rpc::params(params).and_then(|p| server.query(p)),
+            "table" => rpc::params(params).and_then(|p| server.table(p)),
             "fetch" => rpc::params(params).and_then(|p| server.fetch(p)),
             "cancel" => rpc::params(params).map(|p| self.cancel(&p)),
             _ => Err(RpcError::unknown_method(method)),
@@ -293,33 +305,57 @@ impl Server {
             return Err(RpcError::app("emptyQuery", "there is nothing to run"));
         }
         let count = statements.len();
+        let query = self.register(params.session_id, &params.query_id)?;
+        Ok(async move {
+            let opening = async { query.open(session.open().await?, statements).await };
+            let opened = query.until_cancelled(opening).await;
+            self.opened(&params.query_id, opened)?;
+            Ok(json!({ "statements": count }))
+        }
+        .boxed())
+    }
+
+    fn table(self: Arc<Self>, params: TableParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let session = self.session(&params.session_id)?.session;
+        let query = self.register(params.session_id, &params.query_id)?;
+        Ok(async move {
+            let opening = async {
+                let (execution, statement) = session.open_table(&params.table).await?;
+                query.open(execution, vec![statement]).await
+            };
+            let opened = query.until_cancelled(opening).await;
+            self.opened(&params.query_id, opened)?;
+            Ok(Value::Null)
+        }
+        .boxed())
+    }
+
+    /// From here on, the query can be cancelled.
+    fn register(&self, session_id: String, query_id: &str) -> Result<Arc<Query>, RpcError> {
         let query = Arc::new(Query {
-            session_id: params.session_id,
+            session_id,
             token: CancellationToken::new(),
             canceller: OnceLock::new(),
             run: tokio::sync::Mutex::new(Run {
                 execution: None,
-                statements,
+                statements: vec![],
                 current: 0,
                 started: false,
             }),
         });
-        {
-            let mut queries = lock(&self.queries);
-            if queries.contains_key(&params.query_id) {
-                return Err(RpcError::app("duplicateQuery", "this query id is in use"));
-            }
-            queries.insert(params.query_id.clone(), query.clone());
+        let mut queries = lock(&self.queries);
+        if queries.contains_key(query_id) {
+            return Err(RpcError::app("duplicateQuery", "this query id is in use"));
         }
-        Ok(async move {
-            let opened = query.until_cancelled(query.open(session)).await;
-            if let Err(error) = opened {
-                lock(&self.queries).remove(&params.query_id);
-                return Err(error.into());
-            }
-            Ok(json!({ "statements": count }))
+        queries.insert(query_id.to_owned(), query.clone());
+        Ok(query)
+    }
+
+    fn opened(&self, query_id: &str, result: Result<(), Error>) -> Result<(), RpcError> {
+        if result.is_err() {
+            lock(&self.queries).remove(query_id);
         }
-        .boxed())
+        Ok(result?)
     }
 
     /// One batch of the current statement, starting it if needed. The client asks for the next
@@ -367,9 +403,13 @@ impl Query {
             .unwrap_or(Err(Error::Cancelled))
     }
 
-    async fn open(&self, session: Arc<dyn Session>) -> Result<(), Error> {
+    async fn open(
+        &self,
+        execution: Box<dyn Execution>,
+        statements: Vec<String>,
+    ) -> Result<(), Error> {
         let mut run = self.run.lock().await;
-        let execution = session.open().await?;
+        run.statements = statements;
         self.canceller.set(execution.canceller()).ok();
         run.execution = Some(execution);
         Ok(())
@@ -475,6 +515,9 @@ mod tests {
         }
         async fn open(&self) -> Result<Box<dyn Execution>> {
             Ok(Box::new(self.clone()))
+        }
+        async fn open_table(&self, query: &TableQuery) -> Result<(Box<dyn Execution>, String)> {
+            Ok((self.open().await?, format!("rows {}", query.limit)))
         }
     }
 

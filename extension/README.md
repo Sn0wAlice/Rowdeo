@@ -13,6 +13,7 @@ Rowdeo is in preview.
 ## What it does
 
 - **Browse.** Databases, schemas, tables, views and columns, in a tree.
+- **Explore.** Click a table to see its rows. Filter with your own `WHERE`, sort by a column, search what is loaded; more rows load as you scroll.
 - **Query.** Run a whole `.sql` file or just the selection. Several statements give several results.
 - **Handle big results.** Rows load in batches and the grid only draws what you see. Loading pauses after a million rows; change that with `rowdeo.results.maxRows`.
 - **Stop for real.** Cancelling a query stops it on the server too.

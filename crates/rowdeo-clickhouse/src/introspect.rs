@@ -1,26 +1,65 @@
+use std::collections::HashMap;
+
 use nativeclick::{Client, QueryOptions, Value};
-use rowdeo_core::{Node, NodeKind, Result};
+use rowdeo_core::{Node, NodeKind, Result, size_text};
 
 use crate::read;
 
 pub async fn databases(client: &Client) -> Result<Vec<Node>> {
     let sql = "SELECT name, '' FROM system.databases
         WHERE lower(name) != 'information_schema' ORDER BY name";
-    nodes(client, sql, |_| (NodeKind::Database, None)).await
+    // Only what is stored here: asking every table would also ask the remote ones. An account
+    // may not be allowed to read this.
+    let sizes = "SELECT database, toString(sum(bytes_on_disk)) FROM system.parts
+        WHERE active GROUP BY database";
+    let sizes: HashMap<_, _> = text_pairs(client, sizes)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    let mut databases = nodes(client, sql, |_| (NodeKind::Database, None)).await?;
+    for node in &mut databases {
+        let bytes = sizes.get(&node.name).and_then(|bytes| bytes.parse().ok());
+        node.detail = size_text(None, bytes);
+    }
+    Ok(databases)
 }
 
 pub async fn tables(client: &Client, database: &str) -> Result<Vec<Node>> {
     let client = client.with_options(QueryOptions::new().param_string("database", database));
     // `.inner` tables hold the data of materialized views.
-    let sql = "SELECT name, engine FROM system.tables
+    let sql = "SELECT name,
+            concat(engine, ' ', ifNull(toString(total_rows), '?'), ' ',
+                ifNull(toString(total_bytes), '?'))
+        FROM system.tables
         WHERE database = {database:String} AND NOT is_temporary AND NOT startsWith(name, '.inner')
         ORDER BY name";
-    nodes(&client, sql, |engine| match &*engine {
-        "View" => (NodeKind::View, None),
-        "MaterializedView" => (NodeKind::MaterializedView, None),
-        _ => (NodeKind::Table, Some(engine)),
+    nodes(&client, sql, |text| {
+        let mut words = text.split(' ');
+        let engine = words.next().unwrap_or_default();
+        let mut number = || words.next().and_then(|word| word.parse().ok());
+        let size = size_text(number(), number());
+        match engine {
+            "View" => (NodeKind::View, None),
+            "MaterializedView" => (NodeKind::MaterializedView, size),
+            _ => (
+                NodeKind::Table,
+                Some(size.map_or(engine.to_owned(), |size| format!("{size}, {engine}"))),
+            ),
+        }
     })
     .await
+}
+
+/// The expression the table is sorted by, as SQL; empty when there is none.
+pub async fn sorting_key(client: &Client, database: &str, table: &str) -> Result<String> {
+    let options = QueryOptions::new()
+        .param_string("database", database)
+        .param_string("table", table);
+    let sql = "SELECT sorting_key, '' FROM system.tables
+        WHERE database = {database:String} AND name = {table:String}";
+    let mut keys = text_pairs(&client.with_options(options), sql).await?;
+    Ok(keys.pop().map(|(key, _)| key).unwrap_or_default())
 }
 
 pub async fn columns(client: &Client, database: &str, table: &str) -> Result<Vec<Node>> {

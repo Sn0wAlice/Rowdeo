@@ -1,0 +1,310 @@
+import type { Column } from "../src/messages.ts";
+import { visibleRows, type Row } from "./rows.ts";
+
+const ROW_HEIGHT = 22;
+/** Of the row numbers. */
+const CORNER_WIDTH = 88;
+/** Longer texts are cut in the cells; the side panel shows them whole. */
+const CELL_CHARS = 300;
+
+/** What the grid shows. */
+export interface Source {
+  readonly columns: Column[];
+  readonly count: number;
+  get(index: number): Row;
+  /** Position of the row in the whole result, when some are left out. */
+  position?(index: number): number;
+}
+
+interface Options {
+  /** Makes the headers buttons. */
+  onSort?: (column: string) => void;
+  /** The last rows are on screen. */
+  onEnd?: () => void;
+}
+
+export interface Viewer {
+  /** Replaces the columns and the rows, and goes back to the top. */
+  show(source: Source | undefined): void;
+  /** After a change of the number of rows. */
+  draw(): void;
+  /** Same columns, other rows: the widths stay. */
+  replace(source: Source): void;
+  /** Arrow next to the sorted column. */
+  sorted(column: string | undefined, descending: boolean): void;
+}
+
+export const number = new Intl.NumberFormat("en-US");
+export const plural = (count: number, noun: string): string =>
+  `${number.format(count)} ${noun}${count === 1 ? "" : "s"}`;
+export const duration = (ms: number): string =>
+  ms < 1000 ? `${ms.toFixed(0)} ms` : `${(ms / 1000).toFixed(1)} s`;
+
+export function find<T extends HTMLElement>(selector: string): T {
+  const element = document.querySelector<T>(selector);
+  if (!element) {
+    throw new Error(`no ${selector}`);
+  }
+  return element;
+}
+
+/** Database content only ever goes through `textContent`: it cannot become markup. */
+function cell(className: string, text: string): HTMLElement {
+  const element = document.createElement("div");
+  element.className = className;
+  element.textContent = text;
+  return element;
+}
+
+/** Fills `main` with a grid that only draws the visible rows, and a side panel for long values. */
+export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
+  main.innerHTML = `
+  <div class="scroller" role="grid" aria-label="Results" aria-readonly="true" tabindex="0" hidden>
+    <div class="head" role="row"></div>
+    <div class="space"><div class="rows" role="presentation"></div></div>
+  </div>
+  <aside aria-label="Value" hidden>
+    <div><strong></strong><button class="close secondary" aria-label="Close">✕</button></div>
+    <div class="value text" tabindex="0"></div>
+  </aside>`;
+  const scroller = find(".scroller");
+  const head = find(".head");
+  const space = find(".space");
+  const body = find(".rows");
+  const aside = find("aside");
+
+  let rows: Source | undefined;
+  let widths: number[] = [];
+  let selected: { row: number; column: number } | undefined;
+
+  /** Columns are sized after the first rows. */
+  function show(source: Source | undefined): void {
+    rows = source;
+    selected = undefined;
+    aside.hidden = true;
+    scroller.hidden = !rows?.columns.length;
+    head.replaceChildren();
+    if (!rows?.columns.length) {
+      return;
+    }
+    const { count, columns } = rows;
+    const sample = Array.from({ length: Math.min(count, 50) }, (_, i) => rows?.get(i) ?? []);
+    widths = columns.map(({ name, typeName }, column) => {
+      const lengths = sample.map((row) => row[column]?.length ?? 4);
+      const chars = Math.max(name.length + typeName.length + (options.onSort ? 4 : 2), ...lengths);
+      return Math.min(Math.max(chars * 7.5 + 20, 60), 360);
+    });
+    head.append(cell("th corner", "#"));
+    columns.forEach(({ name, typeName }, column) => {
+      const header = cell("th", options.onSort ? "" : name);
+      if (options.onSort) {
+        const sort = document.createElement("button");
+        sort.textContent = name;
+        sort.addEventListener("click", () => options.onSort?.(name));
+        header.append(sort);
+      }
+      header.setAttribute("role", "columnheader");
+      header.title = `${name} (${typeName})`;
+      const type = document.createElement("small");
+      type.textContent = typeName;
+      const grip = document.createElement("i");
+      grip.addEventListener("pointerdown", (event) => {
+        resize(event, column);
+      });
+      header.append(type, grip);
+      head.append(header);
+    });
+    scroller.setAttribute("aria-colcount", String(rows.columns.length));
+    scroller.scrollTo(0, 0);
+    showWidths();
+  }
+
+  function showWidths(): void {
+    const columns = widths.map((width) => `${width.toFixed(0)}px`).join(" ");
+    scroller.style.setProperty("--columns", `${String(CORNER_WIDTH)}px ${columns}`);
+  }
+
+  function resize(event: PointerEvent, column: number): void {
+    const grip = event.currentTarget as HTMLElement;
+    const from = event.clientX - (widths[column] ?? 0);
+    grip.setPointerCapture(event.pointerId);
+    grip.onpointermove = (move) => {
+      widths[column] = Math.max(40, move.clientX - from);
+      showWidths();
+    };
+    grip.onpointerup = () => {
+      grip.onpointermove = null;
+    };
+  }
+
+  // ponytail: draws every column of the visible rows; draw only the visible ones if results with
+  // hundreds of columns feel slow.
+  function drawRows(): void {
+    if (!rows?.columns.length) {
+      return;
+    }
+    const viewHeight = scroller.clientHeight - head.offsetHeight;
+    const view = visibleRows(rows.count, ROW_HEIGHT, scroller.scrollTop, viewHeight);
+    space.style.height = `${String(view.height)}px`;
+    body.style.transform = `translateY(${String(view.top)}px)`;
+    scroller.setAttribute("aria-rowcount", String(rows.count));
+    const lines: HTMLElement[] = [];
+    for (let index = view.first; index < view.last; index++) {
+      const line = cell(index % 2 ? "row odd" : "row", "");
+      line.setAttribute("role", "row");
+      line.setAttribute("aria-rowindex", String(index + 1));
+      const position = rows.position?.(index) ?? index;
+      line.append(cell("corner", number.format(position + 1)));
+      rows.get(index).forEach((value, column) => {
+        const element = cell(value === null ? "null" : "", value?.slice(0, CELL_CHARS) ?? "NULL");
+        element.setAttribute("role", "gridcell");
+        element.dataset["row"] = String(index);
+        element.dataset["column"] = String(column);
+        if (selected?.row === index && selected.column === column) {
+          element.id = "selected";
+          element.setAttribute("aria-selected", "true");
+        }
+        line.append(element);
+      });
+      lines.push(line);
+    }
+    body.replaceChildren(...lines);
+    if (view.last >= rows.count) {
+      options.onEnd?.();
+    }
+  }
+
+  let drawing = false;
+  function draw(): void {
+    if (!drawing) {
+      drawing = true;
+      requestAnimationFrame(() => {
+        drawing = false;
+        drawRows();
+      });
+    }
+  }
+
+  function select(row: number, column: number): void {
+    if (!rows?.count) {
+      return;
+    }
+    row = Math.max(0, Math.min(row, rows.count - 1));
+    column = Math.max(0, Math.min(column, rows.columns.length - 1));
+    selected = { row, column };
+    scroller.setAttribute("aria-activedescendant", "selected");
+
+    const viewHeight = scroller.clientHeight - head.offsetHeight;
+    const view = visibleRows(rows.count, ROW_HEIGHT, scroller.scrollTop, viewHeight);
+    const fitting = Math.floor(viewHeight / ROW_HEIGHT);
+    if (row < view.first || row >= view.first + fitting) {
+      const first = row < view.first ? row : row - fitting + 1;
+      const scaled = view.height < rows.count * ROW_HEIGHT;
+      scroller.scrollTop = scaled
+        ? (first / (rows.count - fitting)) * (view.height - viewHeight)
+        : first * ROW_HEIGHT;
+    }
+    const left = widths.slice(0, column).reduce((sum, width) => sum + width, 0);
+    const right = left + (widths[column] ?? 0) + CORNER_WIDTH;
+    if (left < scroller.scrollLeft) {
+      scroller.scrollLeft = left;
+    } else if (right > scroller.scrollLeft + scroller.clientWidth) {
+      scroller.scrollLeft = right - scroller.clientWidth;
+    }
+    if (!aside.hidden) {
+      showValue();
+    }
+    draw();
+  }
+
+  function selectedValue(): string | null | undefined {
+    return selected && rows?.get(selected.row)[selected.column];
+  }
+
+  function showValue(): void {
+    const value = selectedValue();
+    if (!selected || value === undefined) {
+      return;
+    }
+    find("aside strong").textContent = rows?.columns[selected.column]?.name ?? "";
+    const text = find(".value");
+    text.textContent = value ?? "NULL";
+    text.classList.toggle("null", value === null);
+    aside.hidden = false;
+  }
+
+  find(".close").addEventListener("click", () => {
+    aside.hidden = true;
+    scroller.focus();
+  });
+  scroller.addEventListener("scroll", draw);
+  new ResizeObserver(draw).observe(scroller);
+  body.addEventListener("mousedown", ({ target }) => {
+    const { row, column } = (target as HTMLElement).dataset;
+    if (row !== undefined && column !== undefined) {
+      select(Number(row), Number(column));
+    }
+  });
+  body.addEventListener("dblclick", showValue);
+  scroller.addEventListener("keydown", (event) => {
+    if (event.target !== scroller) {
+      return; // A header button.
+    }
+    const { row, column } = selected ?? { row: 0, column: 0 };
+    const page = Math.floor(scroller.clientHeight / ROW_HEIGHT) - 2;
+    const last = (rows?.count ?? 1) - 1;
+    const jump = event.metaKey || event.ctrlKey;
+    const moves: Record<string, [number, number]> = {
+      ArrowUp: [jump ? 0 : row - 1, column],
+      ArrowDown: [jump ? last : row + 1, column],
+      ArrowLeft: [row, column - 1],
+      ArrowRight: [row, column + 1],
+      PageUp: [row - page, column],
+      PageDown: [row + page, column],
+      Home: [row, 0],
+      End: [row, Infinity],
+    };
+    const move = moves[event.key];
+    if (move) {
+      event.preventDefault();
+      select(...move);
+    } else if (event.key === "Enter") {
+      showValue();
+    } else if (event.key === "Escape") {
+      aside.hidden = true;
+    }
+  });
+  document.addEventListener("copy", (event) => {
+    const value = selectedValue();
+    // Text selected by hand, in the side panel for instance, is copied as usual.
+    if (value !== undefined && getSelection()?.isCollapsed !== false) {
+      event.clipboardData?.setData("text/plain", value ?? "");
+      event.preventDefault();
+    }
+  });
+
+  return {
+    show(source) {
+      show(source);
+      draw();
+    },
+    draw,
+    replace(source) {
+      rows = source;
+      selected = undefined;
+      aside.hidden = true;
+      scroller.scrollTop = 0;
+      draw();
+    },
+    sorted(column, descending) {
+      rows?.columns.forEach(({ name }, index) => {
+        const header = head.children[index + 1];
+        if (name === column) {
+          header?.setAttribute("aria-sort", descending ? "descending" : "ascending");
+        } else {
+          header?.removeAttribute("aria-sort");
+        }
+      });
+    },
+  };
+}

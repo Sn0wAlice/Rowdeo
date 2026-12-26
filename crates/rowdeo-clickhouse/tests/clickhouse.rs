@@ -5,7 +5,7 @@ use std::{sync::Arc, time::Duration};
 use rowdeo_clickhouse::ClickHouseDriver;
 use rowdeo_core::{
     Cell, Column, ConnectConfig, Driver, Error, Execution, NodeKind, READ_ONLY_REFUSAL, Secret,
-    Session, Tls,
+    Session, Sort, TableQuery, Tls,
 };
 use tokio::time::{sleep, timeout};
 
@@ -330,4 +330,75 @@ async fn connection_errors_are_clear_and_hold_no_secret() {
     secure.tls = Tls::Verify;
     let error = ClickHouseDriver.connect(secure).await.err().unwrap();
     assert!(error.to_string().contains("TLS"), "{error}");
+}
+
+async fn table(session: &Arc<dyn Session>, query: &TableQuery) -> Result<Vec<Vec<Cell>>, Error> {
+    let (mut execution, statement) = session.open_table(query).await?;
+    Ok(run(&mut execution, &statement).await?.1)
+}
+
+fn table_query(name: &str) -> TableQuery {
+    TableQuery {
+        path: vec!["demo".into(), name.into()],
+        filter: String::new(),
+        sort: None,
+        limit: 2,
+        offset: 0,
+    }
+}
+
+fn first_cells(rows: &[Vec<Cell>]) -> Vec<&str> {
+    rows.iter().map(|row| row[0].as_deref().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn reads_tables_page_by_page() {
+    let session = connect(true).await;
+    let mut query = table_query("events");
+    query.offset = 1;
+    // By sorting key (kind, id): the first kind is "buy".
+    let rows = table(&session, &query).await.unwrap();
+    assert_eq!(first_cells(&rows), ["5", "8"]);
+    query.sort = Some(Sort {
+        column: "id".into(),
+        descending: true,
+    });
+    query.filter = "id < 100 -- the first ones".into();
+    let rows = table(&session, &query).await.unwrap();
+    assert_eq!(first_cells(&rows), ["98", "97"]);
+    let mut odd = table_query("select <b>x</b>");
+    odd.sort = Some(Sort {
+        column: "a `b` c".into(),
+        descending: false,
+    });
+    assert_eq!(table(&session, &odd).await.unwrap().len(), 1);
+    let view = table_query("events_by_kind");
+    assert_eq!(table(&session, &view).await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_filter_cannot_add_a_statement() {
+    let session = connect(false).await;
+    let mut query = table_query("ready");
+    query.filter = "1); TRUNCATE TABLE demo.ready; SELECT (1".into();
+    assert_eq!(code(table(&session, &query).await.unwrap_err()), "62");
+    let count = value(&session, "SELECT count() FROM demo.ready").await;
+    assert_eq!(count.as_deref(), Some("1"));
+}
+
+#[tokio::test]
+async fn shows_the_size_of_tables() {
+    let session = connect(true).await;
+    let nodes = session.introspect(&["demo".to_owned()]).await.unwrap();
+    let detail = |name| {
+        nodes
+            .iter()
+            .find(|n| n.name == name)
+            .unwrap()
+            .detail
+            .clone()
+    };
+    let events = detail("events").unwrap();
+    assert!(events.starts_with("10K rows, ") && events.ends_with(", MergeTree"));
+    assert_eq!(detail("events_by_kind"), None);
 }

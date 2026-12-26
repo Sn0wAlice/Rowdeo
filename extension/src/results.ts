@@ -2,21 +2,12 @@ import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import type { Connections } from "./connections.ts";
 import { errorMessage } from "./form.ts";
-import type { Column, Connection, FromResults, ToResults } from "./messages.ts";
+import type { Batch, Connection, FromResults, ToResults } from "./messages.ts";
 import { SidecarError, type Sidecar } from "./sidecar.ts";
 import { webviewHtml, webviewRoot } from "./webview.ts";
 
 /** Upper bound of a batch; the sidecar also bounds its size. */
 const BATCH_ROWS = 5000;
-
-interface Batch {
-  statement: number;
-  columns: Column[] | null;
-  rows: (string | null)[][];
-  affected: number | null;
-  statementDone: boolean;
-  done: boolean;
-}
 
 interface Run {
   queryId: string;
