@@ -10,6 +10,7 @@
 - [Edit rows](Edit-Rows)
 - [The row panel](Row-Panel)
 - [Run queries](Run-Queries)
+- [Charts](Charts)
 - [Copy rows](Copy-Rows)
 - [Export rows](Export-Rows)
 - [Shortcuts and settings](Shortcuts-and-Settings)

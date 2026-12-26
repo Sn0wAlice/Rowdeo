@@ -22,6 +22,7 @@ Rowdeo is in preview.
 - **Complete.** Tables, columns, keywords and enum values are suggested as you type.
 - **Handle big results.** Rows load in batches and the grid only draws what you see. Loading pauses after a million rows; change that with `rowdeo.results.maxRows`.
 - **Copy.** Select cells, rows or columns and copy them as CSV, JSON, Markdown, HTML, XML, `INSERT`, `UPDATE` or an `IN` list, in the SQL of your database.
+- **Charts.** Draw bars, lines, areas, pies or points from any table, any result or the cells you selected. The chart always says which rows it shows, and the values you read keep every digit.
 - **Export.** Write a table, results or a query straight to CSV, Excel, JSON, Parquet, Markdown, `INSERT` or a web page to search and sort offline. Millions of rows are fine, and a cancelled export leaves no half file.
 - **Stop for real.** Cancelling a query stops it on the server too.
 - **Keep every digit.** Big integers, decimals and dates are shown without losing precision.

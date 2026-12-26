@@ -48,6 +48,8 @@ In the [row panel](Row-Panel):
 
 In the full chart of [Explore](Explore-Tables), the arrow keys, `Home` and `End` move between the bars, and `Enter` keeps the rows of one.
 
+In a [chart](Charts), the arrow keys, `Page Up`, `Page Down`, `Home` and `End` move from value to value.
+
 In a table tab, `Cmd+Z` or `Ctrl+Z` undoes a change, and with `Shift` does it again.
 
 ## Commands

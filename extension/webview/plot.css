@@ -1,0 +1,267 @@
+/* A chart of the rows of a grid. The order of the colours is what keeps neighbours apart, for
+   those who confuse some of them too. */
+.plotter {
+  --s0: var(--vscode-charts-blue, var(--vscode-foreground));
+  --s1: var(--vscode-charts-yellow, var(--vscode-foreground));
+  --s2: var(--vscode-charts-purple, var(--vscode-foreground));
+  --s3: var(--vscode-charts-green, var(--vscode-foreground));
+  --paper: var(--vscode-editorWidget-background);
+  width: min(1100px, 100vw - 24px);
+  height: calc(100vh - 24px);
+  max-height: 800px;
+}
+.plotter > header {
+  min-height: 0;
+  padding: 6px 10px 0 0;
+}
+.plotter h2 {
+  flex: 1;
+  padding: 6px 16px;
+}
+.setup {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  padding: 0 16px;
+}
+.shapes {
+  display: flex;
+  gap: 2px;
+  margin-left: -6px;
+}
+.setup label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.setup select {
+  max-width: 180px;
+  height: 22px;
+}
+.ys {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  max-height: 48px;
+  overflow: auto;
+  margin: 6px 16px 0;
+  padding: 0;
+  border: 0;
+}
+.ys legend {
+  float: left;
+  padding: 0;
+  color: var(--muted);
+}
+.ys label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.ys input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--vscode-button-background);
+}
+.plotter .drawn {
+  flex: none;
+  margin: 8px 16px 0;
+  color: var(--muted);
+}
+.drawn b {
+  color: var(--vscode-foreground);
+}
+.legend {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  margin: 6px 16px 0;
+  padding: 0;
+  list-style: none;
+}
+.legend:empty {
+  display: none;
+}
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.swatch {
+  flex: none;
+  width: 20px;
+  height: 10px;
+}
+.canvas {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin: 8px 16px 12px;
+}
+.canvas:focus-visible {
+  outline-offset: 2px;
+}
+.sheet {
+  position: relative;
+  min-height: 100%;
+}
+.sheet svg {
+  display: block;
+}
+.sheet .none {
+  margin: 0;
+  padding: 24px 0;
+  color: var(--muted);
+}
+
+.s0 {
+  --c: var(--s0);
+}
+.s1 {
+  --c: var(--s1);
+}
+.s2 {
+  --c: var(--s2);
+}
+.s3 {
+  --c: var(--s3);
+}
+/* The second time around. */
+.soft {
+  --c: color-mix(in srgb, var(--tone) 50%, var(--paper));
+}
+.soft.s0 {
+  --tone: var(--s0);
+}
+.soft.s1 {
+  --tone: var(--s1);
+}
+.soft.s2 {
+  --tone: var(--s2);
+}
+.soft.s3 {
+  --tone: var(--s3);
+}
+.others {
+  --c: var(--muted);
+}
+.plotter .fill {
+  fill: var(--c);
+}
+.plotter .shade {
+  fill: var(--c);
+  opacity: 0.22;
+}
+.plotter .line {
+  fill: none;
+  stroke: var(--c);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* Not by colour alone. */
+.line.s1 {
+  stroke-dasharray: 7 5;
+}
+.line.s2 {
+  stroke-dasharray: 1 5;
+}
+.line.s3 {
+  stroke-dasharray: 10 5 1 5;
+}
+.plotter .dots {
+  stroke: var(--c);
+  stroke-width: 7;
+  stroke-linecap: round;
+}
+.plotter .cloud {
+  opacity: 0.65;
+}
+.slice {
+  stroke: var(--paper);
+  stroke-width: 2;
+}
+.gridline {
+  stroke: var(--line);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+.vscode-high-contrast .gridline:not(.zero) {
+  opacity: 0.4;
+}
+.zero {
+  stroke: var(--muted);
+}
+.plotter text {
+  fill: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.plotter text.name {
+  fill: var(--vscode-foreground);
+  font-size: 12px;
+  font-weight: normal;
+}
+.cursor line {
+  stroke: var(--muted);
+}
+.cursor rect {
+  fill: var(--vscode-foreground);
+  opacity: 0.08;
+}
+.cursor :is(circle, path) {
+  fill: none;
+  stroke: var(--vscode-foreground);
+  stroke-width: 2;
+}
+.vscode-high-contrast .cursor rect {
+  fill: none;
+  stroke: var(--vscode-focusBorder);
+  opacity: 1;
+}
+
+.tip {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(420px, 100%);
+  padding: 6px 10px;
+  color: var(--vscode-editorHoverWidget-foreground, var(--vscode-foreground));
+  background: var(--vscode-editorHoverWidget-background, var(--paper));
+  border: 1px solid var(--vscode-editorHoverWidget-border, var(--line));
+  border-radius: var(--radius);
+  pointer-events: none;
+}
+.tip:empty {
+  display: none;
+}
+.tip div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.tip div + div {
+  margin-top: 2px;
+}
+.tip :is(b, i) {
+  min-width: 0;
+  font-style: normal;
+}
+.tip b {
+  font-family: var(--code);
+  font-size: 12px;
+}
+.tip i {
+  color: var(--muted);
+}
