@@ -1,7 +1,7 @@
 {
   "name": "rowdeo",
   "displayName": "Rowdeo",
-  "description": "Browse and query your databases from VS Code.",
+  "description": "Rope in your data. Browse and query PostgreSQL and ClickHouse without leaving VS Code. Read-only by default.",
   "version": "0.1.0",
   "publisher": "Sn0wAlice",
   "repository": {
@@ -9,8 +9,21 @@
     "url": "https://github.com/Sn0wAlice/Rowdeo.git",
     "directory": "extension"
   },
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#C8102E",
+    "theme": "dark"
+  },
+  "preview": true,
   "categories": [
     "Other"
+  ],
+  "keywords": [
+    "database",
+    "sql",
+    "postgresql",
+    "postgres",
+    "clickhouse"
   ],
   "engines": {
     "vscode": "^1.116.0"
@@ -139,7 +152,7 @@
     "viewsWelcome": [
       {
         "view": "rowdeo.connections",
-        "contents": "Connect to a database to browse and query it.\n[Add Connection](command:rowdeo.addConnection)"
+        "contents": "Nothing in the pen yet. Add a connection to get started.\n[Add Connection](command:rowdeo.addConnection)"
       }
     ],
     "menus": {

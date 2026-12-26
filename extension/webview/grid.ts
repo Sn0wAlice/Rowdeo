@@ -14,7 +14,7 @@ document.body.innerHTML = `
 <header>
   <span class="mode" hidden></span>
   <select aria-label="Statement" hidden></select>
-  <span class="status" role="status">Run a query to see its results here.</span>
+  <span class="status" role="status">Run a query to rope in some rows.</span>
   <span class="actions">
     <button class="more" hidden>Continue</button>
     <button class="stop secondary" hidden>Cancel</button>
@@ -72,12 +72,17 @@ const plural = (count: number, noun: string): string =>
 function showStatus(): void {
   const rows = statements[shown];
   const parts = [connection];
+  const time = elapsed < 1000 ? `${elapsed.toFixed(0)} ms` : `${(elapsed / 1000).toFixed(1)} s`;
+  if (state === "done" && rows?.count) {
+    status.textContent = `${connection} · ${plural(rows.count, "row")} roped in ${time}`;
+    return;
+  }
   if (rows?.columns.length) {
     parts.push(plural(rows.count, "row"));
   } else if (rows && rows.affected !== null) {
     parts.push(`${plural(rows.affected, "row")} affected`);
   }
-  parts.push(elapsed < 1000 ? `${elapsed.toFixed(0)} ms` : `${(elapsed / 1000).toFixed(1)} s`);
+  parts.push(time);
   parts.push(
     {
       idle: "",

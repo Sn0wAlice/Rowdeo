@@ -3,5 +3,6 @@
 !media/**
 !bin/**
 !package.json
+!README.md
 **/*.map
 media/**/*.md

@@ -1,0 +1,28 @@
+# Rowdeo
+
+Rope in your data. Browse and query PostgreSQL and ClickHouse without leaving VS Code.
+
+Rowdeo is in preview.
+
+## Get started
+
+1. Open the Rowdeo view in the activity bar and choose **Add Connection**.
+2. Fill in the form, then **Test Connection** and **Save**.
+3. Open a `.sql` file and press `Cmd+Alt+Enter` on macOS, or `Ctrl+Alt+Enter` elsewhere. Rowdeo asks which connection to use the first time.
+
+## What it does
+
+- **Browse.** Databases, schemas, tables, views and columns, in a tree.
+- **Query.** Run a whole `.sql` file or just the selection. Several statements give several results.
+- **Handle big results.** Rows load in batches and the grid only draws what you see. Loading pauses after a million rows; change that with `rowdeo.results.maxRows`.
+- **Stop for real.** Cancelling a query stops it on the server too.
+- **Keep every digit.** Big integers, decimals and dates are shown without losing precision.
+
+## Safe by default
+
+- Connections are read-only unless you say otherwise. The database server enforces it.
+- Connections that can write are marked `RW`, and their results show `READ-WRITE`.
+- Passwords are kept in your system's secret storage, never in the settings.
+- TLS certificates are checked. Turning encryption off is a choice you make for each connection.
+- No telemetry.
+- Rowdeo stays off in workspaces you have not trusted.
