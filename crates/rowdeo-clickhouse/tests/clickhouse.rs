@@ -4,7 +4,8 @@ use std::{sync::Arc, time::Duration};
 
 use rowdeo_clickhouse::ClickHouseDriver;
 use rowdeo_core::{
-    Cell, Column, ConnectConfig, Driver, Error, Execution, NodeKind, Secret, Session, Tls,
+    Cell, Column, ConnectConfig, Driver, Error, Execution, NodeKind, READ_ONLY_REFUSAL, Secret,
+    Session, Tls,
 };
 use tokio::time::{sleep, timeout};
 
@@ -220,6 +221,7 @@ async fn read_only_cannot_be_escaped() {
     ] {
         let mut execution = session.open().await.unwrap();
         let error = run(&mut execution, sql).await.unwrap_err();
+        assert!(error.to_string().starts_with(READ_ONLY_REFUSAL), "{error}");
         assert_eq!(code(error), "164", "{sql}");
         let error = run(&mut execution, "INSERT INTO demo.ready VALUES (2)").await;
         assert_eq!(code(error.unwrap_err()), "164", "after {sql}");

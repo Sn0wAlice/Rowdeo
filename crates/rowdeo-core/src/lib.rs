@@ -32,6 +32,10 @@ pub enum Error {
     Cancelled,
 }
 
+/// Comes before the server's own words when it refuses a statement in read-only mode.
+pub const READ_ONLY_REFUSAL: &str =
+    "The server refused this statement: the connection is read-only.";
+
 /// A password. Never printed, never serialized.
 #[derive(Clone, Default, Deserialize)]
 #[serde(transparent)]

@@ -1,8 +1,8 @@
 **
-!dist/**
-!media/**
+!dist/**/*.js
+!dist/**/*.css
+!media/**/*.svg
+!media/icon.png
 !bin/**
 !package.json
 !README.md
-**/*.map
-media/**/*.md

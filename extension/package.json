@@ -38,12 +38,14 @@
   },
   "scripts": {
     "build": "npm run build:webview && npm run build:extension -- --define:DEV=false --minify",
+    "vscode:prepublish": "npm run build",
     "typecheck": "tsc && tsc -p webview",
     "lint": "eslint --max-warnings 0 .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "node --test \"test/**/*.test.ts\"",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm test && npm run build",
+    "package": "node scripts/package.ts",
     "build:dev": "cargo build -p rowdeo-sidecar && npm run build:webview && npm run build:extension -- --define:DEV=true --sourcemap",
     "build:extension": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node22 --external:vscode --outfile=dist/extension.js",
     "build:webview": "esbuild webview/form.ts webview/form.css webview/grid.ts webview/grid.css --bundle --format=iife --target=chrome140 --minify --outdir=dist/webview"

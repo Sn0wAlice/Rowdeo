@@ -13,8 +13,8 @@ use std::{
 use futures_util::StreamExt;
 use nativeclick::{Client, ClientOptions, NativeclickError, block::Block};
 use rowdeo_core::{
-    Capabilities, ConnectConfig, Dialect, Driver, Error, Execution, Node, Result, Session, Tls,
-    async_trait, tls_config,
+    Capabilities, ConnectConfig, Dialect, Driver, Error, Execution, Node, READ_ONLY_REFUSAL,
+    Result, Session, Tls, async_trait, tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{net::TcpStream, sync::Mutex, time::timeout};
@@ -213,16 +213,23 @@ fn io_error(error: std::io::Error) -> Error {
     Error::Connection(format!("error connecting to server: {error}"))
 }
 
+/// The server's code for what `readonly` forbids.
+const READONLY: i32 = 164;
+
 fn error(error: NativeclickError) -> Error {
     match error {
         // Without the stack trace of the server.
-        NativeclickError::ServerException { code, message, .. } => Error::Server {
-            code: Some(code.to_string()),
-            message: message
-                .strip_prefix("DB::Exception: ")
-                .unwrap_or(&message)
-                .to_owned(),
-        },
+        NativeclickError::ServerException { code, message, .. } => {
+            let message = message.strip_prefix("DB::Exception: ").unwrap_or(&message);
+            Error::Server {
+                code: Some(code.to_string()),
+                message: if code == READONLY {
+                    format!("{READ_ONLY_REFUSAL}\n{message}")
+                } else {
+                    message.to_owned()
+                },
+            }
+        }
         NativeclickError::ConnectionClosed
         | NativeclickError::Io(_)
         | NativeclickError::ProtocolError(_)

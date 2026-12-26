@@ -6,8 +6,8 @@ mod introspect;
 use std::{collections::HashMap, error::Error as _, sync::Arc, time::Duration};
 
 use rowdeo_core::{
-    Capabilities, ConnectConfig, Dialect, Driver, Error, Execution, Node, Result, Session, Tls,
-    async_trait, tls_config,
+    Capabilities, ConnectConfig, Dialect, Driver, Error, Execution, Node, READ_ONLY_REFUSAL,
+    Result, Session, Tls, async_trait, tls_config,
 };
 use tokio::{sync::Mutex, task::JoinHandle, time::timeout};
 use tokio_postgres::{CancelToken, Client, Config, NoTls, config::SslMode};
@@ -221,6 +221,9 @@ fn error(error: tokio_postgres::Error) -> Error {
             if let Some(text) = text {
                 message.push_str(&format!("\n{label}: {text}"));
             }
+        }
+        if *db.code() == tokio_postgres::error::SqlState::READ_ONLY_SQL_TRANSACTION {
+            message = format!("{READ_ONLY_REFUSAL}\n{message}");
         }
         return Error::Server {
             code: Some(db.code().code().to_owned()),

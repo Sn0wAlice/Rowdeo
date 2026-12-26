@@ -1,1 +1,35 @@
 # Rowdeo
+
+A VS Code extension to browse and query PostgreSQL and ClickHouse. Read-only by default.
+
+What it does for its users is in [extension/README.md](extension/README.md), which is also its Marketplace page.
+
+## Develop
+
+You need Rust 1.89, Node 24, Docker and VS Code.
+
+```bash
+docker compose up -d --wait   # test databases, on this machine only
+cd extension
+npm ci
+npm run build:dev             # Rust binary, webviews and extension
+```
+
+Open the repository in VS Code and press F5. The debug window already has connections to the two test databases, and `testdata/samples` has queries to try.
+
+## Check
+
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace        # needs the test databases
+cd extension && npm run check # needs `cargo build` too
+```
+
+## Package
+
+```bash
+cd extension && npm run package
+```
+
+This makes a `.vsix` for the platform you are on. Install it with `code --install-extension <file>`.

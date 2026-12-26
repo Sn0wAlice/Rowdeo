@@ -3,7 +3,8 @@
 use std::{sync::Arc, time::Duration};
 
 use rowdeo_core::{
-    Batch, Cell, Column, ConnectConfig, Driver, Error, Execution, NodeKind, Secret, Session, Tls,
+    Batch, Cell, Column, ConnectConfig, Driver, Error, Execution, NodeKind, READ_ONLY_REFUSAL,
+    Secret, Session, Tls,
 };
 use rowdeo_postgres::PostgresDriver;
 use tokio::{
@@ -197,6 +198,7 @@ async fn read_only_cannot_be_escaped() {
         let mut execution = session.open().await.unwrap();
         run(&mut execution, sql).await.unwrap();
         let error = run(&mut execution, write).await.unwrap_err();
+        assert!(error.to_string().starts_with(READ_ONLY_REFUSAL), "{error}");
         assert_eq!(code(error), "25006", "{sql}");
     }
     let left = "SELECT count(*) FROM shop.customers WHERE name = 'escaped'";
