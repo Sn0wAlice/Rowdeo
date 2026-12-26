@@ -12,6 +12,7 @@ rowdeo-core.workspace = true
 rowdeo-mysql = { path = "../rowdeo-mysql" }
 rowdeo-postgres = { path = "../rowdeo-postgres" }
 rowdeo-sqlite = { path = "../rowdeo-sqlite" }
+rowdeo-sqlserver = { path = "../rowdeo-sqlserver" }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

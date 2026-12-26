@@ -1,0 +1,280 @@
+//! SQL Server driver.
+
+mod client;
+mod edit;
+mod execution;
+mod explore;
+mod introspect;
+mod script;
+mod split;
+mod transport;
+mod value;
+
+use std::{sync::Arc, time::Duration};
+
+use client::Client;
+use execution::SqlServerExecution;
+use rowdeo_core::{
+    Address, Applied, Capabilities, Cell, Change, ConnectConfig, Driver, Editing, Error, Execution,
+    Exploration, ExploreQuery, Kind, Node, Product, Result, Session, Syntax, TableQuery, Target,
+    async_trait,
+};
+use tokio::{
+    sync::{Mutex, MutexGuard},
+    time::timeout,
+};
+use transport::Security;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+const PRODUCTS: &[Product] = &[Product {
+    id: "sqlserver",
+    name: "SQL Server",
+    // TLS starts on the same port.
+    address: Address::Server {
+        port: 1433,
+        tls_port: Some(1433),
+        user: true,
+    },
+    read_only: true,
+    hint: Some(
+        "Named instances have a port of their own. Only SQL Server logins, not Windows ones.",
+    ),
+    capabilities: Capabilities {
+        foreign_keys: true,
+        explain: true,
+        locks: true,
+        replication: true,
+        explore: true,
+    },
+}];
+
+pub struct SqlServerDriver;
+
+#[async_trait]
+impl Driver for SqlServerDriver {
+    fn products(&self) -> &'static [Product] {
+        PRODUCTS
+    }
+
+    fn split<'a>(&self, text: &'a str) -> Vec<&'a str> {
+        split::statements(text)
+    }
+
+    fn syntax(&self) -> Syntax {
+        Syntax {
+            quote: '[',
+            ..Syntax::default()
+        }
+    }
+
+    fn kind(&self, type_name: &str) -> Kind {
+        script::kind(type_name)
+    }
+
+    fn literal(&self, type_name: &str, value: &Cell) -> Result<String> {
+        script::literal(type_name, value)
+    }
+
+    async fn connect(
+        &self,
+        product: &'static Product,
+        config: ConnectConfig,
+    ) -> Result<Arc<dyn Session>> {
+        let security = Security::new(config.tls, &config.host)?;
+        let connector = Arc::new(Connector { config, security });
+        let mut client = connector.connect(None).await?;
+        if connector.config.read_only {
+            // Another database may speak the same protocol.
+            execution::check_guard(&mut client).await?;
+        }
+        let sql = "SELECT CONVERT(nvarchar(128), SERVERPROPERTY('ProductVersion')), DB_NAME(),
+            COALESCE(SCHEMA_NAME(), 'dbo')";
+        let mut about = client.run(sql, &[]).await?.into_iter().flatten().flatten();
+        let version = about.next().unwrap_or_default();
+        Ok(Arc::new(SqlServerSession {
+            version: format!("{} {version}", product.name),
+            location: about.collect(),
+            connector,
+            browsing: Mutex::new(client),
+        }))
+    }
+}
+
+struct SqlServerSession {
+    connector: Arc<Connector>,
+    version: String,
+    /// Database and schema.
+    location: Vec<String>,
+    /// Connection used by the tree view.
+    browsing: Mutex<Client>,
+}
+
+impl SqlServerSession {
+    async fn browse(&self) -> Result<MutexGuard<'_, Client>> {
+        let mut client = self.browsing.lock().await;
+        // It may have been idle for long.
+        if !client.is_usable() || client.run("SELECT 1", &[]).await.is_err() {
+            *client = self.connector.connect(None).await?;
+        }
+        Ok(client)
+    }
+
+    /// For the statements of Rowdeo that hold a filter of the user. T-SQL needs nothing between
+    /// two statements, so the server itself makes sure that there is only one, and that it reads.
+    async fn reader(&self, database: &str) -> Result<SqlServerExecution> {
+        // So that the filter can name other tables of the database.
+        let client = self.connector.connect(Some(database)).await?;
+        let read_only = self.connector.config.read_only;
+        Ok(SqlServerExecution::new(client, read_only, true))
+    }
+}
+
+#[async_trait]
+impl Session for SqlServerSession {
+    fn server_version(&self) -> String {
+        self.version.clone()
+    }
+
+    fn location(&self) -> Vec<String> {
+        self.location.clone()
+    }
+
+    async fn introspect(&self, path: &[String]) -> Result<Vec<Node>> {
+        let mut client = self.browse().await?;
+        match path {
+            [] => introspect::databases(&mut client, &self.location).await,
+            [database] => introspect::schemas(&mut client, database).await,
+            [database, schema] => introspect::tables(&mut client, database, schema).await,
+            [database, schema, table] => {
+                let path = Path {
+                    database,
+                    schema,
+                    table,
+                };
+                introspect::columns(&mut client, path).await
+            }
+            _ => Ok(vec![]),
+        }
+    }
+
+    async fn open(&self) -> Result<Box<dyn Execution>> {
+        let client = self.connector.connect(None).await?;
+        let read_only = self.connector.config.read_only;
+        Ok(Box::new(SqlServerExecution::new(
+            client, read_only, read_only,
+        )))
+    }
+
+    async fn open_table(&self, query: &TableQuery) -> Result<(Box<dyn Execution>, String)> {
+        let path = Path::of(&query.path)?;
+        let mut key = introspect::primary_key(&mut *self.browse().await?, path).await?;
+        // The server refuses to sort twice by the same column.
+        key.retain(|name| query.sort.as_ref().is_none_or(|sort| sort.column != *name));
+        let key: Vec<_> = key.iter().map(|name| quote(name)).collect();
+        let mut statement = query.select(&path.name(), &key.join(", "), quote);
+        let limit = format!(" LIMIT {} OFFSET {}", query.limit, query.offset);
+        statement.truncate(statement.len() - limit.len());
+        if key.is_empty() && query.sort.is_none() {
+            // Pages need an order, whatever it is.
+            statement.push_str(" ORDER BY (SELECT NULL)");
+        }
+        statement.push_str(&format!(
+            " OFFSET {} ROWS FETCH NEXT {} ROWS ONLY",
+            query.offset, query.limit
+        ));
+        Ok((Box::new(self.reader(path.database).await?), statement))
+    }
+
+    async fn target(&self, path: &[String]) -> Result<Target> {
+        script::target(&mut *self.browse().await?, Path::of(path)?).await
+    }
+
+    async fn explore(&self, query: &ExploreQuery) -> Result<(Box<dyn Execution>, Exploration)> {
+        let path = Path::of(&query.path)?;
+        let exploration = explore::plan(&mut *self.browse().await?, path, query).await?;
+        Ok((Box::new(self.reader(path.database).await?), exploration))
+    }
+
+    async fn editing(&self, path: &[String]) -> Result<Editing> {
+        let path = Path::of(path)?;
+        if self.connector.config.read_only {
+            return Ok(Editing::default());
+        }
+        introspect::editing(&mut *self.browse().await?, path).await
+    }
+
+    async fn preview(&self, path: &[String], changes: &[Change]) -> Result<String> {
+        let mut client = self.browse().await?;
+        let table = edit::Table::read(&mut client, Path::of(path)?).await?;
+        table.preview(&mut client, changes).await
+    }
+
+    async fn apply(&self, path: &[String], changes: &[Change]) -> Result<Applied> {
+        if self.connector.config.read_only {
+            return Err(Error::Unsupported("this connection is read-only".into()));
+        }
+        let path = Path::of(path)?;
+        let table = edit::Table::read(&mut *self.browse().await?, path).await?;
+        let mut client = self.connector.connect(Some(path.database)).await?;
+        table.apply(&mut client, changes).await
+    }
+}
+
+/// Of a table or view.
+#[derive(Clone, Copy)]
+struct Path<'a> {
+    database: &'a str,
+    schema: &'a str,
+    table: &'a str,
+}
+
+impl<'a> Path<'a> {
+    fn of(path: &'a [String]) -> Result<Self> {
+        match path {
+            [database, schema, table] => Ok(Self {
+                database,
+                schema,
+                table,
+            }),
+            _ => Err(Error::Unsupported("this is not a table".into())),
+        }
+    }
+
+    /// In SQL, for a connection to its database.
+    fn name(&self) -> String {
+        format!("{}.{}", quote(self.schema), quote(self.table))
+    }
+}
+
+fn quote(name: &str) -> String {
+    format!("[{}]", name.replace(']', "]]"))
+}
+
+/// Opens connections with the user's settings.
+struct Connector {
+    config: ConnectConfig,
+    security: Security,
+}
+
+impl Connector {
+    /// To `database`, or to the one of the settings.
+    async fn connect(&self, database: Option<&str>) -> Result<Client> {
+        let database = database.or(self.config.database.as_deref());
+        let connecting = async {
+            let mut client = Client::connect(&self.config, database, &self.security).await?;
+            // The second one: as in the tools of Microsoft, or indexed views and computed columns
+            // cannot be written.
+            client
+                .execute("SET TEXTSIZE 2147483647; SET ARITHABORT ON;")
+                .await?;
+            if self.config.read_only {
+                execution::guard(&mut client).await?;
+            }
+            Ok(client)
+        };
+        timeout(CONNECT_TIMEOUT, connecting)
+            .await
+            .map_err(|_| Error::Connection("the server did not answer in time".into()))?
+    }
+}

@@ -16,7 +16,7 @@ export interface Product {
 
 /** How a database reads names and texts (`Syntax` in rowdeo-core). */
 export interface Syntax {
-  /** Goes around the names that need it, doubled inside. */
+  /** Goes around the names that need it, doubled inside. For `[`, that is `]`. */
   quote: string;
   /** Without quotes, `Orders` means `orders`. */
   foldsCase: boolean;

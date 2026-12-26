@@ -39,7 +39,8 @@
     "clickhouse",
     "sqlite",
     "libsql",
-    "pocketbase"
+    "pocketbase",
+    "sqlserver"
   ],
   "engines": {
     "vscode": "^1.116.0"

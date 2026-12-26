@@ -10,5 +10,6 @@ pub fn all() -> Vec<Arc<dyn Driver>> {
         Arc::new(rowdeo_mysql::MysqlDriver),
         Arc::new(rowdeo_postgres::PostgresDriver),
         Arc::new(rowdeo_sqlite::SqliteDriver),
+        Arc::new(rowdeo_sqlserver::SqlServerDriver),
     ]
 }

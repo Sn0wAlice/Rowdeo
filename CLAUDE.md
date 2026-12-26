@@ -32,6 +32,7 @@ Where there are no rows, the webviews show `webview/empty.ts`: a drawing from `s
   - MySQL and MariaDB: a read-only XA transaction with a random name, since a procedure can commit any other. TiDB, SingleStore, Doris and StarRocks ignore `READ ONLY`.
   - At connection, the driver checks that the server holds: the user may have chosen the wrong product.
   - ClickHouse: `readonly = 1`. With 2, `INSERT INTO FUNCTION file(...)` goes through.
+  - SQL Server: each statement is opened as a read-only cursor (`sp_cursoropen`), which only accepts one `SELECT`. A login or a transaction cannot be made read-only, and `ApplicationIntent` is only a hint.
   - SQLite: the file is opened read-only, and `VACUUM INTO` is refused while it runs. libSQL cannot enforce it.
 - Write access is explicit, set per connection and visible in the interface.
 - Values are bound parameters; the driver escapes identifiers.

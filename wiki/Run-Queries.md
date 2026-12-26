@@ -21,7 +21,7 @@ Typing never opens a connection. Choosing one for the file does, and so does run
 
 ## Several statements
 
-Separate them with `;`. They run in order, and a list above the grid switches from one result to another. If one fails, the following ones do not run.
+Separate them with `;`, or with `GO` [on SQL Server](SQL-Server#sql-files). They run in order, and a list above the grid switches from one result to another. If one fails, the following ones do not run.
 
 A run has a server connection of its own:
 

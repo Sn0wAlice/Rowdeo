@@ -28,6 +28,7 @@ Changes wait in the tab, which gets a dot next to its name. While there are any,
 | PostgreSQL, TimescaleDB, CockroachDB, YugabyteDB, Greenplum | yes | with a primary key | nothing is written |
 | MySQL, MariaDB, TiDB, SingleStore | yes | with a primary key | nothing is written, if the table [has transactions](MySQL#editing) |
 | Apache Doris | yes | on `UNIQUE KEY` tables | rows written before the failure stay |
+| SQL Server | yes | with a primary key | nothing is written |
 | SQLite, PocketBase, libSQL | yes | yes | nothing is written |
 | ClickHouse | yes | no | rows written before the failure stay |
 | RisingWave, QuestDB, H2, StarRocks | no | no | |

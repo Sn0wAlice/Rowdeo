@@ -165,7 +165,7 @@ impl Batch {
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Syntax {
-    /// Goes around the names that need it, doubled inside.
+    /// Goes around the names that need it, doubled inside. For `[`, that is `]`.
     pub quote: char,
     /// Without quotes, `Orders` means `orders`.
     pub folds_case: bool,
@@ -198,8 +198,9 @@ pub trait Driver: Send + Sync {
     /// A name in SQL text.
     fn quote(&self, name: &str) -> String {
         let quote = self.syntax().quote;
-        let name = name.replace(quote, &format!("{quote}{quote}"));
-        format!("{quote}{name}{quote}")
+        let end = if quote == '[' { ']' } else { quote };
+        let name = name.replace(end, &format!("{end}{end}"));
+        format!("{quote}{name}{end}")
     }
     /// What a type of a result holds.
     fn kind(&self, type_name: &str) -> Kind;

@@ -12,7 +12,7 @@ Rowdeo is in preview.
 
 ## What it does
 
-- **Connect.** PostgreSQL, TimescaleDB, CockroachDB, YugabyteDB, Greenplum, RisingWave, QuestDB, H2, MySQL, MariaDB, TiDB, SingleStore, Apache Doris, StarRocks, ClickHouse, SQLite, PocketBase and libSQL.
+- **Connect.** PostgreSQL, TimescaleDB, CockroachDB, YugabyteDB, Greenplum, RisingWave, QuestDB, H2, MySQL, MariaDB, TiDB, SingleStore, Apache Doris, StarRocks, SQL Server, ClickHouse, SQLite, PocketBase and libSQL.
 - **Browse.** Databases, schemas, tables, views and columns, in a tree.
 - **Look.** Click a table to see its rows. Filter with your own `WHERE`, sort by a column, search what is loaded; more rows load as you scroll.
 - **Explore.** See a table as a dashboard: totals, a chart per column and what stands out. Click a value to filter by it.

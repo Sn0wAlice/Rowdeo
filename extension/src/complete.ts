@@ -57,7 +57,7 @@ const FUNCTIONS = `ABS AVG CAST COALESCE CONCAT COUNT LENGTH LOWER MAX MIN NULLI
 const RESERVED = new Set(KEYWORDS);
 /** Words of one database or another that also end the name of a table. */
 const NOT_ALIASES = new Set(
-  "ARRAY FETCH FINAL FOR FORCE FORMAT IGNORE LATERAL PREWHERE QUALIFY RETURNING SAMPLE SETTINGS STRAIGHT_JOIN TABLESAMPLE USE WINDOW".split(
+  "ARRAY FETCH FINAL FOR FORCE FORMAT IGNORE LATERAL OPTION PIVOT PREWHERE QUALIFY RETURNING SAMPLE SETTINGS STRAIGHT_JOIN TABLESAMPLE UNPIVOT USE WINDOW".split(
     " ",
   ),
 );
@@ -70,6 +70,18 @@ const QUOTED = new Set(
   SYMMETRIC SYSTEM TO TRAILING TRIGGER UNLOCK USAGE USER VARIADIC VERBOSE WHILE WRITE XOR`.split(
     /\s+/,
   ),
+);
+/** Those that only SQL Server does not read. */
+const BRACKETED = new Set(
+  `ADD AUTHORIZATION BACKUP BREAK BROWSE BULK CASCADE CHECKPOINT CLOSE CLUSTERED COALESCE COMPUTE
+  CONTAINS CONTAINSTABLE CONTINUE CURRENT CURSOR DBCC DEALLOCATE DECLARE DENY DISTRIBUTED DOUBLE
+  ERRLVL ESCAPE EXEC EXECUTE EXIT EXTERNAL FILE FILLFACTOR FREETEXT FREETEXTTABLE FUNCTION GOTO
+  HOLDLOCK IDENTITY IDENTITY_INSERT IDENTITYCOL IF LINENO MERGE NATIONAL NOCHECK NONCLUSTERED
+  NULLIF OF OFF OFFSETS OPEN OPENDATASOURCE OPENQUERY OPENROWSET OPENXML PERCENT PIVOT PLAN PRINT
+  PROC PROCEDURE PUBLIC RAISERROR READTEXT RECONFIGURE REPLICATION RESTORE RESTRICT RETURN REVERT
+  ROWCOUNT ROWGUIDCOL RULE SAVE SEMANTICKEYPHRASETABLE SEMANTICSIMILARITYDETAILSTABLE
+  SEMANTICSIMILARITYTABLE SETUSER SHUTDOWN STATISTICS SYSTEM_USER TEXTSIZE TOP TRAN TRANSACTION
+  TRUNCATE TRY_CONVERT TSEQUAL UNPIVOT UPDATETEXT VARYING WAITFOR WRITETEXT`.split(/\s+/),
 );
 const BEFORE_TABLE = new Set(["FROM", "JOIN", "UPDATE", "INTO", "TABLE"]);
 /** `UPDATE ONLY t`, `DROP TABLE IF EXISTS t`. */
@@ -84,19 +96,26 @@ const is = (token: Token | undefined, ...texts: string[]): boolean =>
 const isName = (token: Token | undefined): token is Token =>
   token?.kind === "name" || token?.kind === "word";
 
+/** What ends a name that `quote` starts. */
+const closing = (quote: string): string => (quote === "[" ? "]" : quote);
+
 export function tokenize(sql: string, syntax: Syntax): Token[] {
   const escape = syntax.backslashEscapes ? String.raw`\\[\s\S]|[^'\\]+` : "[^']+";
   const text = `'(?:${escape}|'')*(?<text>'|$)`;
   // Where names take `, " goes around texts.
-  const quoted = (quote: string): string =>
-    `${quote}(?:[^${quote}]+|${quote}${quote})*(?:${quote}|$)`;
+  const quoted = (quote: string): string => {
+    const [first, last] = quote === "[" ? ["\\[", "\\]"] : [quote, quote];
+    return `${first}(?:[^${last}]+|${last}${last})*(?:${last}|$)`;
+  };
+  // Elsewhere, [ is for arrays.
+  const names = ["`", '"', ...(syntax.quote === "[" ? ["["] : [])];
   const parts = [
     String.raw`(?<space>\s+)`,
     `(?<comment>--[^\\n]*${syntax.hashComments ? "|#[^\\n]*" : ""}|/\\*[\\s\\S]*?(?:\\*/|$))`,
     String.raw`(?<word>[\p{L}_][\p{L}\p{N}_$]*)`,
     String.raw`(?<number>\d[\p{L}\p{N}_.]*)`,
     text,
-    `(?<name>${quoted("`")}|${quoted('"')})`,
+    `(?<name>${names.map(quoted).join("|")})`,
     String.raw`(?<dollar>\$(?<tag>\w*)\$[\s\S]*?(?:\$\k<tag>\$|$))`,
     `(?<symbol><>|!=|<=|>=|==|::|[\\s\\S])`,
   ];
@@ -118,10 +137,11 @@ export function tokenize(sql: string, syntax: Syntax): Token[] {
       add("number");
     } else if (name !== undefined) {
       const quote = whole.charAt(0);
-      // An odd number of quotes: the last one is missing.
-      const closed = whole.split(quote).length % 2 === 1;
-      const inside = whole.slice(1, closed ? -1 : undefined).replaceAll(quote + quote, quote);
-      add(quote === '"' && syntax.quote !== '"' ? "text" : "name", inside, closed);
+      const last = closing(quote);
+      // Those inside go by two: an even number of them means that the last one is missing.
+      const closed = whole.slice(1).split(last).length % 2 === 0;
+      const inside = whole.slice(1, closed ? -1 : undefined).replaceAll(last + last, last);
+      add(quote === '"' && syntax.quote === "`" ? "text" : "name", inside, closed);
     } else if (symbol !== undefined) {
       add("symbol");
     } else {
@@ -131,9 +151,13 @@ export function tokenize(sql: string, syntax: Syntax): Token[] {
   return tokens;
 }
 
-/** The statement around `at`. */
-function statementAt(tokens: Token[], at: number): Token[] {
-  const isEnd = (token: Token): boolean => token.kind === "symbol" && token.text === ";";
+/** The statement around `at`. In SQL Server, `GO` alone on its line ends one too. */
+function statementAt(sql: string, tokens: Token[], at: number, { quote }: Syntax): Token[] {
+  const isGo = ({ start, end }: Token): boolean =>
+    /(^|\n)[ \t]*$/.test(sql.slice(0, start)) &&
+    /^[ \t]*(\d+[ \t]*)?(--|\r?\n|$)/.test(sql.slice(end));
+  const isEnd = (token: Token): boolean =>
+    is(token, ";") || (quote === "[" && is(token, "GO") && isGo(token));
   const start = tokens.findLastIndex((token) => isEnd(token) && token.end <= at) + 1;
   const length = tokens.slice(start).findIndex(isEnd);
   return tokens.slice(start, length < 0 ? undefined : start + length);
@@ -287,24 +311,25 @@ export async function complete(sql: string, at: number, catalog: Catalog): Promi
     inside?.kind === "text"
       ? inside
       : tokens.find((token) => isName(token) && token.start < at && at <= token.end);
-  const statement = statementAt(tokens, at).filter(({ kind }) => kind !== "comment");
+  const statement = statementAt(sql, tokens, at, syntax).filter(({ kind }) => kind !== "comment");
   const others = statement.filter((token) => token !== typed);
   const before = others.filter(({ end }) => end <= at);
   const start = typed?.start ?? at;
   // A quote just opened pairs with the next one of the file: replacing up to there would eat code.
   const rest = sql.slice(at, typed?.end);
   const end =
-    typed?.kind !== "word" && /^[\p{L}\p{N}_$-]*['"`]$/u.test(rest) ? at + rest.length : at;
+    typed?.kind !== "word" && /^[\p{L}\p{N}_$-]*['"`\]]$/u.test(rest) ? at + rest.length : at;
 
   const quote = (name: string): string => {
     const plain = syntax.foldsCase ? /^[a-z_][a-z0-9_]*$/ : /^[A-Za-z_][A-Za-z0-9_]*$/;
-    const mark = syntax.quote;
+    const last = closing(syntax.quote);
     return plain.test(name) &&
       !isKeyword(name) &&
       !QUOTED.has(name.toUpperCase()) &&
+      !(syntax.quote === "[" && BRACKETED.has(name.toUpperCase())) &&
       typed?.kind !== "name"
       ? name
-      : mark + name.replaceAll(mark, mark + mark) + mark;
+      : syntax.quote + name.replaceAll(last, last + last) + last;
   };
 
   // Schemas or databases are next to the place where tables are looked for, or right there when

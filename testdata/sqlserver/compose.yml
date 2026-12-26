@@ -1,0 +1,28 @@
+# Local test databases. Throwaway credentials, reachable from this machine only.
+name: rowdeo-sqlserver
+
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-CU28-GDR1-ubuntu-22.04
+    # There is no other. On a Mac with an Arm processor, Docker emulates it.
+    platform: linux/amd64
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: Rowdeo_dev1
+      MSSQL_MEMORY_LIMIT_MB: 1024
+    # It does not start with less.
+    mem_limit: 2g
+    ports: ["127.0.0.1:55700:1433"]
+    volumes: ["./sqlserver.sql:/seed.sql:ro"]
+    healthcheck:
+      # Nothing loads data at the start: the health check does it, once.
+      test:
+        - CMD-SHELL
+        - >-
+          sql="/opt/mssql-tools18/bin/sqlcmd -C -b -f 65001 -U sa -P $$MSSQL_SA_PASSWORD";
+          if test -f /tmp/loaded; then $$sql -d demo -Q "SELECT 1";
+          else $$sql -i /seed.sql > /tmp/seed.log 2>&1 && touch /tmp/loaded; fi
+      interval: 5s
+      timeout: 120s
+      retries: 36
