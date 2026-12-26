@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width">
+<title>{title}</title>
+<style nonce="{nonce}">
+:root {
+  color-scheme: light dark;
+  --text: light-dark(#1f1f1f, #d8d8d8);
+  --muted: light-dark(#616161, #a0a0a0);
+  --page: light-dark(#ffffff, #1f1f1f);
+  --head: light-dark(#f3f3f3, #2a2a2a);
+  --line: light-dark(#dedede, #3a3a3a);
+  --active: light-dark(#0060c0, #4daafc);
+}
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; color: var(--text); background: var(--page); font: 13px/1.4 system-ui, sans-serif; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding: 12px 16px; }
+h1 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+#count { color: var(--muted); flex: 1; }
+input, button { font: inherit; color: inherit; }
+input { width: 240px; padding: 4px 8px; background: var(--page); border: 1px solid var(--muted); border-radius: 4px; }
+:focus-visible { outline: 2px solid var(--active); outline-offset: -1px; }
+#scroller { flex: 1; overflow: auto; border-top: 1px solid var(--line); }
+table { border-collapse: separate; border-spacing: 0; table-layout: fixed; }
+th { position: sticky; top: 0; padding: 0; background: var(--head); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+th button { display: block; width: 100%; height: 28px; padding: 0 8px; font-weight: 600; text-align: left; background: none; border: 0; cursor: pointer; }
+td { height: 26px; padding: 0 8px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+th button, td { overflow: hidden; white-space: pre; text-overflow: ellipsis; }
+tr.space td { height: auto; padding: 0; border: 0; }
+.number { text-align: right; font-variant-numeric: tabular-nums; }
+.null { color: var(--muted); font-style: italic; }
+td.active { outline: 2px solid var(--active); outline-offset: -2px; }
+dialog { width: min(720px, 90vw); max-height: 80vh; color: var(--text); background: var(--page); border: 1px solid var(--muted); border-radius: 6px; }
+dialog h2 { margin: 0 0 8px; font-size: 14px; }
+dialog pre { margin: 0 0 12px; font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<header>
+  <h1>{title}</h1>
+  <span id="count" role="status"></span>
+  <input id="search" type="search" placeholder="Search all rows" aria-label="Search all rows">
+</header>
+<div id="scroller" tabindex="0" role="group" aria-label="Rows: the arrows move, Enter shows the whole value">
+  <table><colgroup></colgroup><thead><tr></tr></thead><tbody></tbody></table>
+</div>
+<dialog aria-labelledby="name"><h2 id="name"></h2><pre></pre><form method="dialog"><button>Close</button></form></dialog>
+<noscript>This page needs JavaScript to show its rows. It loads nothing from the network.</noscript>
+<script type="application/json" id="columns">{columns}</script>
+<script nonce="{nonce}">
+"use strict";
+addEventListener("DOMContentLoaded", () => {
+  const ROW = 26;
+  // Browsers do not draw much taller elements.
+  const MAX_HEIGHT = 15_000_000;
+  const find = (selector) => document.querySelector(selector);
+  const [scroller, table, body, search, dialog] = ["#scroller", "table", "tbody", "#search", "dialog"].map(find);
+  const columns = JSON.parse(find("#columns").textContent);
+  const rows = [];
+  for (const part of document.querySelectorAll("script.rows")) {
+    for (const row of JSON.parse(part.textContent)) rows.push(row);
+    part.remove();
+  }
+  const order = rows.map((_, index) => index);
+  let shown = order;
+  let sort;
+  let active = { row: 0, column: 0 };
+
+  const number = new Intl.NumberFormat("en-US");
+  const collator = new Intl.Collator(undefined, { numeric: true });
+  const element = (name, text = "") => {
+    const created = document.createElement(name);
+    created.textContent = text;
+    return created;
+  };
+
+  columns.forEach((column, index) => {
+    let longest = column.name.length + 3;
+    for (const row of rows.slice(0, 200)) longest = Math.max(longest, row[index]?.length ?? 4);
+    const col = element("col");
+    col.style.width = `${Math.min(longest, 48) * 7.5 + 20}px`;
+    find("colgroup").append(col);
+    const head = element("th");
+    head.scope = "col";
+    const button = element("button", column.name);
+    button.title = `${column.name}: ${column.type}`;
+    button.classList.toggle("number", column.number);
+    button.addEventListener("click", () => sortBy(index));
+    head.append(button);
+    find("thead tr").append(head);
+  });
+  table.setAttribute("aria-colcount", columns.length);
+
+  function sortBy(column) {
+    // Ascending, descending, then the order of the file again.
+    if (sort?.column !== column) sort = { column, direction: 1 };
+    else sort = sort.direction === 1 ? { column, direction: -1 } : undefined;
+    order.sort((a, b) => a - b);
+    if (sort) {
+      const { direction } = sort;
+      const compare = columns[column].number
+        ? (a, b) => Number(a) - Number(b) || collator.compare(a, b)
+        : collator.compare;
+      order.sort((a, b) => {
+        const [x, y] = [rows[a][column], rows[b][column]];
+        // NULL comes last either way.
+        if (x === null || y === null) return (x === null) - (y === null) || a - b;
+        return direction * compare(x, y) || a - b;
+      });
+    }
+    document.querySelectorAll("th").forEach((head, index) => {
+      const direction = sort?.column === index ? sort.direction : 0;
+      head.ariaSort = direction === 0 ? "none" : direction === 1 ? "ascending" : "descending";
+      head.firstChild.textContent = columns[index].name + (direction === 0 ? "" : direction === 1 ? " ↑" : " ↓");
+    });
+    filter();
+  }
+
+  function filter() {
+    const text = search.value.toLowerCase();
+    shown = text === "" ? order : order.filter((index) => rows[index].some((value) => value?.toLowerCase().includes(text)));
+    const all = `${number.format(rows.length)} row${rows.length === 1 ? "" : "s"}`;
+    find("#count").textContent = text === "" ? all : `${number.format(shown.length)} of ${all}`;
+    table.setAttribute("aria-rowcount", shown.length + 1);
+    active.row = 0;
+    scroller.scrollTop = 0;
+    draw();
+  }
+
+  const fitting = () => Math.max(1, Math.floor(scroller.clientHeight / ROW) - 2);
+  const height = () => Math.min(shown.length * ROW, MAX_HEIGHT);
+  /** Pixels of the scrollbar per row. */
+  const scale = () => (height() - fitting() * ROW) / Math.max(1, shown.length - fitting());
+
+  function draw() {
+    const all = height();
+    const tall = shown.length * ROW > MAX_HEIGHT;
+    const at = Math.floor(scroller.scrollTop / (tall ? scale() : ROW));
+    const first = Math.max(0, Math.min(at, shown.length - fitting()));
+    const last = Math.min(shown.length, first + fitting() + 4);
+    const space = (pixels) => {
+      const row = element("tr");
+      row.className = "space";
+      row.ariaHidden = "true";
+      const cell = element("td");
+      cell.colSpan = columns.length;
+      cell.style.height = `${Math.max(0, pixels)}px`;
+      row.append(cell);
+      return row;
+    };
+    const top = tall ? Math.min(scroller.scrollTop, all - (last - first) * ROW) : first * ROW;
+    const drawn = [space(top)];
+    for (let index = first; index < last; index++) {
+      const row = element("tr");
+      row.setAttribute("aria-rowindex", index + 2);
+      rows[shown[index]].forEach((value, column) => {
+        const cell = element("td", value === null ? "NULL" : value.slice(0, 300).replace(/[\r\n]+/g, " ⏎ "));
+        cell.className = value === null ? "null" : columns[column].number ? "number" : "";
+        if (index === active.row && column === active.column) {
+          cell.classList.add("active");
+          cell.id = "active";
+        }
+        cell.addEventListener("click", () => {
+          active = { row: index, column };
+          draw();
+        });
+        cell.addEventListener("dblclick", open);
+        row.append(cell);
+      });
+      drawn.push(row);
+    }
+    drawn.push(space(all - top - (last - first) * ROW));
+    body.replaceChildren(...drawn);
+    if (find("#active")) scroller.setAttribute("aria-activedescendant", "active");
+    else scroller.removeAttribute("aria-activedescendant");
+  }
+
+  function open() {
+    const row = rows[shown[active.row]];
+    if (!row) return;
+    find("#name").textContent = columns[active.column].name;
+    find("dialog pre").textContent = row[active.column] ?? "NULL";
+    dialog.showModal();
+  }
+
+  scroller.addEventListener("keydown", (event) => {
+    if (event.target !== scroller || event.altKey) return;
+    const far = event.metaKey || event.ctrlKey ? Infinity : 0;
+    const moves = {
+      ArrowDown: [far || 1, 0],
+      ArrowUp: [-(far || 1), 0],
+      ArrowRight: [0, far || 1],
+      ArrowLeft: [0, -(far || 1)],
+      PageDown: [fitting(), 0],
+      PageUp: [-fitting(), 0],
+      Home: [far && -far, -Infinity],
+      End: [far, Infinity],
+    };
+    if (event.key === "Enter") {
+      event.preventDefault();
+      open();
+      return;
+    }
+    const move = moves[event.key];
+    if (!move) return;
+    event.preventDefault();
+    const clamp = (value, count) => Math.max(0, Math.min(value, count - 1));
+    active = { row: clamp(active.row + move[0], shown.length), column: clamp(active.column + move[1], columns.length) };
+    const pixels = shown.length * ROW > MAX_HEIGHT ? scale() : ROW;
+    const first = Math.floor(scroller.scrollTop / pixels);
+    if (active.row < first) scroller.scrollTop = active.row * pixels;
+    else if (active.row >= first + fitting()) scroller.scrollTop = Math.ceil((active.row - fitting() + 1) * pixels);
+    draw();
+    find("#active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
+  scroller.addEventListener("scroll", draw);
+  addEventListener("resize", draw);
+  search.addEventListener("input", filter);
+  filter();
+});
+</script>

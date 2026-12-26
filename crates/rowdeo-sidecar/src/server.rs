@@ -4,17 +4,18 @@ use std::{
     collections::HashMap,
     io,
     panic::AssertUnwindSafe,
+    path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
 
 use futures_util::{FutureExt, future::BoxFuture, future::join_all};
 use rowdeo_core::{
-    Canceller, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, ExploreQuery,
-    Session, TableQuery, Target,
+    Batch, Canceller, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, ExploreQuery,
+    Session, TableQuery, Target, async_trait,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -26,6 +27,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    export::{Export, FileFormat},
     format::{self, Format},
     rpc::{self, RpcError},
 };
@@ -111,6 +113,9 @@ pub async fn serve(
 
     let running: Vec<_> = lock(&server.queries).drain().map(|(_, q)| q).collect();
     join_all(running.iter().map(|query| query.cancel())).await;
+    // An export holds its run until its unfinished file is removed.
+    let ended = join_all(running.iter().map(|query| query.run.lock()));
+    tokio::time::timeout(CANCEL_TIMEOUT, ended).await.ok();
     tasks.shutdown().await;
     if let Some(id) = shutdown_id {
         replies.send(rpc::response(&id, Ok(Value::Null))).await.ok();
@@ -144,7 +149,13 @@ struct OpenSession {
 
 /// A selection or a file being run.
 struct Query {
-    session_id: String,
+    /// `None` for rows that the extension holds.
+    session: Option<(String, Arc<dyn Session>)>,
+    driver: Arc<dyn Driver>,
+    /// Rows written to a file so far.
+    exported: AtomicUsize,
+    /// Where the extension sends the rows it holds.
+    pushed: Option<mpsc::Sender<Batch>>,
     /// Ends the local work. The server is told through `canceller`.
     token: CancellationToken,
     /// Set once the connection is open: nothing runs on the server before.
@@ -230,6 +241,35 @@ struct FormatParams {
     rows: Vec<Vec<Cell>>,
 }
 
+/// Opens rows that the extension already holds, as if a query had found them.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RowsParams {
+    query_id: String,
+    product: String,
+    columns: Vec<Column>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PushParams {
+    query_id: String,
+    rows: Vec<Vec<Cell>>,
+    done: bool,
+}
+
+/// Reads an open query to its end, into a file.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportParams {
+    query_id: String,
+    file: PathBuf,
+    format: FileFormat,
+    title: String,
+    /// The table that the rows come from, if they do.
+    path: Option<Vec<String>>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct FetchParams {
@@ -239,7 +279,7 @@ struct FetchParams {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CancelParams {
+struct QueryIdParams {
     query_id: String,
 }
 
@@ -261,6 +301,10 @@ impl Server {
             "target" => rpc::params(params).and_then(|p| self.target(p)),
             "format" => rpc::params(params).map(|p| server.format(p).boxed()),
             "fetch" => rpc::params(params).and_then(|p| server.fetch(p)),
+            "rows" => rpc::params(params).and_then(|p| self.rows(p)),
+            "push" => rpc::params(params).and_then(|p| self.push(p)),
+            "export" => rpc::params(params).and_then(|p| server.export(p)),
+            "progress" => rpc::params(params).and_then(|p| self.progress(&p)),
             "cancel" => rpc::params(params).map(|p| self.cancel(&p)),
             _ => Err(RpcError::unknown_method(method)),
         };
@@ -327,7 +371,10 @@ impl Server {
         self.session(&params.session_id)?;
         lock(&self.sessions).remove(&params.session_id);
         let queries: Vec<_> = lock(&self.queries)
-            .extract_if(|_, query| query.session_id == params.session_id)
+            .extract_if(|_, query| {
+                let session = query.session.as_ref();
+                session.is_some_and(|(id, _)| *id == params.session_id)
+            })
             .map(|(_, query)| query)
             .collect();
         Ok(async move {
@@ -354,27 +401,23 @@ impl Server {
     }
 
     async fn format(self: Arc<Self>, params: FormatParams) -> Reply {
-        let width = params.columns.len();
-        if width == 0 || params.rows.iter().any(|row| row.len() != width) {
-            return Err(RpcError::app(
-                "badRows",
-                "the rows do not match the columns",
-            ));
-        }
-        let speaks = |driver: &&Arc<dyn Driver>| {
-            let mut products = driver.products().iter();
-            products.any(|product| product.id == params.product)
-        };
-        let driver = self.drivers.iter().find(speaks);
-        let driver =
-            driver.ok_or_else(|| RpcError::app("unknownProduct", "unknown database type"))?;
+        check_width(&params.columns, &params.rows)?;
         Ok(json!(format::format(
-            driver.as_ref(),
+            self.driver(&params.product)?,
             params.format,
             params.target,
-            &params.columns,
+            params.columns,
             &params.rows,
         )?))
+    }
+
+    fn driver(&self, product: &str) -> Result<Arc<dyn Driver>, RpcError> {
+        let speaks = |driver: &&Arc<dyn Driver>| {
+            let mut products = driver.products().iter();
+            products.any(|known| known.id == product)
+        };
+        let driver = self.drivers.iter().find(speaks).cloned();
+        driver.ok_or_else(|| RpcError::app("unknownProduct", "unknown database type"))
     }
 
     fn preview(&self, params: ChangeParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
@@ -397,8 +440,10 @@ impl Server {
     }
 
     fn query(self: Arc<Self>, params: QueryParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
-        let OpenSession { driver, session } = self.session(&params.session_id)?;
-        let statements: Vec<_> = driver
+        let open = self.session(&params.session_id)?;
+        let session = open.session.clone();
+        let statements: Vec<_> = open
+            .driver
             .split(&params.sql)
             .into_iter()
             .map(str::to_owned)
@@ -407,7 +452,7 @@ impl Server {
             return Err(RpcError::app("emptyQuery", "there is nothing to run"));
         }
         let count = statements.len();
-        let query = self.register(params.session_id, &params.query_id)?;
+        let query = self.register(params.session_id, open, &params.query_id)?;
         Ok(async move {
             let opening = async { query.open(session.open().await?, statements).await };
             let opened = query.until_cancelled(opening).await;
@@ -418,8 +463,9 @@ impl Server {
     }
 
     fn table(self: Arc<Self>, params: TableParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
-        let session = self.session(&params.session_id)?.session;
-        let query = self.register(params.session_id, &params.query_id)?;
+        let open = self.session(&params.session_id)?;
+        let session = open.session.clone();
+        let query = self.register(params.session_id, open, &params.query_id)?;
         Ok(async move {
             let opening = async {
                 let (execution, statement) = session.open_table(&params.table).await?;
@@ -436,8 +482,9 @@ impl Server {
         self: Arc<Self>,
         params: ExploreParams,
     ) -> Result<BoxFuture<'static, Reply>, RpcError> {
-        let session = self.session(&params.session_id)?.session;
-        let query = self.register(params.session_id, &params.query_id)?;
+        let open = self.session(&params.session_id)?;
+        let session = open.session.clone();
+        let query = self.register(params.session_id, open, &params.query_id)?;
         Ok(async move {
             let mut reply = Value::Null;
             let opening = async {
@@ -453,9 +500,32 @@ impl Server {
     }
 
     /// From here on, the query can be cancelled.
-    fn register(&self, session_id: String, query_id: &str) -> Result<Arc<Query>, RpcError> {
+    fn register(
+        &self,
+        session_id: String,
+        open: OpenSession,
+        query_id: &str,
+    ) -> Result<Arc<Query>, RpcError> {
+        self.add(
+            query_id,
+            open.driver,
+            Some((session_id, open.session)),
+            None,
+        )
+    }
+
+    fn add(
+        &self,
+        query_id: &str,
+        driver: Arc<dyn Driver>,
+        session: Option<(String, Arc<dyn Session>)>,
+        pushed: Option<mpsc::Sender<Batch>>,
+    ) -> Result<Arc<Query>, RpcError> {
         let query = Arc::new(Query {
-            session_id,
+            session,
+            driver,
+            exported: AtomicUsize::new(0),
+            pushed,
             token: CancellationToken::new(),
             canceller: OnceLock::new(),
             run: tokio::sync::Mutex::new(Run {
@@ -473,6 +543,66 @@ impl Server {
         Ok(query)
     }
 
+    fn running(&self, query_id: &str) -> Result<Arc<Query>, RpcError> {
+        let query = lock(&self.queries).get(query_id).cloned();
+        query.ok_or_else(|| RpcError::app("unknownQuery", "this query has ended"))
+    }
+
+    fn rows(&self, params: RowsParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let driver = self.driver(&params.product)?;
+        // One batch waits while another is written: this holds back the extension.
+        let (sender, batches) = mpsc::channel(1);
+        let query = self.add(&params.query_id, driver, None, Some(sender))?;
+        let held = Held {
+            columns: params.columns,
+            batches,
+        };
+        Ok(async move {
+            query.open(Box::new(held), vec![String::new()]).await?;
+            Ok(Value::Null)
+        }
+        .boxed())
+    }
+
+    fn push(&self, params: PushParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let query = self.running(&params.query_id)?;
+        let mut batch = Batch::default();
+        batch.rows = params.rows;
+        batch.done = params.done;
+        Ok(async move {
+            if let Some(pushed) = &query.pushed {
+                let sending = async { pushed.send(batch).await.map_err(|_| Error::Cancelled) };
+                query.until_cancelled(sending).await?;
+            }
+            Ok(Value::Null)
+        }
+        .boxed())
+    }
+
+    fn export(
+        self: Arc<Self>,
+        params: ExportParams,
+    ) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let query = self.running(&params.query_id)?;
+        let query_id = params.query_id.clone();
+        Ok(async move {
+            let exported = AssertUnwindSafe(query.export(params)).catch_unwind().await;
+            lock(&self.queries).remove(&query_id);
+            if !matches!(exported, Ok(Ok(_))) && !query.token.is_cancelled() {
+                // The server, or the extension, may still be sending rows.
+                query.cancel().await.ok();
+            }
+            Ok(exported.map_err(|_| RpcError::internal())??)
+        }
+        .boxed())
+    }
+
+    fn progress(&self, params: &QueryIdParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let query = self.running(&params.query_id)?;
+        let rows = query.exported.load(Ordering::Relaxed);
+        Ok(async move { Ok(json!({ "rows": rows })) }.boxed())
+    }
+
     fn opened(&self, query_id: &str, result: Result<(), Error>) -> Result<(), RpcError> {
         if result.is_err() {
             lock(&self.queries).remove(query_id);
@@ -483,10 +613,7 @@ impl Server {
     /// One batch of the current statement, starting it if needed. The client asks for the next
     /// batch when it wants it: this is the backpressure, down to the database.
     fn fetch(self: Arc<Self>, params: FetchParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
-        let query = lock(&self.queries)
-            .get(&params.query_id)
-            .cloned()
-            .ok_or_else(|| RpcError::app("unknownQuery", "this query has ended"))?;
+        let query = self.running(&params.query_id)?;
         Ok(async move {
             let max_rows = params.max_rows.clamp(1, MAX_ROWS);
             let fetching = query.until_cancelled(query.next_batch(max_rows));
@@ -500,7 +627,7 @@ impl Server {
         .boxed())
     }
 
-    fn cancel(&self, params: &CancelParams) -> BoxFuture<'static, Reply> {
+    fn cancel(&self, params: &QueryIdParams) -> BoxFuture<'static, Reply> {
         let query = lock(&self.queries).remove(&params.query_id);
         async move {
             // Already over: there is nothing left to stop.
@@ -540,36 +667,76 @@ impl Query {
     /// The answer to `fetch`, and whether the whole query is done.
     async fn next_batch(&self, max_rows: usize) -> Result<(Value, bool), Error> {
         let mut run = self.run.lock().await;
-        let run = &mut *run;
-        // Another `fetch` may have ended the query while this one waited for the lock.
-        let (Some(execution), Some(statement)) =
-            (&mut run.execution, run.statements.get(run.current))
-        else {
-            return Err(Error::Cancelled);
-        };
-        let index = run.current;
-        let columns = if run.started {
-            None
-        } else {
-            Some(execution.start(statement).await?)
-        };
-        run.started = true;
-        let batch = execution.next_batch(max_rows).await?;
-        if batch.done {
-            run.current += 1;
-            run.started = false;
-        }
-        let done = run.current == run.statements.len();
+        let step = run.step(max_rows).await?;
         let reply = json!({
-            "statement": index,
+            "statement": step.statement,
             // Only with the first batch of a statement.
-            "columns": columns,
-            "rows": batch.rows,
-            "affected": batch.affected,
-            "statementDone": batch.done,
-            "done": done,
+            "columns": step.columns,
+            "rows": step.batch.rows,
+            "affected": step.batch.affected,
+            "statementDone": step.batch.done,
+            "done": step.done,
         });
-        Ok((reply, done))
+        Ok((reply, step.done))
+    }
+
+    async fn export(&self, params: ExportParams) -> Result<Value, Error> {
+        let mut run = self.run.lock().await;
+        // Only INSERT needs to know the table.
+        let target = match (&self.session, &params.path) {
+            (Some((_, session)), Some(path))
+                if params.format == FileFormat::Text(Format::Insert) =>
+            {
+                Some(self.until_cancelled(session.target(path)).await?)
+            }
+            _ => None,
+        };
+        let mut export = None;
+        loop {
+            let step = self.until_cancelled(run.step(MAX_ROWS)).await?;
+            let mut created = None;
+            if let Some(columns) = step.columns.filter(|columns| !columns.is_empty()) {
+                if export.is_some() {
+                    return Err(Error::Unsupported(
+                        "This query has several results, and a file takes one. Select a single statement."
+                            .into(),
+                    ));
+                }
+                let (file, format) = (params.file.clone(), params.format);
+                let (driver, target) = (self.driver.clone(), target.clone());
+                let title = params.title.clone();
+                created =
+                    Some(move || Export::create(&file, format, driver, target, columns, &title));
+            }
+            let count = step.batch.rows.len();
+            // Not raced with the cancellation: when this returns, nobody writes any more.
+            export = on_disk(move || {
+                let mut export = match created {
+                    Some(create) => Some(create()?),
+                    None => export,
+                };
+                if let Some(export) = &mut export {
+                    export.rows(&step.batch.rows)?;
+                }
+                Ok(export)
+            })
+            .await?;
+            self.exported.fetch_add(count, Ordering::Relaxed);
+            if step.done {
+                break;
+            }
+        }
+        let Some(export) = export else {
+            return Err(Error::Unsupported(
+                "There is nothing to export: no rows came back.".into(),
+            ));
+        };
+        if self.token.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let formulas = on_disk(move || export.finish()).await?;
+        let rows = self.exported.load(Ordering::Relaxed);
+        Ok(json!({ "rows": rows, "formulas": formulas }))
     }
 
     /// Returns once the server was told to stop. The connection closes when the last user of
@@ -589,13 +756,101 @@ impl Query {
     }
 }
 
+struct Step {
+    statement: usize,
+    /// Only with the first batch of a statement.
+    columns: Option<Vec<Column>>,
+    batch: Batch,
+    /// The last statement is over.
+    done: bool,
+}
+
+impl Run {
+    async fn step(&mut self, max_rows: usize) -> Result<Step, Error> {
+        // Another request may have ended the query while this one waited for the lock.
+        let (Some(execution), Some(sql)) = (&mut self.execution, self.statements.get(self.current))
+        else {
+            return Err(Error::Cancelled);
+        };
+        let statement = self.current;
+        let columns = if self.started {
+            None
+        } else {
+            Some(execution.start(sql).await?)
+        };
+        self.started = true;
+        let batch = execution.next_batch(max_rows).await?;
+        if batch.done {
+            self.current += 1;
+            self.started = false;
+        }
+        Ok(Step {
+            statement,
+            columns,
+            batch,
+            done: self.current == self.statements.len(),
+        })
+    }
+}
+
+/// Files block: not on the threads that serve the requests.
+async fn on_disk<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, Error> + Send + 'static,
+) -> Result<T, Error> {
+    let done = tokio::task::spawn_blocking(work).await;
+    done.unwrap_or_else(|_| Err(Error::Unsupported("The file could not be written".into())))
+}
+
+fn check_width(columns: &[Column], rows: &[Vec<Cell>]) -> Result<(), RpcError> {
+    if columns.is_empty() || rows.iter().any(|row| row.len() != columns.len()) {
+        return Err(RpcError::app(
+            "badRows",
+            "the rows do not match the columns",
+        ));
+    }
+    Ok(())
+}
+
+/// The rows of a grid, as the extension sends them.
+struct Held {
+    columns: Vec<Column>,
+    batches: mpsc::Receiver<Batch>,
+}
+
+#[async_trait]
+impl Execution for Held {
+    fn canceller(&self) -> Arc<dyn Canceller> {
+        Arc::new(Nothing)
+    }
+    async fn start(&mut self, _: &str) -> Result<Vec<Column>, Error> {
+        Ok(self.columns.clone())
+    }
+    async fn next_batch(&mut self, _: usize) -> Result<Batch, Error> {
+        let batch = self.batches.recv().await.ok_or(Error::Cancelled)?;
+        if batch.rows.iter().any(|row| row.len() != self.columns.len()) {
+            return Err(Error::Unsupported(
+                "the rows do not match the columns".into(),
+            ));
+        }
+        Ok(batch)
+    }
+}
+
+/// No server to tell.
+struct Nothing;
+
+#[async_trait]
+impl Canceller for Nothing {
+    async fn cancel(&self) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicUsize;
-
     use rowdeo_core::{
-        Address, Applied, Batch, Capabilities, Dialect, Editing, Exploration, Kind, Node, NodeKind,
-        Product, Result, async_trait,
+        Address, Applied, Capabilities, Dialect, Editing, Exploration, Kind, Node, NodeKind,
+        Product, Result,
         explore::{Explored, Measure, Scope},
         split_statements,
     };
@@ -941,6 +1196,125 @@ mod tests {
         assert!(reply["text"].to_string().contains("table_name"));
         params["rows"] = json!([["1"]]);
         assert_eq!(client.error_kind("format", params).await, "badRows");
+    }
+
+    fn export(file: &std::path::Path, format: &str) -> Value {
+        json!({ "queryId": "q", "file": file, "format": format, "title": "t" })
+    }
+
+    fn files(folder: &tempfile::TempDir) -> Vec<String> {
+        let files = std::fs::read_dir(folder.path()).unwrap();
+        files
+            .map(|file| file.unwrap().file_name().into_string().unwrap())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn exports_a_query_batch_by_batch() {
+        let mut client = Client::connected().await;
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("a.csv");
+        std::fs::write(&file, "before").unwrap();
+        client.query("rows 25000").await;
+        let reply = client.ok("export", export(&file, "csv")).await;
+        assert_eq!(reply, json!({ "rows": 25_000, "formulas": 0 }));
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.starts_with("n\n25000,\n24999,\n") && text.ends_with("\n1,\n"));
+        assert_eq!(files(&folder), ["a.csv"]);
+        let after = client
+            .error_kind("progress", json!({ "queryId": "q" }))
+            .await;
+        assert_eq!(after, "unknownQuery");
+    }
+
+    #[tokio::test]
+    async fn an_export_that_does_not_end_leaves_the_folder_as_it_was() {
+        let mut client = Client::connected().await;
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("a.json");
+        std::fs::write(&file, "before").unwrap();
+        for (sql, kind) in [
+            ("rows 2; rows 1", "unsupported"),
+            ("rows 2; fail", "server"),
+        ] {
+            client.query(sql).await;
+            assert_eq!(
+                client.error_kind("export", export(&file, "json")).await,
+                kind
+            );
+        }
+        let stopped = client.fake.cancelled.load(Ordering::SeqCst);
+        assert_eq!(stopped, 2);
+        client.query("rows 7; hang").await;
+        client.send("e", "export", export(&file, "json")).await;
+        // The first rows are written, and the server works on the next ones.
+        loop {
+            let progress = client.ok("progress", json!({ "queryId": "q" })).await;
+            if progress == json!({ "rows": 7 }) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(files(&folder).len(), 2);
+        client.send("c", "cancel", json!({ "queryId": "q" })).await;
+        let mut replies = [client.receive().await, client.receive().await];
+        replies.sort_by_key(|reply| reply["id"].to_string());
+        assert_eq!(replies[0]["result"], json!({ "cancelled": true }));
+        assert_eq!(replies[1]["error"]["data"]["kind"], "cancelled");
+        assert_eq!(client.fake.cancelled.load(Ordering::SeqCst), stopped + 1);
+        assert_eq!(files(&folder), ["a.json"]);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "before");
+        client.query("rows 1").await;
+        let nowhere = folder.path().join("missing").join("a.json");
+        assert_eq!(
+            client.error_kind("export", export(&nowhere, "json")).await,
+            "unsupported"
+        );
+    }
+
+    #[tokio::test]
+    async fn exports_the_rows_that_the_extension_holds() {
+        let mut client = Client::connected().await;
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("a.sql");
+        let columns = json!([{ "name": "a", "typeName": "int" }]);
+        let open = json!({ "queryId": "q", "product": "fake", "columns": columns });
+        client.ok("rows", open.clone()).await;
+        client.send("e", "export", export(&file, "insert")).await;
+        for (rows, done) in [(json!([["1"], [null]]), false), (json!([["3"]]), true)] {
+            let push = json!({ "queryId": "q", "rows": rows, "done": done });
+            client.send("p", "push", push).await;
+        }
+        let mut replies = vec![];
+        for _ in 0..3 {
+            replies.push(client.receive().await);
+        }
+        replies.retain(|reply| reply["id"] == "e");
+        assert_eq!(replies[0]["result"], json!({ "rows": 3, "formulas": 0 }));
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            text.contains("\"table_name\" (\"a\") VALUES\n    (1),\n    (NULL);"),
+            "{text}"
+        );
+
+        client.ok("rows", open).await;
+        // The second one waits: it must not wait for ever.
+        for (id, rows) in [("p1", json!([["1", "2"]])), ("p2", json!([["1"]]))] {
+            let push = json!({ "queryId": "q", "rows": rows, "done": false });
+            client.send(id, "push", push).await;
+        }
+        assert_eq!(client.receive().await["id"], "p1");
+        client.send("e", "export", export(&file, "insert")).await;
+        let mut kinds = vec![];
+        for _ in 0..2 {
+            let reply = client.receive().await;
+            kinds.push((reply["id"].clone(), reply["error"]["data"]["kind"].clone()));
+        }
+        assert!(
+            kinds.contains(&(json!("e"), json!("unsupported"))),
+            "{kinds:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
     }
 
     #[tokio::test]

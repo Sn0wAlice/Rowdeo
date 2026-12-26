@@ -11,9 +11,9 @@ mod script;
 use std::{collections::HashMap, error::Error as _, sync::Arc, time::Duration};
 
 use rowdeo_core::{
-    Applied, Cell, Change, ConnectConfig, Dialect, Driver, Editing, Error, Execution, Exploration,
-    ExploreQuery, Kind, Node, Product, READ_ONLY_REFUSAL, Result, Session, Syntax, TableQuery,
-    Target, Tls, async_trait, explore::Scope, split_statements, tls_config,
+    ALL_ROWS, Applied, Cell, Change, ConnectConfig, Dialect, Driver, Editing, Error, Execution,
+    Exploration, ExploreQuery, Kind, Node, Product, READ_ONLY_REFUSAL, Result, Session, Syntax,
+    TableQuery, Target, Tls, async_trait, explore::Scope, split_statements, tls_config,
 };
 use tokio::{sync::Mutex, task::JoinHandle, time::timeout};
 use tokio_postgres::{CancelToken, Client, Config, NoTls, SimpleQueryMessage, config::SslMode};
@@ -188,7 +188,7 @@ impl Session for PostgresSession {
         let order: Vec<_> = order.iter().map(|name| quote(name)).collect();
         let table = qualified(schema, relation);
         let mut statement = query.select(&table, &order.join(", "), quote);
-        if !flavor.offset {
+        if !flavor.offset && query.limit != ALL_ROWS {
             let (first, last) = (query.offset, query.offset + u64::from(query.limit));
             let written = format!(" LIMIT {} OFFSET {}", query.limit, query.offset);
             statement.truncate(statement.len() - written.len());

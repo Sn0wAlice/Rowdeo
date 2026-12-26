@@ -17,7 +17,9 @@ fn affinity(type_name: &str) -> Affinity {
 
 pub fn kind(type_name: &str) -> Kind {
     match affinity(type_name) {
-        Affinity::Number => Kind::Number,
+        // Any other number of SQLite is a float.
+        Affinity::Number if type_name.to_ascii_uppercase().contains("INT") => Kind::Number,
+        Affinity::Number => Kind::Float,
         Affinity::Text | Affinity::None => Kind::Text,
     }
 }

@@ -17,7 +17,7 @@ pub use product::{Address, Capabilities, Product};
 pub use script::{Kind, Target};
 use serde::{Deserialize, Serialize};
 pub use split::{Dialect, split_statements};
-pub use table::{Sort, TableQuery, size_text};
+pub use table::{ALL_ROWS, Sort, TableQuery, size_text};
 pub use tls::tls_config;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
