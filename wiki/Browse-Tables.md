@@ -33,7 +33,7 @@ Click a column header to sort by it, again for the other direction, and a third 
 ## The grid
 
 - Drag the edge of a header to resize a column.
-- Select a cell and copy it: you get the whole value, even when the cell shows only its start.
+- Select a cell and copy it: you get the whole value, even when the cell shows only its start. Several cells can be [copied as CSV, JSON, SQL and more](Copy-Rows).
 - Press `Space`, or double-click where cells cannot be edited, to open the value in a side panel.
 - `NULL` is written differently from a text, so it cannot be mistaken for one.
 

@@ -5,13 +5,14 @@ mod execution;
 mod explore;
 mod introspect;
 mod products;
+mod script;
 
 use std::{collections::HashMap, error::Error as _, sync::Arc, time::Duration};
 
 use rowdeo_core::{
-    Applied, Change, ConnectConfig, Dialect, Driver, Editing, Error, Execution, Exploration,
-    ExploreQuery, Node, Product, READ_ONLY_REFUSAL, Result, Session, Syntax, TableQuery, Tls,
-    async_trait, explore::Scope, split_statements, tls_config,
+    Applied, Cell, Change, ConnectConfig, Dialect, Driver, Editing, Error, Execution, Exploration,
+    ExploreQuery, Kind, Node, Product, READ_ONLY_REFUSAL, Result, Session, Syntax, TableQuery,
+    Target, Tls, async_trait, explore::Scope, split_statements, tls_config,
 };
 use tokio::{sync::Mutex, task::JoinHandle, time::timeout};
 use tokio_postgres::{CancelToken, Client, Config, NoTls, SimpleQueryMessage, config::SslMode};
@@ -45,6 +46,14 @@ impl Driver for PostgresDriver {
             folds_case: true,
             ..Syntax::default()
         }
+    }
+
+    fn kind(&self, type_name: &str) -> Kind {
+        script::kind(type_name)
+    }
+
+    fn literal(&self, type_name: &str, value: &Cell) -> Result<String> {
+        Ok(script::literal(type_name, value))
     }
 
     async fn connect(
@@ -209,6 +218,12 @@ impl Session for PostgresSession {
         }
         let execution = execution::PostgresExecution::new(connection, self.connector.clone());
         Ok((Box::new(execution), exploration))
+    }
+
+    async fn target(&self, path: &[String]) -> Result<Target> {
+        let [database, schema, relation] = table_path(path)?;
+        let browsing = self.browse(database).await?;
+        script::target(&browsing.client, &self.connector.flavor, schema, relation).await
     }
 
     async fn editing(&self, path: &[String]) -> Result<Editing> {

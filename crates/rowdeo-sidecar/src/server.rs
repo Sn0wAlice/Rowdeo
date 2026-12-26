@@ -13,7 +13,8 @@ use std::{
 
 use futures_util::{FutureExt, future::BoxFuture, future::join_all};
 use rowdeo_core::{
-    Canceller, Change, ConnectConfig, Driver, Error, Execution, ExploreQuery, Session, TableQuery,
+    Canceller, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, ExploreQuery,
+    Session, TableQuery, Target,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -24,7 +25,10 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::rpc::{self, RpcError};
+use crate::{
+    format::{self, Format},
+    rpc::{self, RpcError},
+};
 
 /// Changes with every incompatible change of the messages; the extension must have the same.
 const PROTOCOL_VERSION: u32 = 2;
@@ -215,6 +219,17 @@ struct ChangeParams {
     changes: Vec<Change>,
 }
 
+/// Rows that the extension already holds, for the clipboard. Needs no connection.
+#[derive(Deserialize)]
+struct FormatParams {
+    product: String,
+    format: Format,
+    /// `None` when the rows are not those of a known table.
+    target: Option<Target>,
+    columns: Vec<Column>,
+    rows: Vec<Vec<Cell>>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct FetchParams {
@@ -243,6 +258,8 @@ impl Server {
             "editing" => rpc::params(params).and_then(|p| self.editing(p)),
             "preview" => rpc::params(params).and_then(|p| self.preview(p)),
             "apply" => rpc::params(params).and_then(|p| self.apply(p)),
+            "target" => rpc::params(params).and_then(|p| self.target(p)),
+            "format" => rpc::params(params).map(|p| server.format(p).boxed()),
             "fetch" => rpc::params(params).and_then(|p| server.fetch(p)),
             "cancel" => rpc::params(params).map(|p| self.cancel(&p)),
             _ => Err(RpcError::unknown_method(method)),
@@ -329,6 +346,35 @@ impl Server {
     fn editing(&self, params: IntrospectParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
         let session = self.session(&params.session_id)?.session;
         Ok(async move { Ok(json!(session.editing(&params.path).await?)) }.boxed())
+    }
+
+    fn target(&self, params: IntrospectParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let session = self.session(&params.session_id)?.session;
+        Ok(async move { Ok(json!(session.target(&params.path).await?)) }.boxed())
+    }
+
+    async fn format(self: Arc<Self>, params: FormatParams) -> Reply {
+        let width = params.columns.len();
+        if width == 0 || params.rows.iter().any(|row| row.len() != width) {
+            return Err(RpcError::app(
+                "badRows",
+                "the rows do not match the columns",
+            ));
+        }
+        let speaks = |driver: &&Arc<dyn Driver>| {
+            let mut products = driver.products().iter();
+            products.any(|product| product.id == params.product)
+        };
+        let driver = self.drivers.iter().find(speaks);
+        let driver =
+            driver.ok_or_else(|| RpcError::app("unknownProduct", "unknown database type"))?;
+        Ok(json!(format::format(
+            driver.as_ref(),
+            params.format,
+            params.target,
+            &params.columns,
+            &params.rows,
+        )?))
     }
 
     fn preview(&self, params: ChangeParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
@@ -548,8 +594,8 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use rowdeo_core::{
-        Address, Applied, Batch, Capabilities, Column, Dialect, Editing, Exploration, Node,
-        NodeKind, Product, Result, async_trait,
+        Address, Applied, Batch, Capabilities, Dialect, Editing, Exploration, Kind, Node, NodeKind,
+        Product, Result, async_trait,
         explore::{Explored, Measure, Scope},
         split_statements,
     };
@@ -593,6 +639,12 @@ mod tests {
         fn split<'a>(&self, text: &'a str) -> Vec<&'a str> {
             split_statements(text, Dialect::default())
         }
+        fn kind(&self, _: &str) -> Kind {
+            Kind::Number
+        }
+        fn literal(&self, _: &str, value: &Cell) -> Result<String> {
+            Ok(value.clone().unwrap_or("NULL".into()))
+        }
         async fn connect(&self, _: &'static Product, _: ConnectConfig) -> Result<Arc<dyn Session>> {
             Ok(Arc::new(self.clone()))
         }
@@ -628,6 +680,13 @@ mod tests {
                 statements: vec!["rows 1".into(), "hang".into()],
             };
             Ok((self.open().await?, exploration))
+        }
+        async fn target(&self, path: &[String]) -> Result<Target> {
+            Ok(Target {
+                name: path.join("."),
+                key: vec!["id".into()],
+                ..Target::default()
+            })
         }
         async fn editing(&self, _: &[String]) -> Result<Editing> {
             Ok(Editing::default())
@@ -858,6 +917,30 @@ mod tests {
         replies.sort_by_key(|reply| reply["id"].to_string());
         assert_eq!(replies[1]["error"]["data"]["kind"], "cancelled");
         assert_eq!(client.fake.cancelled.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn writes_rows_as_text() {
+        let mut client = Client::connected().await;
+        let table = json!({ "sessionId": "1", "path": ["a", "b"] });
+        let target = client.ok("target", table).await;
+        let column = |name: &str| json!({ "name": name, "typeName": "int" });
+        let mut params = json!({
+            "product": "fake", "format": "update", "target": target,
+            "columns": [column("id"), column("n")], "rows": [["1", null]],
+        });
+        let sql = "UPDATE a.b SET \"n\" = NULL WHERE \"id\" = 1;\n";
+        let expected = json!({ "text": sql, "formulas": 0, "nulls": 0 });
+        assert_eq!(client.ok("format", params.clone()).await, expected);
+        // The rows of a query have no table, so no key.
+        params["target"] = Value::Null;
+        let refused = client.error_kind("format", params.clone()).await;
+        assert_eq!(refused, "unsupported");
+        params["format"] = "insert".into();
+        let reply = client.ok("format", params.clone()).await;
+        assert!(reply["text"].to_string().contains("table_name"));
+        params["rows"] = json!([["1"]]);
+        assert_eq!(client.error_kind("format", params).await, "badRows");
     }
 
     #[tokio::test]

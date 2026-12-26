@@ -20,6 +20,7 @@ Rowdeo is in preview.
 - **Query.** Run a whole `.sql` file or just the selection. Several statements give several results.
 - **Complete.** Tables, columns, keywords and enum values are suggested as you type.
 - **Handle big results.** Rows load in batches and the grid only draws what you see. Loading pauses after a million rows; change that with `rowdeo.results.maxRows`.
+- **Copy.** Select cells, rows or columns and copy them as CSV, JSON, Markdown, HTML, XML, `INSERT`, `UPDATE` or an `IN` list, in the SQL of your database.
 - **Stop for real.** Cancelling a query stops it on the server too.
 - **Keep every digit.** Big integers, decimals and dates are shown without losing precision.
 

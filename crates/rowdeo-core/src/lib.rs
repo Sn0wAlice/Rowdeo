@@ -3,6 +3,7 @@
 mod edit;
 pub mod explore;
 mod product;
+pub mod script;
 mod split;
 mod table;
 mod tls;
@@ -13,6 +14,7 @@ pub use async_trait::async_trait;
 pub use edit::{Applied, Change, Editing, Values, value_of};
 pub use explore::{Exploration, ExploreQuery};
 pub use product::{Address, Capabilities, Product};
+pub use script::{Kind, Target};
 use serde::{Deserialize, Serialize};
 pub use split::{Dialect, split_statements};
 pub use table::{Sort, TableQuery, size_text};
@@ -125,7 +127,7 @@ pub struct Node {
     pub detail: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Column {
     pub name: String,
@@ -193,6 +195,17 @@ pub trait Driver: Send + Sync {
     fn syntax(&self) -> Syntax {
         Syntax::default()
     }
+    /// A name in SQL text.
+    fn quote(&self, name: &str) -> String {
+        let quote = self.syntax().quote;
+        let name = name.replace(quote, &format!("{quote}{quote}"));
+        format!("{quote}{name}{quote}")
+    }
+    /// What a type of a result holds.
+    fn kind(&self, type_name: &str) -> Kind;
+    /// A value in SQL text that the user copies: it means the same for a column of this type.
+    /// An error when the grid does not show all of it.
+    fn literal(&self, type_name: &str, value: &Cell) -> Result<String>;
     /// `product` is one of its own, and accepts `config`.
     async fn connect(
         &self,
@@ -222,6 +235,8 @@ pub trait Session: Send + Sync {
             "this database cannot be explored".into(),
         ))
     }
+    /// How to write the rows of the table at `path` as SQL text.
+    async fn target(&self, path: &[String]) -> Result<Target>;
     /// What the table at `path` accepts.
     async fn editing(&self, path: &[String]) -> Result<Editing>;
     /// The SQL that `apply` would run, for the user to review. Writes nothing.

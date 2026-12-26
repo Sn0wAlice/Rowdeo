@@ -1,7 +1,8 @@
 import type { FromResults, ToResults } from "../src/messages.ts";
 import { createEmpty, type Empty } from "./empty.ts";
+import { copyRequest } from "./copy.ts";
 import { Rows } from "./rows.ts";
-import { find, icon, showFacts, showMessage } from "./ui.ts";
+import { find, icon, keys, onFocus, showFacts, showMessage } from "./ui.ts";
 import { createViewer, duration, plural } from "./viewer.ts";
 
 declare function acquireVsCodeApi(): { postMessage(message: FromResults): void };
@@ -13,6 +14,7 @@ document.body.innerHTML = `
   <span class="select" hidden><select aria-label="Statement"></select>${icon("chevron")}</span>
   <span class="status" role="status"></span>
   <span class="actions">
+    <button class="copy-as quiet" title="Copy the selected cells in another format (${keys("⇧⌘C", "Ctrl+Shift+C")})">${icon("copy")} Copy As…</button>
     <button class="more" hidden>Continue</button>
     <button class="stop secondary" hidden>Cancel</button>
   </span>
@@ -27,10 +29,18 @@ const status = find(".status");
 const more = find(".more");
 const stop = find(".stop");
 const errorBox = find(".message");
-const viewer = createViewer(find("main"));
+const copy = find<HTMLButtonElement>(".copy-as");
+const viewer = createViewer(find("main"), {
+  onSelect: () => {
+    showStatus();
+  },
+  onRefuse: (reason) => {
+    vscode.postMessage({ type: "copyRefused", reason });
+  },
+});
 const showEmpty = createEmpty(find("main"));
 
-const RUN_KEYS = navigator.platform.startsWith("Mac") ? "⌘⌥Enter" : "Ctrl+Alt+Enter";
+const RUN_KEYS = keys("⌘⌥Enter", "Ctrl+Alt+Enter");
 
 let statements: Rows[] = [];
 let shown = 0;
@@ -98,9 +108,13 @@ function showStatus(): void {
   showEmpty(empty());
   const rows = statements[shown];
   const time = duration(elapsed);
+  copy.hidden = !rows?.count;
+  copy.disabled = !viewer.area();
+  const selection = viewer.describe();
   document.body.classList.toggle("working", state === "running");
   if (state === "done" && rows?.count) {
-    showFacts(status, `${plural(rows.count, "row")} roped in ${time}`, connection);
+    const roped = `${plural(rows.count, "row")} roped in ${time}`;
+    showFacts(status, ...facts(roped, connection, selection));
     return;
   }
   const parts: string[] = [];
@@ -117,8 +131,18 @@ function showStatus(): void {
     failed: "Failed",
     cancelled: "Cancelled",
   }[state];
-  const [first = "", ...others] = [now, ...parts, time, connection].filter((part) => part !== "");
-  showFacts(status, first, ...others);
+  showFacts(status, ...facts(now, ...parts, time, connection, selection));
+}
+
+/** Without those that have nothing to say. */
+function facts(...all: string[]): [string, ...string[]] {
+  const [first = "", ...others] = all.filter((fact) => fact !== "");
+  return [first, ...others];
+}
+
+function copyAs(): void {
+  const rows = statements[shown];
+  vscode.postMessage(copyRequest(rows ?? new Rows([]), viewer.area()));
 }
 
 function measure(): void {
@@ -161,6 +185,9 @@ window.addEventListener("message", ({ data }: MessageEvent<ToResults>) => {
       viewer.show(statements[shown]);
       setState("running");
       break;
+    case "copyAs":
+      copyAs();
+      break;
     case "opened":
       next();
       break;
@@ -197,6 +224,7 @@ window.addEventListener("message", ({ data }: MessageEvent<ToResults>) => {
   }
 });
 
+copy.addEventListener("click", copyAs);
 more.addEventListener("click", () => {
   limit = loaded + maxRows;
   startedAt = performance.now() - elapsed;
@@ -219,4 +247,7 @@ setInterval(() => {
 }, 100);
 
 showStatus();
+onFocus((focused) => {
+  vscode.postMessage({ type: "focus", focused });
+});
 vscode.postMessage({ type: "ready" });

@@ -997,6 +997,27 @@ async fn connection_errors_are_clear_and_hold_no_secret(server: Server) {
     assert!(error.to_string().contains("TLS"), "{error}");
 }
 
+async fn copies_every_type_as_sql(server: Server) {
+    let session = server.connect(false).await;
+    // Its catalog leaves out the backticks: such a table cannot be found there.
+    let copy = match server.product {
+        "starrocks" => "copied types",
+        _ => "copied `types",
+    };
+    let [from, to] = ["types", copy].map(|name| path(["demo", name]));
+    let table = format!("`{}`", copy.replace('`', "``"));
+    // The test data has zero dates, which the servers refuse by default.
+    let create = format!(
+        "SET sql_mode = 'STRICT_ALL_TABLES'; DROP TABLE IF EXISTS {table};
+        CREATE TABLE {table} LIKE types"
+    );
+    rowdeo_testkit::copy_types(&MysqlDriver, session.as_ref(), &from, (&to, &create)).await;
+    let mut execution = session.open().await.unwrap();
+    run(&mut execution, &format!("DROP TABLE {table}"))
+        .await
+        .unwrap();
+}
+
 async fn keeps_the_common_contract(server: Server) {
     rowdeo_testkit::check(rowdeo_testkit::Sample {
         driver: &MysqlDriver,
@@ -1029,6 +1050,7 @@ macro_rules! server {
 
 server! { mysql, 55500, heavy: any(),
     keeps_the_common_contract()
+    copies_every_type_as_sql()
     browses_every_level()
     reads_every_type_without_loss(&[])
     read_only_cannot_be_escaped()
@@ -1051,6 +1073,7 @@ server! { mysql, 55500, heavy: any(),
 
 server! { mariadb, 55501, heavy: any(),
     keeps_the_common_contract()
+    copies_every_type_as_sql()
     browses_every_level()
     reads_every_type_without_loss(&[("js", "text", r#"{"b": 1.10, "a": 1234567890123456789}"#, "null")])
     read_only_cannot_be_escaped()
@@ -1074,6 +1097,7 @@ server! { mariadb, 55501, heavy: any(),
 
 server! { tidb, 55502, heavy: any(),
     keeps_the_common_contract()
+    copies_every_type_as_sql()
     browses_every_level()
     reads_every_type_without_loss(&[])
     another_server_cannot_pass_for_read_only()
@@ -1094,6 +1118,7 @@ server! { tidb, 55502, heavy: any(),
 
 server! { singlestore, 55503, heavy: all(),
     keeps_the_common_contract()
+    copies_every_type_as_sql()
     browses_every_level()
     reads_every_type_without_loss(&[
         ("js", "json", r#"{"a":1234567890123456789,"b":1.5}"#, "null"),
@@ -1202,6 +1227,7 @@ mod any {
 
 server! { doris, 55504, heavy: all(),
     keeps_the_common_contract()
+    copies_every_type_as_sql()
     browses_every_level()
     another_server_cannot_pass_for_read_only()
     settings_last_for_the_whole_file(false)
@@ -1222,6 +1248,7 @@ server! { doris, 55504, heavy: all(),
 
 server! { starrocks, 55505, heavy: all(),
     keeps_the_common_contract()
+    copies_every_type_as_sql()
     browses_every_level()
     another_server_cannot_pass_for_read_only()
     settings_last_for_the_whole_file(false)

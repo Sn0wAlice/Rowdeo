@@ -1,7 +1,8 @@
 import * as vscode from "vscode";
 import { Completion } from "./completion.ts";
 import { addressOf, Connections } from "./connections.ts";
-import { errorMessage, openConnectionForm } from "./form.ts";
+import { askSelection } from "./copy.ts";
+import { openConnectionForm, showError } from "./form.ts";
 import { driverIcon, writableBadge } from "./icons.ts";
 import type { Connection } from "./messages.ts";
 import { ResultsView } from "./results.ts";
@@ -159,7 +160,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       try {
         await action(...args);
       } catch (error) {
-        void vscode.window.showErrorMessage(`Rowdeo: ${errorMessage(error)}`);
+        showError(error);
       }
     });
   const onConnection = (
@@ -193,6 +194,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       return uri && selectConnection(uri);
     }),
     command("cancelQuery", () => results.cancel()),
+    command("copyAs", () => {
+      askSelection();
+      return undefined;
+    }),
+    command("copy", async () =>
+      vscode.commands.executeCommand("editor.action.clipboardCopyAction"),
+    ),
     command("addConnection", () => {
       openConnectionForm(extensionUri, connections);
       return undefined;

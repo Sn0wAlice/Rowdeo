@@ -4,6 +4,7 @@ mod edit;
 mod execution;
 mod explore;
 mod introspect;
+mod script;
 mod text;
 
 use std::{
@@ -15,9 +16,9 @@ use std::{
 use futures_util::StreamExt;
 use nativeclick::{Client, ClientOptions, NativeclickError, block::Block};
 use rowdeo_core::{
-    Address, Applied, Capabilities, Change, ConnectConfig, Dialect, Driver, Editing, Error,
-    Execution, Exploration, ExploreQuery, Node, Product, READ_ONLY_REFUSAL, Result, Session,
-    Syntax, TableQuery, Tls, async_trait, split_statements, tls_config,
+    Address, Applied, Capabilities, Cell, Change, ConnectConfig, Dialect, Driver, Editing, Error,
+    Execution, Exploration, ExploreQuery, Kind, Node, Product, READ_ONLY_REFUSAL, Result, Session,
+    Syntax, TableQuery, Target, Tls, async_trait, split_statements, tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{net::TcpStream, sync::Mutex, time::timeout};
@@ -81,6 +82,18 @@ impl Driver for ClickHouseDriver {
             hash_comments: true,
             ..Syntax::default()
         }
+    }
+
+    fn quote(&self, name: &str) -> String {
+        quote(name)
+    }
+
+    fn kind(&self, type_name: &str) -> Kind {
+        script::kind(type_name)
+    }
+
+    fn literal(&self, type_name: &str, value: &Cell) -> Result<String> {
+        script::literal(type_name, value)
     }
 
     async fn connect(
@@ -163,6 +176,15 @@ impl Session for ClickHouseSession {
         let browsing = self.browse().await?;
         let exploration = explore::plan(&browsing.client, database, table, query).await?;
         Ok((self.open().await?, exploration))
+    }
+
+    /// No key, and `SELECT *` leaves out the columns that nobody can write.
+    async fn target(&self, path: &[String]) -> Result<Target> {
+        let (database, table) = table_path(path)?;
+        Ok(Target {
+            name: format!("{}.{}", quote(database), quote(table)),
+            ..Target::default()
+        })
     }
 
     async fn editing(&self, path: &[String]) -> Result<Editing> {
