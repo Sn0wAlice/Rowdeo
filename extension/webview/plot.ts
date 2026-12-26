@@ -16,7 +16,9 @@ import {
   type Shape,
 } from "./chart.ts";
 import type { Value } from "./edits.ts";
+import type { Look } from "./picture.ts";
 import { share } from "./stats.ts";
+import { calendarOf, type Calendar } from "./calendar.ts";
 import { icon } from "./ui.ts";
 import { take, type Grid, type Taken } from "./taken.ts";
 import { number, plural } from "./viewer.ts";
@@ -358,6 +360,7 @@ function drawPie(
   parts: Group[],
   total: string,
   box: { width: number; height: number },
+  hollow: boolean,
 ): Drawing {
   const radius = Math.max(Math.min(box.width, box.height) / 2 - 8, 30);
   const [cx, cy] = [box.width / 2, radius + 6];
@@ -368,18 +371,30 @@ function drawPie(
     x: cx + r * Math.sin(2 * Math.PI * part),
     y: cy - r * Math.cos(2 * Math.PI * part),
   });
+  const hole = hollow ? radius * 0.62 : 0;
+  const circle = (r: number): string =>
+    `M${String(cx)} ${String(cy - r)}a${String(r)} ${String(r)} 0 1 1 -0.01 0Z`;
   const outline = (index: number): string => {
     const [from, to] = [ends[index - 1] ?? 0, ends[index] ?? 1];
     if (to - from > 0.9999) {
-      return `M${String(cx)} ${String(cy - radius)}a${String(radius)} ${String(radius)} 0 1 1 -0.01 0Z`;
+      return circle(radius) + (hollow ? circle(hole) : "");
     }
+    const large = to - from > 0.5 ? "1" : "0";
     const [a, b] = [point(from), point(to)];
+    const [c, d] = [point(to, hole), point(from, hole)];
     const r = radius.toFixed(1);
-    return `M${cx.toFixed(1)} ${cy.toFixed(1)}L${a.x.toFixed(1)} ${a.y.toFixed(1)}A${r} ${r} 0 ${to - from > 0.5 ? "1" : "0"} 1 ${b.x.toFixed(1)} ${b.y.toFixed(1)}Z`;
+    const inner = hollow
+      ? `A${hole.toFixed(1)} ${hole.toFixed(1)} 0 ${large} 0 ${d.x.toFixed(1)} ${d.y.toFixed(1)}`
+      : "";
+    return `M${d.x.toFixed(1)} ${d.y.toFixed(1)}L${a.x.toFixed(1)} ${a.y.toFixed(1)}A${r} ${r} 0 ${large} 1 ${b.x.toFixed(1)} ${b.y.toFixed(1)}L${c.x.toFixed(1)} ${c.y.toFixed(1)}${inner}Z`;
   };
   const marks = parts.map((_, i) =>
-    shape("path", { class: `fill slice ${sliceMark(i)}`, d: outline(i) }),
+    shape("path", { class: `fill slice ${sliceMark(i)}`, d: outline(i), "fill-rule": "evenodd" }),
   );
+  if (hollow) {
+    const middle = { class: "name", x: cx, y: cy + 4, "text-anchor": "middle" };
+    marks.push(shape("text", middle, cut(total, Math.floor((2 * hole) / CHAR) - 2)));
+  }
   return {
     svg: canvasOf(box.width, 2 * radius + 12, marks),
     count: parts.length,
@@ -397,7 +412,7 @@ function drawPie(
         { name: "Total", text: total },
       );
       return {
-        ...point((from + to) / 2, radius * 0.7),
+        ...point((from + to) / 2, radius * (hollow ? 0.81 : 0.7)),
         cursor: [shape("path", { d: outline(index) })],
         words,
       };
@@ -405,98 +420,96 @@ function drawPie(
   };
 }
 
-/** A dialog with a chart of the selected cells, or of every loaded row. Returns how to draw others. */
-export function createPlot(
-  grid: Grid,
-  button: HTMLButtonElement,
-): (taken: Taken, first: Setup) => void {
-  const dialog = document.createElement("dialog");
-  dialog.className = "plotter";
-  dialog.setAttribute("aria-labelledby", "plot-title");
-  dialog.innerHTML = `
-  <header>
-    <h2 id="plot-title">Chart</h2>
-    <button class="close quiet square" aria-label="Close" title="Close (Escape)">${icon("close")}</button>
-  </header>
-  <div class="setup">
-    <span class="shapes" role="group" aria-label="Chart">
-      ${Object.entries(SHAPES)
-        .map(([name, label]) => `<button class="quiet" data-shape="${name}">${label}</button>`)
-        .join("")}
-    </span>
-    <label><span class="across"></span> <span class="select"><select class="x"></select>${icon("chevron")}</span></label>
-    <label class="ordered">Order <span class="select"><select class="order"><option value="largest">Largest first</option><option value="rows">As in the rows</option></select>${icon("chevron")}</span></label>
-  </div>
-  <fieldset class="ys"></fieldset>
-  <p class="drawn"></p>
-  <ul class="legend"></ul>
-  <div class="canvas" tabindex="0" role="application"><div class="sheet"></div></div>`;
-  document.body.append(dialog);
-  const part = <T extends HTMLElement>(selector: string): T => {
-    const found = dialog.querySelector<T>(selector);
-    if (!found) {
-      throw new Error(`no ${selector}`);
+/** A square for each day, in columns of a week. */
+function drawCalendar(
+  { groups, names }: Series,
+  { days, strips, weeks }: Calendar,
+  width: number,
+): Drawing {
+  const [left, top] = [34, 18];
+  const step = Math.max(8, Math.min(Math.floor((width - left) / weeks), 17));
+  const strip = top + 7 * step + 10;
+  const place = ({ at, week, weekday }: Calendar["days"][number]): { x: number; y: number } => ({
+    x: left + week * step,
+    y: at * strip + top + weekday * step,
+  });
+  const size = { width: step - 3, height: step - 3, rx: 2 };
+  const parts = Array.from({ length: strips }, (_, at) =>
+    ["Mon", "", "Wed", "", "Fri"].map((name, weekday) =>
+      shape("text", { x: 0, y: at * strip + top + weekday * step + step - 4 }, name),
+    ),
+  ).flat();
+  for (const day of days) {
+    if (day.month !== "") {
+      parts.push(shape("text", { x: place(day).x, y: day.at * strip + 11 }, day.month));
     }
-    return found;
+    parts.push(shape("rect", { class: `fill day l${String(day.level)}`, ...place(day), ...size }));
+  }
+  return {
+    svg: canvasOf(left + weeks * step, strips * strip, parts),
+    count: days.length,
+    nearest(x, y) {
+      const far = (day: Calendar["days"][number]): number => {
+        const { x: dx, y: dy } = place(day);
+        return (dx + step / 2 - x) ** 2 + (dy + step / 2 - y) ** 2;
+      };
+      return days.reduce((best, day, i) => (far(day) < far(days[best] ?? day) ? i : best), 0);
+    },
+    at(index) {
+      const day = days[index];
+      const { x, y } = day ? place(day) : { x: 0, y: 0 };
+      const group = groups[day?.group ?? -1];
+      const title = day?.name ?? "";
+      return {
+        ...{ x: x + step / 2, y: y + step / 2 },
+        cursor: [
+          shape("rect", {
+            class: "here",
+            x: x - 1,
+            y: y - 1,
+            width: step - 1,
+            height: step - 1,
+            rx: 3,
+          }),
+        ],
+        words: group
+          ? { ...wordsOf(group, names), title }
+          : { title, lines: [{ name: "Rows", text: "0" }] },
+      };
+    },
   };
-  const x = part<HTMLSelectElement>(".x");
-  const order = part<HTMLSelectElement>(".order");
-  const values = part(".ys");
-  const drawn = part(".drawn");
-  const legend = part(".legend");
-  const canvas = part(".canvas");
-  const sheet = part(".sheet");
+}
+
+const LOOKS: Record<Look, string> = { ...SHAPES, donut: "Donut", calendar: "Calendar" };
+
+export interface Chart {
+  /** For a calendar, `first` draws lines across days. */
+  draw(taken: Taken, first: Setup, as?: Look): void;
+  /** Forgets the rows. */
+  clear(): void;
+}
+
+/** Adds a chart to `host`: which rows it draws, its legend and the drawing, to read one by one. */
+export function createChart(host: HTMLElement): Chart {
+  const drawn = element("p", "drawn");
+  const legend = element("ul", "legend");
+  const canvas = element("div", "canvas");
+  const sheet = element("div", "sheet");
   const tip = element("div", "tip");
+  canvas.tabIndex = 0;
+  canvas.role = "application";
   tip.role = "status";
+  canvas.append(sheet);
+  host.append(drawn, legend, canvas);
 
   let columns: Column[] = [];
   let rows: (readonly Value[])[] = [];
   let setup: Setup = { shape: "bars", x: ROWS, ys: [ROWS], largest: true };
+  let look: Look = "bars";
   let covered = "";
-  let grouped = false;
   let drawing: Drawing | undefined;
   let cursor: SVGElement | undefined;
   let place = -1;
-
-  function choose(): void {
-    const { shape: now } = setup;
-    dialog.querySelectorAll<HTMLButtonElement>("[data-shape]").forEach((choice) => {
-      choice.ariaPressed = String(choice.dataset["shape"] === now);
-    });
-    const byName = now === "bars" || now === "pie";
-    part(".across").textContent = byName ? "Group by" : "Across";
-    const named = columns.map(({ name }, i) => new Option(name, String(i)));
-    x.replaceChildren(
-      ...named.filter((_, i) => now !== "points" || columns[i]?.kind !== "text"),
-      new Option("Row number", String(ROWS)),
-    );
-    x.value = String(setup.x);
-    order.value = setup.largest ? "largest" : "rows";
-    part(".ordered").hidden = !byName;
-
-    const single = now === "pie" || now === "points";
-    const title = element("legend", "", now === "points" ? "Up" : "Values");
-    const offered = columns.flatMap(({ kind }, i) => (kind === "number" ? [i] : []));
-    if (now !== "points" && !grouped) {
-      offered.push(ROWS);
-    }
-    const full = setup.ys.length >= MAX_SERIES;
-    values.replaceChildren(
-      title,
-      ...offered.map((column) => {
-        const input = document.createElement("input");
-        input.type = single ? "radio" : "checkbox";
-        input.name = "plot-value";
-        input.value = String(column);
-        input.checked = setup.ys.includes(column);
-        input.disabled = !single && !input.checked && full;
-        const label = element("label");
-        label.append(input, column === ROWS ? "Number of rows" : (columns[column]?.name ?? ""));
-        label.title = input.disabled ? `At most ${String(MAX_SERIES)} at once` : "";
-        return label;
-      }),
-    );
-  }
 
   function draw(): void {
     drawing = undefined;
@@ -516,12 +529,12 @@ export function createPlot(
     const bars = groups.slice(0, MAX_BARS);
     const pie = slices(groups, MAX_SLICES);
     let some = names.length > 0 && sizesOf(groups).length > 0;
-    if (now === "pie") {
+    if (now === "pie" || look === "calendar") {
       if (sizesOf(groups).some((size) => size < 0)) {
-        none = "A pie cannot show negative numbers. Try bars.";
+        none = `A ${look} cannot show negative numbers. Try bars.`;
         some = false;
       }
-      some &&= pie.slices.length > 0;
+      some &&= now !== "pie" || pie.slices.length > 0;
     }
     // The words come first: the drawing takes the room they leave.
     if (now === "bars" && bars.length < groups.length) {
@@ -529,6 +542,10 @@ export function createPlot(
         ? `The ${String(MAX_BARS)} largest`
         : `The first ${String(MAX_BARS)}`;
       notes.push(`${which} of ${number.format(groups.length)} bars`);
+    }
+    const calendar = some && look === "calendar" ? calendarOf(groups) : undefined;
+    if (calendar?.since) {
+      notes.push(`Only since ${calendar.since}`);
     }
     drawn.replaceChildren(element("b", "", covered), notes.map((note) => ` · ${note}`).join(""));
     if (some && now === "pie") {
@@ -539,19 +556,24 @@ export function createPlot(
           text: `${cut(label, 40)}: ${values[0]?.text ?? ""} (${share(values[0]?.size ?? 0, sum)})`,
         })),
       );
+    } else if (calendar) {
+      const steps = ["Less", "", "", "", "More"];
+      showLegend(steps.map((text, level) => ({ mark: `day l${String(level)}`, text })));
     } else if (some && names.length > 1) {
       showLegend(names.map((text, i) => ({ mark: markOf(i), text })));
     }
     sheet.replaceChildren();
     const box = { width: canvas.clientWidth, height: canvas.clientHeight };
-    if (some) {
+    if (calendar) {
+      drawing = drawCalendar(series, calendar, box.width);
+    } else if (some) {
       switch (now) {
         case "bars":
           // Without the scrollbar that a long chart brings.
           drawing = drawBars({ ...series, groups: bars }, box.width - 12);
           break;
         case "pie":
-          drawing = drawPie(series, pie.slices, pie.total, box);
+          drawing = drawPie(series, pie.slices, pie.total, box, look === "donut");
           break;
         case "points":
           drawing = drawPoints(
@@ -567,7 +589,7 @@ export function createPlot(
     }
     const by = setup.x === ROWS ? "row number" : (columns[setup.x]?.name ?? "");
     canvas.ariaLabel = drawing
-      ? `${SHAPES[now]}: ${names.join(", ")} by ${by}. The arrow keys read the values.`
+      ? `${LOOKS[look]}: ${names.join(", ")} by ${by}. The arrow keys read the values.`
       : none;
     sheet.replaceChildren(drawing?.svg ?? element("p", "none", none), tip);
   }
@@ -583,7 +605,7 @@ export function createPlot(
   }
 
   function swatch(mark: string): SVGElement {
-    const lines = setup.shape === "lines" || setup.shape === "areas";
+    const lines = look === "lines" || look === "areas";
     const svg = shape("svg", { class: "swatch", viewBox: "0 0 20 10", "aria-hidden": "true" });
     svg.append(
       lines
@@ -635,55 +657,6 @@ export function createPlot(
     }
   }
 
-  function change(next: Setup): void {
-    setup = next;
-    choose();
-    draw();
-  }
-
-  function open(taken: Taken, first: Setup): void {
-    ({ columns, rows, covered, grouped = false } = taken);
-    setup = first;
-    choose();
-    dialog.showModal();
-    draw();
-    part("[aria-pressed=true]").focus();
-  }
-
-  button.addEventListener("click", () => {
-    const taken = take(grid);
-    if (taken) {
-      open(taken, suggest(taken.columns));
-    }
-  });
-  dialog.addEventListener("click", (event) => {
-    const target = event.target as HTMLElement;
-    const to = target.closest<HTMLElement>("[data-shape]")?.dataset["shape"];
-    if (target === dialog || target.closest(".close")) {
-      dialog.close();
-    } else if (to !== undefined) {
-      change(reshape(setup, to as Shape, columns));
-    }
-  });
-  dialog.addEventListener("close", () => {
-    // A million values are not kept for nothing.
-    rows = [];
-    drawing = undefined;
-    sheet.replaceChildren();
-  });
-  x.addEventListener("change", () => {
-    const to = Number(x.value);
-    change({ ...setup, x: to, largest: columns[to]?.kind === "text" });
-  });
-  order.addEventListener("change", () => {
-    change({ ...setup, largest: order.value === "largest" });
-  });
-  values.addEventListener("change", (event) => {
-    const { value } = event.target as HTMLInputElement;
-    const checked = [...values.querySelectorAll<HTMLInputElement>("input:checked")];
-    change({ ...setup, ys: checked.map((input) => Number(input.value)) });
-    values.querySelector<HTMLElement>(`input[value="${value}"]`)?.focus();
-  });
   sheet.addEventListener("pointermove", (event) => {
     const { left, top } = sheet.getBoundingClientRect();
     if (drawing) {
@@ -711,18 +684,162 @@ export function createPlot(
       point(Math.max(0, Math.min(to, last)), true);
     }
   });
+  new ResizeObserver(() => {
+    if (rows.length > 0 && canvas.clientWidth > 0) {
+      const kept = place;
+      draw();
+      point(Math.min(kept, (drawing?.count ?? 0) - 1));
+    }
+  }).observe(canvas);
+  return {
+    draw(taken, first, as = first.shape) {
+      ({ columns, rows, covered } = taken);
+      setup = first;
+      look = as;
+      draw();
+    },
+    clear() {
+      // A million values are not kept for nothing.
+      rows = [];
+      drawing = undefined;
+      sheet.replaceChildren();
+    },
+  };
+}
+
+/** A dialog with a chart of the selected cells, or of every loaded row. Returns how to draw others. */
+export function createPlot(
+  grid: Grid,
+  button: HTMLButtonElement,
+): (taken: Taken, first: Setup) => void {
+  const dialog = document.createElement("dialog");
+  dialog.className = "plotter";
+  dialog.setAttribute("aria-labelledby", "plot-title");
+  dialog.innerHTML = `
+  <header>
+    <h2 id="plot-title">Chart</h2>
+    <button class="close quiet square" aria-label="Close" title="Close (Escape)">${icon("close")}</button>
+  </header>
+  <div class="setup">
+    <span class="shapes" role="group" aria-label="Chart">
+      ${Object.entries(SHAPES)
+        .map(([name, label]) => `<button class="quiet" data-shape="${name}">${label}</button>`)
+        .join("")}
+    </span>
+    <label><span class="across"></span> <span class="select"><select class="x"></select>${icon("chevron")}</span></label>
+    <label class="ordered">Order <span class="select"><select class="order"><option value="largest">Largest first</option><option value="rows">As in the rows</option></select>${icon("chevron")}</span></label>
+  </div>
+  <fieldset class="ys"></fieldset>`;
+  document.body.append(dialog);
+  const part = <T extends HTMLElement>(selector: string): T => {
+    const found = dialog.querySelector<T>(selector);
+    if (!found) {
+      throw new Error(`no ${selector}`);
+    }
+    return found;
+  };
+  const x = part<HTMLSelectElement>(".x");
+  const order = part<HTMLSelectElement>(".order");
+  const values = part(".ys");
+  const chart = createChart(dialog);
+
+  let taken: Taken = { columns: [], rows: [], covered: "" };
+  let setup: Setup = { shape: "bars", x: ROWS, ys: [ROWS], largest: true };
+
+  function choose(): void {
+    const { columns, grouped = false } = taken;
+    const { shape: now } = setup;
+    dialog.querySelectorAll<HTMLButtonElement>("[data-shape]").forEach((choice) => {
+      choice.ariaPressed = String(choice.dataset["shape"] === now);
+    });
+    const byName = now === "bars" || now === "pie";
+    part(".across").textContent = byName ? "Group by" : "Across";
+    const named = columns.map(({ name }, i) => new Option(name, String(i)));
+    x.replaceChildren(
+      ...named.filter((_, i) => now !== "points" || columns[i]?.kind !== "text"),
+      new Option("Row number", String(ROWS)),
+    );
+    x.value = String(setup.x);
+    order.value = setup.largest ? "largest" : "rows";
+    part(".ordered").hidden = !byName;
+
+    const single = now === "pie" || now === "points";
+    const title = element("legend", "", now === "points" ? "Up" : "Values");
+    const offered = columns.flatMap(({ kind }, i) => (kind === "number" ? [i] : []));
+    if (now !== "points" && !grouped) {
+      offered.push(ROWS);
+    }
+    const full = setup.ys.length >= MAX_SERIES;
+    values.replaceChildren(
+      title,
+      ...offered.map((column) => {
+        const input = document.createElement("input");
+        input.type = single ? "radio" : "checkbox";
+        input.name = "plot-value";
+        input.value = String(column);
+        input.checked = setup.ys.includes(column);
+        input.disabled = !single && !input.checked && full;
+        const label = element("label");
+        label.append(input, column === ROWS ? "Number of rows" : (columns[column]?.name ?? ""));
+        label.title = input.disabled ? `At most ${String(MAX_SERIES)} at once` : "";
+        return label;
+      }),
+    );
+  }
+
+  function change(next: Setup): void {
+    setup = next;
+    choose();
+    chart.draw(taken, setup);
+  }
+
+  function open(from: Taken, first: Setup): void {
+    taken = from;
+    setup = first;
+    choose();
+    dialog.showModal();
+    chart.draw(taken, setup);
+    part("[aria-pressed=true]").focus();
+  }
+
+  button.addEventListener("click", () => {
+    const from = take(grid);
+    if (from) {
+      open(from, suggest(from.columns));
+    }
+  });
+  dialog.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    const to = target.closest<HTMLElement>("[data-shape]")?.dataset["shape"];
+    if (target === dialog || target.closest(".close")) {
+      dialog.close();
+    } else if (to !== undefined) {
+      change(reshape(setup, to as Shape, taken.columns));
+    }
+  });
+  dialog.addEventListener("close", () => {
+    // A million values are not kept for nothing.
+    taken = { columns: [], rows: [], covered: "" };
+    chart.clear();
+  });
+  x.addEventListener("change", () => {
+    const to = Number(x.value);
+    change({ ...setup, x: to, largest: taken.columns[to]?.kind === "text" });
+  });
+  order.addEventListener("change", () => {
+    change({ ...setup, largest: order.value === "largest" });
+  });
+  values.addEventListener("change", (event) => {
+    const { value } = event.target as HTMLInputElement;
+    const checked = [...values.querySelectorAll<HTMLInputElement>("input:checked")];
+    change({ ...setup, ys: checked.map((input) => Number(input.value)) });
+    values.querySelector<HTMLElement>(`input[value="${value}"]`)?.focus();
+  });
   dialog.addEventListener("keydown", (event) => {
     // Or it would undo a change that is out of sight.
     if (event.key.toLowerCase() === "z") {
       event.stopPropagation();
     }
   });
-  new ResizeObserver(() => {
-    if (dialog.open) {
-      const kept = place;
-      draw();
-      point(Math.min(kept, (drawing?.count ?? 0) - 1));
-    }
-  }).observe(canvas);
   return open;
 }

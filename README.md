@@ -51,6 +51,7 @@ It also turns your `.sql` files into a place to work. Run a whole file or just a
 - **Safe by default.** Connections are read-only until you say otherwise. The database enforces it, and Rowdeo tells you about those that cannot.
 - **From the rows to the big picture.** [Browse](https://github.com/Sn0wAlice/Rowdeo/wiki/Browse-Tables) and [edit](https://github.com/Sn0wAlice/Rowdeo/wiki/Edit-Rows) a table, or [explore](https://github.com/Sn0wAlice/Rowdeo/wiki/Explore-Tables) it as a dashboard.
 - **Made for SQL files.** [Run](https://github.com/Sn0wAlice/Rowdeo/wiki/Run-Queries) a file or a selection, with suggestions from your own tables, and cancel for real.
+- **Documents with live data.** Write [Markdown with charts](https://github.com/Sn0wAlice/Rowdeo/wiki/Documents) of your own queries, and run them when you decide.
 - **Every digit kept.** Huge results load in batches, and no number is rounded on the way.
 - **Nothing leaves.** No telemetry: Rowdeo talks to your databases and to nothing else.
 

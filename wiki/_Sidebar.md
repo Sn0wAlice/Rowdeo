@@ -13,6 +13,7 @@
 - [Run queries](Run-Queries)
 - [Charts](Charts)
 - [Pivot tables](Pivot-Tables)
+- [Documents](Documents)
 - [Copy rows](Copy-Rows)
 - [Export rows](Export-Rows)
 - [Shortcuts and settings](Shortcuts-and-Settings)

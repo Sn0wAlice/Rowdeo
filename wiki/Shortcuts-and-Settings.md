@@ -9,6 +9,12 @@
 
 Change them in the Keyboard Shortcuts of VS Code: the command that runs is `rowdeo.runQuery`, and the one that copies from a grid is `rowdeo.copyAs`.
 
+## In a document
+
+| Key | Action |
+| --- | --- |
+| `Cmd+K V`, `Ctrl+K V` | Open the preview of a [`.rdeo` file](Documents) to the side |
+
 ## In a grid
 
 | Key | Action |
@@ -55,7 +61,7 @@ In a table tab, `Cmd+Z` or `Ctrl+Z` undoes a change, and with `Shift` does it ag
 
 ## Commands
 
-From the command palette: **Rowdeo: Add Connection**, **New Query**, **Refresh** and **Cancel Query**. In a SQL file, also **Run Query**, [**Export Query to File…**](Export-Rows) and **Select Connection for This File**.
+From the command palette: **Rowdeo: Add Connection**, **New Query**, **Refresh**, **Cancel Query** and [**Clear the Results of All Documents**](Documents#the-last-results-stay). In a SQL file, also **Run Query**, [**Export Query to File…**](Export-Rows) and **Select Connection for This File**.
 
 ## Settings
 

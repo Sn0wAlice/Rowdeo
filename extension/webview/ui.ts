@@ -17,6 +17,7 @@ import ok from "@vscode/codicons/src/icons/pass.svg";
 import references from "@vscode/codicons/src/icons/references.svg";
 import guess from "@vscode/codicons/src/icons/question.svg";
 import redo from "@vscode/codicons/src/icons/redo.svg";
+import play from "@vscode/codicons/src/icons/play.svg";
 import refresh from "@vscode/codicons/src/icons/refresh.svg";
 import search from "@vscode/codicons/src/icons/search.svg";
 import table from "@vscode/codicons/src/icons/table.svg";
@@ -38,6 +39,7 @@ const ICONS = {
   graph,
   ok,
   panel,
+  play,
   redo,
   references,
   refresh,

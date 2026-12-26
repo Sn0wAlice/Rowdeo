@@ -2,6 +2,8 @@
 
 **Chart** draws the rows of a grid, in the [table tab](Browse-Tables#the-table-tab) and in the [results](Run-Queries). It draws the selected cells if you selected more than one row, and every loaded row otherwise.
 
+To keep a chart with its query and some text around it, write a [document](Documents).
+
 ## Which rows are drawn
 
 A grid loads its rows in batches, so a chart may show only a part of them. The line above the drawing always says which: *All 120 rows*, *The 12 selected rows*, or *Only the 1,000 loaded rows: there may be more*. For the whole table, load the rest first, or [explore it](Explore-Tables): there, the database does the counting.

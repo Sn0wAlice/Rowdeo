@@ -24,6 +24,7 @@ Rowdeo is in preview.
 - **Handle big results.** Rows load in batches and the grid only draws what you see. Loading pauses after a million rows; change that with `rowdeo.results.maxRows`.
 - **Copy.** Select cells, rows or columns and copy them as CSV, JSON, Markdown, HTML, XML, `INSERT`, `UPDATE` or an `IN` list, in the SQL of your database.
 - **Charts.** Draw bars, lines, areas, pies or points from any table, any result or the cells you selected. The chart always says which rows it shows, and the values you read keep every digit.
+- **Documents.** Write Markdown in a `.rdeo` file, with blocks that hold a query: they become bars, lines, donuts, activity calendars and more when you run them. The last results stay on your computer, never in the file.
 - **Pivot tables.** Group, cross and add up the rows of any table or result, by drag and drop or with the keyboard, then draw them. Sums of decimals and big integers are exact.
 - **Export.** Write a table, results or a query straight to CSV, Excel, JSON, Parquet, Markdown, `INSERT` or a web page to search and sort offline. Millions of rows are fine, and a cancelled export leaves no half file.
 - **Stop for real.** Cancelling a query stops it on the server too.
@@ -40,4 +41,4 @@ Rowdeo is in preview.
 
 ## Credits
 
-Interface icons: [Codicons](https://github.com/microsoft/vscode-codicons) by Microsoft, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Interface icons: [Codicons](https://github.com/microsoft/vscode-codicons) by Microsoft, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Markdown is read by [marked](https://github.com/markedjs/marked), under the MIT license, which is in the `licenses` folder.

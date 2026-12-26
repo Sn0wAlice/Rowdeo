@@ -99,6 +99,15 @@ export class Connections {
     return session;
   }
 
+  /** A session that the server keeps from writing, on any connection. The caller closes it. */
+  async openReadOnly(id: string): Promise<string> {
+    const connection = this.get(id);
+    if (!connection) {
+      throw new Error("This connection no longer exists");
+    }
+    return (await this.#connect({ ...connection, readOnly: true }, "", id)).sessionId;
+  }
+
   /** Running queries are cancelled. */
   async disconnect(id: string): Promise<void> {
     const session = this.#sessions.get(id);
