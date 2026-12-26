@@ -172,6 +172,24 @@
         "category": "Rowdeo"
       },
       {
+        "command": "rowdeo.searchDatabase",
+        "title": "Search Database…",
+        "category": "Rowdeo",
+        "icon": "$(search)"
+      },
+      {
+        "command": "rowdeo.stopSearch",
+        "title": "Stop Search",
+        "category": "Rowdeo",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "rowdeo.clearSearch",
+        "title": "Clear and Hide Search",
+        "category": "Rowdeo",
+        "icon": "$(close)"
+      },
+      {
         "command": "rowdeo.refresh",
         "title": "Refresh",
         "category": "Rowdeo",
@@ -254,6 +272,11 @@
           "name": "Connections",
           "type": "webview",
           "when": "rowdeo.empty"
+        },
+        {
+          "id": "rowdeo.search",
+          "name": "Search",
+          "when": "rowdeo.searched && !rowdeo.empty"
         }
       ],
       "rowdeo-results": [
@@ -272,9 +295,29 @@
           "group": "navigation@1"
         },
         {
-          "command": "rowdeo.refresh",
+          "command": "rowdeo.searchDatabase",
           "when": "view == rowdeo.connections",
           "group": "navigation@2"
+        },
+        {
+          "command": "rowdeo.refresh",
+          "when": "view == rowdeo.connections",
+          "group": "navigation@3"
+        },
+        {
+          "command": "rowdeo.stopSearch",
+          "when": "view == rowdeo.search && rowdeo.searching",
+          "group": "navigation@1"
+        },
+        {
+          "command": "rowdeo.searchDatabase",
+          "when": "view == rowdeo.search",
+          "group": "navigation@2"
+        },
+        {
+          "command": "rowdeo.clearSearch",
+          "when": "view == rowdeo.search",
+          "group": "navigation@3"
         }
       ],
       "view/item/context": [
@@ -289,6 +332,11 @@
           "group": "1_query@1"
         },
         {
+          "command": "rowdeo.searchDatabase",
+          "when": "view == rowdeo.connections && viewItem =~ /:search$/",
+          "group": "1_query@2"
+        },
+        {
           "command": "rowdeo.testConnection",
           "when": "view == rowdeo.connections && viewItem =~ /^connection:/",
           "group": "2_connection@1"
@@ -300,7 +348,7 @@
         },
         {
           "command": "rowdeo.disconnect",
-          "when": "view == rowdeo.connections && viewItem == connection:on",
+          "when": "view == rowdeo.connections && viewItem =~ /^connection:on/",
           "group": "2_connection@3"
         },
         {
@@ -325,7 +373,7 @@
         },
         {
           "command": "rowdeo.refresh",
-          "when": "view == rowdeo.connections && viewItem =~ /^(connection:on|database|schema|(table|view|materializedView)(:explore)?)$/",
+          "when": "view == rowdeo.connections && viewItem =~ /^((connection:on|database|schema)(:search)?|(table|view|materializedView)(:explore)?)$/",
           "group": "4_refresh@1"
         }
       ],
@@ -405,6 +453,18 @@
         {
           "command": "rowdeo.exportTable",
           "when": "false"
+        },
+        {
+          "command": "rowdeo.searchDatabase",
+          "when": "!rowdeo.empty"
+        },
+        {
+          "command": "rowdeo.stopSearch",
+          "when": "rowdeo.searching"
+        },
+        {
+          "command": "rowdeo.clearSearch",
+          "when": "rowdeo.searched"
         }
       ],
       "webview/context": [

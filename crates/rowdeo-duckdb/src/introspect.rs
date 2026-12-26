@@ -1,6 +1,10 @@
 //! What is in the database: schemas, tables and views, then columns. A data file has no schemas.
 
-use rowdeo_core::{Cell, Editing, Error, Node, NodeKind, Result, size_text};
+use rowdeo_core::{
+    Cell, Editing, Error, Node, NodeKind, Relation, Result,
+    relations::{self as links, ForeignKey, Identifier},
+    size_text,
+};
 
 use crate::{connection::Connection, quote, source::Source};
 
@@ -182,4 +186,49 @@ pub async fn table(
         bytes: source.bytes(),
         is_table,
     })
+}
+
+/// The links of the table at `path`. A key never leaves its schema.
+pub async fn links(connection: &Connection, path: &[String]) -> Result<Vec<Relation>> {
+    let (schema, table) = match path {
+        [name] => ("main", name),
+        [schema, name] => (&**schema, name),
+        _ => return Err(Error::Unsupported("this is not a table".into())),
+    };
+    let sql = "SELECT constraint_index::VARCHAR, table_name, constraint_column_names[i],
+            referenced_table, referenced_column_names[i]
+        FROM (SELECT *, unnest(range(1, len(constraint_column_names) + 1)) AS i
+            FROM duckdb_constraints()
+            WHERE database_name = current_database() AND schema_name = $1
+                AND constraint_type = 'FOREIGN KEY')
+        ORDER BY table_name, constraint_index, i";
+    let rows = connection.query(sql, vec![Some(schema.into())]).await?;
+    let next_to_it = |table: &Cell| [&path[..path.len() - 1], &[text(table)]].concat();
+    let keys = links::foreign_keys(rows.iter().map(|row| {
+        let key = ForeignKey {
+            from: next_to_it(&row[1]),
+            columns: vec![text(&row[2])],
+            to: next_to_it(&row[3]),
+            others: vec![text(&row[4])],
+        };
+        (text(&row[0]), key)
+    }));
+    // Views are left out, except the ones that stand for the tables of a data file.
+    let sql = "SELECT table_name, column_name, data_type FROM duckdb_columns()
+        WHERE database_name = current_database() AND schema_name = $1
+            AND lower(column_name) LIKE '%id'
+            AND ($3 = 'data' OR table_name = $2
+                OR table_name IN (SELECT table_name FROM duckdb_tables()
+                    WHERE database_name = current_database() AND schema_name = $1))
+        ORDER BY table_name, column_index";
+    let source = if path.len() == 1 { "data" } else { "" };
+    let params = [schema, table, source].map(|text| Some(text.to_owned()));
+    let rows = connection.query(sql, params.into()).await?;
+    let identifiers = rows.iter().map(|row| Identifier {
+        table: text(&row[0]),
+        column: text(&row[1]),
+        type_name: text(&row[2]),
+    });
+    let identifiers: Vec<_> = identifiers.collect();
+    Ok(links::relations(path, &keys, &identifiers))
 }

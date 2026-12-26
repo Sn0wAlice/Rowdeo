@@ -6,6 +6,7 @@ mod place;
 mod product;
 pub mod relations;
 pub mod script;
+pub mod search;
 mod split;
 mod table;
 mod tls;
@@ -19,6 +20,7 @@ pub use place::Place;
 pub use product::{Address, Capabilities, Product};
 pub use relations::Relation;
 pub use script::{Kind, Target};
+pub use search::Search;
 use serde::{Deserialize, Serialize};
 pub use split::{Dialect, split_statements};
 pub use table::{ALL_ROWS, Sort, TableQuery, size_text};
@@ -248,6 +250,13 @@ pub trait Session: Send + Sync {
     /// what the names suggest where nothing is declared.
     async fn relations(&self, _path: &[String]) -> Result<Vec<Relation>> {
         Ok(vec![])
+    }
+    /// How to find `text` in the table at `path`, as the grid would show it. Only for the products
+    /// that have `Capabilities::search`.
+    async fn search(&self, _path: &[String], _text: &str) -> Result<Search> {
+        Err(Error::Unsupported(
+            "this database cannot be searched".into(),
+        ))
     }
     /// How to write the rows of the table at `path` as SQL text.
     async fn target(&self, path: &[String]) -> Result<Target>;

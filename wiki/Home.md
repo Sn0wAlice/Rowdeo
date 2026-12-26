@@ -15,6 +15,7 @@ Rowdeo is in beta. It is not on the Marketplace yet: [build it from source](Gett
 | [Getting started](Getting-Started) | Install, first connection, first query. |
 | [Connections](Connections) | Every field of the form, read-only and read-write, passwords. |
 | [Browse tables](Browse-Tables) | The tree, the table tab, filters, sorting and search. |
+| [Search a database](Search) | Find a value, a table or a column anywhere in a connection. |
 | [Follow relations](Follow-Relations) | From a row to the ones it is linked to, in other tables. |
 | [Explore a table](Explore-Tables) | A table as a dashboard: totals, charts, and filters in a click. |
 | [Edit rows](Edit-Rows) | Change, add and delete rows, and review the SQL before it runs. |

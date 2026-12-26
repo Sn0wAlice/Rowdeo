@@ -13,8 +13,9 @@ use std::sync::Arc;
 
 use rowdeo_core::{
     ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Dialect, Driver,
-    Editing, Error, Execution, Exploration, ExploreQuery, Kind, Node, Place, Product, Result,
-    Session, Syntax, TableQuery, Target, async_trait, split_statements,
+    Editing, Error, Execution, Exploration, ExploreQuery, Kind, Node, Place, Product, Relation,
+    Result, Search, Session, Syntax, TableQuery, Target, async_trait, search::Holds,
+    split_statements,
 };
 
 use connection::Connection;
@@ -26,6 +27,7 @@ const DATABASE: Capabilities = Capabilities {
     locks: false,
     replication: false,
     explore: true,
+    search: true,
 };
 
 const DATA: Capabilities = Capabilities {
@@ -237,6 +239,30 @@ impl Session for DuckDbSession {
         let connection = self.connect()?;
         let table = self.table(&connection, &query.path).await?;
         Ok((Box::new(connection), explore::plan(&table, query)))
+    }
+
+    async fn relations(&self, path: &[String]) -> Result<Vec<Relation>> {
+        introspect::links(&self.connect()?, path).await
+    }
+
+    async fn search(&self, path: &[String], text: &str) -> Result<Search> {
+        let table = self.table(&self.connect()?, path).await?;
+        let text_sql = script::text_literal(text);
+        let columns = table.columns.into_iter().map(|column| {
+            let condition = format!(
+                "contains(lower(CAST({} AS VARCHAR)), lower({text_sql}))",
+                quote(&column.name)
+            );
+            let holds = match script::kind(&column.type_name) {
+                Kind::Number | Kind::Float => Holds::Number,
+                Kind::Date | Kind::Timestamp => Holds::Time,
+                Kind::Boolean => Holds::Nothing,
+                Kind::Text if column.type_name == "BLOB" => Holds::Nothing,
+                Kind::Text => Holds::Text,
+            };
+            (column.name, holds, condition)
+        });
+        Ok(Search::new(text, columns))
     }
 
     async fn editing(&self, path: &[String]) -> Result<Editing> {

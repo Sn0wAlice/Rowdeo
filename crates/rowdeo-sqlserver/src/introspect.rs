@@ -1,6 +1,10 @@
 //! Catalog queries behind the tree view: database > schemas > tables and views > columns.
 
-use rowdeo_core::{Cell, Editing, Error, Node, NodeKind, Result, size_text};
+use rowdeo_core::{
+    Cell, Editing, Error, Node, NodeKind, Relation, Result,
+    relations::{self, ForeignKey, Identifier},
+    size_text,
+};
 
 use crate::{Path, client::Client, quote};
 
@@ -216,6 +220,58 @@ pub async fn primary_key(client: &mut Client, path: Path<'_>) -> Result<Vec<Stri
     );
     let rows = client.run(&sql, &path.values()).await?;
     Ok(rows.into_iter().flatten().flatten().collect())
+}
+
+/// The links of the table at `path`.
+pub async fn relations(client: &mut Client, path: &[String]) -> Result<Vec<Relation>> {
+    let table = Path::of(path)?;
+    let database = quote(table.database);
+    let sql = format!(
+        "SELECT f.name, s.name, t.name, c.name, rs.name, rt.name, rc.name
+        FROM {database}.sys.foreign_key_columns k
+        JOIN {database}.sys.objects f ON f.object_id = k.constraint_object_id
+        JOIN {database}.sys.objects t ON t.object_id = k.parent_object_id
+        JOIN {database}.sys.schemas s ON s.schema_id = t.schema_id
+        JOIN {database}.sys.columns c
+            ON c.object_id = k.parent_object_id AND c.column_id = k.parent_column_id
+        JOIN {database}.sys.objects rt ON rt.object_id = k.referenced_object_id
+        JOIN {database}.sys.schemas rs ON rs.schema_id = rt.schema_id
+        JOIN {database}.sys.columns rc
+            ON rc.object_id = k.referenced_object_id AND rc.column_id = k.referenced_column_id
+        WHERE s.name = @p1 OR rs.name = @p1
+        ORDER BY s.name, t.name, f.name, k.constraint_column_id"
+    );
+    let rows = client.run(&sql, &[Some(table.schema.into())]).await?;
+    let keys = relations::foreign_keys(rows.into_iter().map(|mut row| {
+        let mut next = |i: usize| text(&mut row[i]);
+        let name = next(0);
+        let key = ForeignKey {
+            from: vec![table.database.into(), next(1), next(2)],
+            columns: vec![next(3)],
+            to: vec![table.database.into(), next(4), next(5)],
+            others: vec![next(6)],
+        };
+        (name, key)
+    }));
+    let sql = format!(
+        "SELECT o.name, c.name, COALESCE(b.name, t.name)
+        FROM {database}.sys.columns c
+        JOIN {database}.sys.objects o ON o.object_id = c.object_id
+        JOIN {database}.sys.schemas s ON s.schema_id = o.schema_id
+        JOIN {database}.sys.types t ON t.user_type_id = c.user_type_id
+        LEFT JOIN {database}.sys.types b ON b.user_type_id = c.system_type_id
+        WHERE s.name = @p1 AND LOWER(c.name) LIKE '%id' AND c.is_hidden = 0
+            AND (o.type = 'U' OR o.type = 'V' AND o.name = @p2) AND o.is_ms_shipped = 0
+        ORDER BY o.name, c.column_id"
+    );
+    let rows = client.run(&sql, &table.values()).await?;
+    let identifiers = rows.into_iter().map(|mut row| Identifier {
+        table: text(&mut row[0]),
+        column: text(&mut row[1]),
+        type_name: text(&mut row[2]),
+    });
+    let identifiers: Vec<_> = identifiers.collect();
+    Ok(relations::relations(path, &keys, &identifiers))
 }
 
 /// Views are left out, even those the server could write through.

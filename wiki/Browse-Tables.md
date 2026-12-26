@@ -30,7 +30,7 @@ Click a column header to sort by it, again for the other direction, and a third 
 
 ### Search
 
-**Search loaded rows** looks for a text in the rows already loaded, in every column and without minding capitals. It is instant but does not ask the server: the bottom of the tab says how many rows were searched. For the whole table, use `WHERE`.
+**Search loaded rows** looks for a text in the rows already loaded, in every column and without minding capitals. It is instant but does not ask the server: the bottom of the tab says how many rows were searched. For the whole table, use `WHERE`; for every table, [search the database](Search).
 
 ### Related rows
 

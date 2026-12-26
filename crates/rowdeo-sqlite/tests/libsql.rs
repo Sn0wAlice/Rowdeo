@@ -192,6 +192,15 @@ async fn reads_a_large_result_as_it_comes() {
 }
 
 #[tokio::test]
+async fn gives_its_connections_back() {
+    // The server has 128 for everyone, and takes 10 seconds to forget one.
+    let session = connect(config()).await.unwrap();
+    for _ in 0..300 {
+        once(&session, "SELECT 1").await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn errors_are_clear_and_hold_no_secret() {
     let mut wrong = config();
     wrong.password = Secret::new("hunter2\n");

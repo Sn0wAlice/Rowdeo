@@ -7,6 +7,7 @@ use rowdeo_core::{
         BINS, DAY, Explored, LONGEST, MONDAY, MONTHS, Measure, SECONDS, Scope, VALUES, WEEK, pairs,
         step,
     },
+    search::Holds,
 };
 
 use crate::{edit, introspect, quote};
@@ -82,6 +83,18 @@ fn plain(type_name: &str) -> &str {
         }
     }
     plain
+}
+
+/// For the search.
+pub fn holds(type_name: &str) -> Holds {
+    match measure(type_name) {
+        Measure::Number => Holds::Number,
+        Measure::Time => Holds::Time,
+        _ if plain(type_name) == "Bool" || type_name.starts_with("AggregateFunction(") => {
+            Holds::Nothing
+        }
+        _ => Holds::Text,
+    }
 }
 
 fn measure(type_name: &str) -> Measure {

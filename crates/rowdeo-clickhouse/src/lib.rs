@@ -18,7 +18,8 @@ use nativeclick::{Client, ClientOptions, NativeclickError, block::Block};
 use rowdeo_core::{
     Address, Applied, Capabilities, Cell, Change, ConnectConfig, Dialect, Driver, Editing, Error,
     Execution, Exploration, ExploreQuery, Kind, Node, Place, Product, READ_ONLY_REFUSAL, Relation,
-    Result, Session, Syntax, TableQuery, Target, Tls, async_trait, split_statements, tls_config,
+    Result, Search, Session, Syntax, TableQuery, Target, Tls, async_trait, search::Holds,
+    split_statements, tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{net::TcpStream, sync::Mutex, time::timeout};
@@ -54,6 +55,7 @@ const PRODUCTS: &[Product] = &[Product {
         locks: false,
         replication: true,
         explore: true,
+        search: true,
     },
 }];
 
@@ -185,6 +187,26 @@ impl Session for ClickHouseSession {
         let browsing = self.browse().await?;
         let exploration = explore::plan(&browsing.client, database, table, query).await?;
         Ok((self.open().await?, exploration))
+    }
+
+    async fn search(&self, path: &[String], text: &str) -> Result<Search> {
+        let (database, table) = table_path(path)?;
+        let browsing = self.browse().await?;
+        let columns = introspect::readable_columns(&browsing.client, database, table).await?;
+        let text_sql = edit::literal(&Some(text.to_owned()));
+        let columns = columns.into_iter().map(|(name, type_name)| {
+            let condition = format!(
+                "positionCaseInsensitiveUTF8(toString({}), {text_sql}) > 0",
+                quote(&name)
+            );
+            // What the server writes about itself, this search included, is not the user's data.
+            let holds = match database {
+                "system" => Holds::Nothing,
+                _ => explore::holds(&type_name),
+            };
+            (name, holds, condition)
+        });
+        Ok(Search::new(text, columns))
     }
 
     async fn relations(&self, path: &[String]) -> Result<Vec<Relation>> {

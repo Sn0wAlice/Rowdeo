@@ -7,14 +7,15 @@ mod introspect;
 mod products;
 mod questdb;
 mod script;
+mod search;
 
 use std::{collections::HashMap, error::Error as _, sync::Arc, time::Duration};
 
 use rowdeo_core::{
     ALL_ROWS, Applied, Cell, Change, ConnectConfig, Dialect, Driver, Editing, Error, Execution,
     Exploration, ExploreQuery, Kind, Node, Place, Product, READ_ONLY_REFUSAL, Relation, Result,
-    Session, Syntax, TableQuery, Target, Tls, async_trait, explore::Scope, split_statements,
-    tls_config,
+    Search, Session, Syntax, TableQuery, Target, Tls, async_trait, explore::Scope,
+    split_statements, tls_config,
 };
 use tokio::{sync::Mutex, task::JoinHandle, time::timeout};
 use tokio_postgres::{CancelToken, Client, Config, NoTls, SimpleQueryMessage, config::SslMode};
@@ -236,6 +237,13 @@ impl Session for PostgresSession {
         }
         let execution = execution::PostgresExecution::new(connection, self.connector.clone());
         Ok((Box::new(execution), exploration))
+    }
+
+    async fn search(&self, path: &[String], text: &str) -> Result<Search> {
+        let [database, schema, relation] = table_path(path)?;
+        let browsing = self.browse(database).await?;
+        let flavor = &self.connector.flavor;
+        search::plan(&browsing.client, flavor, schema, relation, text).await
     }
 
     async fn relations(&self, path: &[String]) -> Result<Vec<Relation>> {

@@ -9,6 +9,7 @@ import { openConnectionForm, showError } from "./form.ts";
 import { driverIcon, writableBadge } from "./icons.ts";
 import type { Connection } from "./messages.ts";
 import { ResultsView } from "./results.ts";
+import { SearchView } from "./searchView.ts";
 import { Sidecar } from "./sidecar.ts";
 import { TableTabs } from "./table.ts";
 import { welcomeView } from "./welcome.ts";
@@ -47,6 +48,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const tables = new TableTabs(extensionUri, started, connections);
   const cache = new AnswerCache(vscode.Uri.joinPath(context.globalStorageUri, "documents").fsPath);
   const documents = new Documents({ extensionUri, sidecar: started, connections, cache });
+  const searches = new SearchView(extensionUri, started, connections);
   const status = vscode.window.createStatusBarItem(
     "rowdeo.connection",
     vscode.StatusBarAlignment.Right,
@@ -178,6 +180,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   subscriptions.push(
     log,
     status,
+    searches,
     vscode.window.createTreeView("rowdeo.connections", { treeDataProvider: tree }),
     vscode.window.registerWebviewViewProvider(ResultsView.id, results, {
       webviewOptions: { retainContextWhenHidden: true },
@@ -233,8 +236,25 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       openConnectionForm(extensionUri, connections);
       return undefined;
     }),
-    command("openTable", (connection: Connection, path: string[], icon: string) => {
-      tables.show(connection, path, icon);
+    command(
+      "openTable",
+      (connection: Connection, path: string[], icon: string, filter: string | null = null) => {
+        tables.show(connection, path, icon, "rows", filter);
+        return undefined;
+      },
+    ),
+    command("searchDatabase", (element?: Element) => {
+      if (element?.type === "connection") {
+        return searches.open({ connection: element.connection, path: [] });
+      }
+      return searches.open(element?.type === "node" ? element : undefined);
+    }),
+    command("stopSearch", () => {
+      searches.stop();
+      return undefined;
+    }),
+    command("clearSearch", () => {
+      searches.clear();
       return undefined;
     }),
     command("explore", (element?: Element) => {

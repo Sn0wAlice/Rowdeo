@@ -649,6 +649,14 @@ async fn copies_every_type() {
 }
 
 #[tokio::test]
+async fn follows_relations() {
+    let folder = Folder::new();
+    let config = config(&folder.path("test.duckdb"), false);
+    let create = str::to_owned;
+    rowdeo_testkit::check_relations(&DuckDbDriver, "duckdb", config, &["main"], create).await;
+}
+
+#[tokio::test]
 async fn explores_every_type() {
     let folder = Folder::new();
     let session = folder.connect(true).await;

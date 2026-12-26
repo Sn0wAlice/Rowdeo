@@ -41,7 +41,7 @@ export class TableTabs {
   }
 
   /**
-   * A `filter` is for rows related to those of another tab. They have a tab of their own, one per
+   * A `filter` is for rows related to those of another tab, or found by a search. They have a tab of their own, one per
    * table: the user may be working in the other.
    */
   show(
@@ -57,7 +57,7 @@ export class TableTabs {
       again(view, filter);
       return;
     }
-    const title = `${path.at(-1) ?? ""}${filter === null ? "" : " (related)"}`;
+    const title = `${path.at(-1) ?? ""}${filter === null ? "" : " (filtered)"}`;
     const root = webviewRoot(this.#extensionUri);
     const panel = vscode.window.createWebviewPanel(
       "rowdeo.table",
