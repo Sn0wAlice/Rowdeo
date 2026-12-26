@@ -1,0 +1,1241 @@
+//! Against the real servers of testdata/mysql/compose.yml. Each has its module: start one, then run
+//! `cargo test -p rowdeo-mysql <its name>::`.
+
+use std::{sync::Arc, time::Duration};
+
+use rowdeo_core::{
+    Batch, Cell, Change, Column, ConnectConfig, Driver, Editing, Error, Execution, NodeKind,
+    READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls,
+};
+use rowdeo_mysql::MysqlDriver;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+    time::{sleep, timeout},
+};
+
+struct Server {
+    product: &'static str,
+    port: u16,
+}
+
+impl Server {
+    fn config(&self, read_only: bool) -> ConnectConfig {
+        ConnectConfig {
+            host: "127.0.0.1".into(),
+            port: self.port,
+            user: "rowdeo".into(),
+            file: None,
+            password: Secret::new("rowdeo_dev"),
+            database: Some("demo".into()),
+            tls: Tls::Disable,
+            read_only,
+        }
+    }
+
+    async fn connect(&self, read_only: bool) -> Arc<dyn Session> {
+        rowdeo_testkit::connect(&MysqlDriver, self.product, self.config(read_only))
+            .await
+            .expect("start this server of testdata/mysql/compose.yml first")
+    }
+
+    fn is_singlestore(&self) -> bool {
+        self.product == "singlestore"
+    }
+
+    /// A table with names that must be escaped. SingleStore refuses some of them.
+    fn odd_table(&self) -> [&'static str; 2] {
+        match self.product {
+            "singlestore" => ["odd", "select <b>x"],
+            "doris" | "starrocks" => ["odd", "select <b>x</b>"],
+            _ => ["Odd \"names\"", "select <b>x</b>"],
+        }
+    }
+
+    async fn refused(&self, config: ConnectConfig) -> Error {
+        let connected = rowdeo_testkit::connect(&MysqlDriver, self.product, config).await;
+        connected.err().expect("the server accepted the connection")
+    }
+}
+
+/// Runs one statement to its end.
+async fn run(
+    execution: &mut Box<dyn Execution>,
+    sql: &str,
+) -> Result<(Vec<Column>, Vec<Vec<Cell>>, Option<u64>), Error> {
+    let columns = execution.start(sql).await?;
+    let mut rows = vec![];
+    loop {
+        let Batch {
+            rows: more,
+            done,
+            affected,
+            ..
+        } = execution.next_batch(1000).await?;
+        rows.extend(more);
+        if done {
+            return Ok((columns, rows, affected));
+        }
+    }
+}
+
+/// The only value of a query, on its own connection.
+async fn value(session: &Arc<dyn Session>, sql: &str) -> Cell {
+    let mut execution = session.open().await.unwrap();
+    run(&mut execution, sql).await.unwrap().1[0][0].clone()
+}
+
+fn code(error: Error) -> String {
+    match error {
+        Error::Server { code, .. } => code.unwrap(),
+        other => panic!("not refused by the server: {other:?}"),
+    }
+}
+
+fn path(names: [&str; 2]) -> Vec<String> {
+    names.map(str::to_owned).to_vec()
+}
+
+async fn names(session: &Arc<dyn Session>, path: &[&str]) -> Vec<(NodeKind, String)> {
+    let path: Vec<_> = path.iter().map(ToString::to_string).collect();
+    let nodes = session.introspect(&path).await.unwrap();
+    let mut names: Vec<_> = nodes.into_iter().map(|n| (n.kind, n.name)).collect();
+    // Each server has its own order.
+    names.sort_by(|a, b| a.1.cmp(&b.1));
+    names
+}
+
+async fn browses_every_level(server: Server) {
+    use NodeKind::*;
+    let session = server.connect(false).await;
+    let databases = names(&session, &[]).await;
+    let odd = server.odd_table();
+    for name in [odd[0], "demo", "scratch", "shop"] {
+        assert!(databases.contains(&(Database, name.into())), "{name}");
+    }
+    assert_eq!(databases.len(), 4, "{databases:?}");
+    let expected = [
+        (View, "customer_totals"),
+        (Table, "customers"),
+        (Table, "orders"),
+    ];
+    assert_eq!(
+        names(&session, &["shop"]).await,
+        expected.map(|(kind, name)| (kind, name.to_owned()))
+    );
+    let odd = names(&session, &odd).await;
+    // StarRocks leaves out the backticks.
+    let first = match server.product {
+        "starrocks" => "a b c",
+        _ => "a `b` c",
+    };
+    let expected = [first, "Été"].map(|name| (Column, name.to_owned()));
+    assert_eq!(odd, expected);
+    let columns = session.introspect(&path(["shop", "orders"])).await.unwrap();
+    let detail = columns[2].detail.as_deref().unwrap().replace(", ", ",");
+    assert_eq!(detail, "decimal(12,2) not null");
+    for table in session.introspect(&["shop".into()]).await.unwrap() {
+        let size = table
+            .detail
+            .is_some_and(|detail| detail.contains(" rows, "));
+        assert_eq!(size, table.kind == Table, "{}", table.name);
+    }
+}
+
+const TYPES: [(&str, &str, &str, &str); 22] = [
+    ("id", "int", "1", "2"),
+    ("tiny", "tinyint unsigned", "255", "0"),
+    (
+        "big",
+        "bigint",
+        "9223372036854775807",
+        "-9223372036854775808",
+    ),
+    ("ubig", "bigint unsigned", "18446744073709551615", "0"),
+    (
+        "num",
+        "decimal",
+        "12345678901234567890123456789012345.123456789012345678901234567890",
+        "-0.000000000000000000000000000001",
+    ),
+    ("flt", "float", "16777216", "1.5e-10"),
+    ("dbl", "double", "0.1", "-1.7976931348623157e308"),
+    ("flag", "tinyint", "1", "0"),
+    ("bits", "bit", "1000000101", "0000000000"),
+    ("txt", "text", "tab\t quote' newline\n é 🦀", ""),
+    ("code", "char", "ab", ""),
+    ("bin", "varbinary", "0x00FF10", "0x"),
+    ("fixed", "binary", "0x00FF10", "0x000000"),
+    ("raw", "blob", "0xC328", "0x"),
+    (
+        "js",
+        "json",
+        r#"{"a": 1234567890123456789, "b": 1.1}"#,
+        "null",
+    ),
+    ("day", "date", "2024-02-29", "0000-00-00"),
+    (
+        "at",
+        "datetime",
+        "2024-02-29 12:34:56.123456",
+        "0000-00-00 00:00:00.000000",
+    ),
+    (
+        "ts",
+        "timestamp",
+        "2024-02-29 12:34:56",
+        "0000-00-00 00:00:00",
+    ),
+    ("span", "time", "-838:59:59.000", "00:00:00.500"),
+    ("yr", "year", "2024", "1901"),
+    ("mood", "enum", "happy", "sad"),
+    ("tags", "set", "a,c", ""),
+];
+
+/// `others` are the columns that are not like those of MySQL.
+async fn reads_every_type_without_loss(server: Server, others: &[(&str, &str, &str, &str)]) {
+    let session = server.connect(false).await;
+    let mut execution = session.open().await.unwrap();
+    let sql = "SELECT * FROM types ORDER BY id";
+    let (columns, rows, affected) = run(&mut execution, sql).await.unwrap();
+    assert_eq!(affected, None);
+    assert_eq!(columns.len(), TYPES.len());
+    for (i, expected) in TYPES.iter().enumerate() {
+        let other = others.iter().find(|other| other.0 == expected.0);
+        let (name, type_name, first, second) = *other.unwrap_or(expected);
+        let column = (&*columns[i].name, &*columns[i].type_name);
+        assert_eq!(column, (name, type_name));
+        assert_eq!(rows[0][i].as_deref(), Some(first), "{name}");
+        assert_eq!(rows[1][i].as_deref(), Some(second), "{name}");
+    }
+    assert!(rows[2][1..].iter().all(Option::is_none));
+
+    // Computed, and in the text form of the protocol: SHOW cannot always be prepared.
+    for (sql, expected) in [
+        ("SELECT 18446744073709551615", "18446744073709551615"),
+        ("SELECT CAST(-1 AS SIGNED)", "-1"),
+        ("SELECT 0.1 + 0.2", "0.3"),
+        ("SELECT 0.1e0 + 0.2e0", "0.30000000000000004"),
+        ("SELECT CONCAT('é', 1)", "é1"),
+        (
+            "SELECT CAST('2024-02-29 12:34:56' AS DATETIME)",
+            "2024-02-29 12:34:56",
+        ),
+    ] {
+        assert_eq!(
+            value(&session, sql).await.as_deref(),
+            Some(expected),
+            "{sql}"
+        );
+    }
+}
+
+async fn read_only_cannot_be_escaped(server: Server) {
+    let session = server.connect(true).await;
+    let write = "INSERT INTO contract VALUES (666, 'escaped')";
+    for sql in [
+        write,
+        "CREATE TABLE written (a int)",
+        "DROP TABLE contract",
+        "TRUNCATE TABLE contract",
+        "SELECT * FROM contract FOR UPDATE",
+        "SET TRANSACTION READ WRITE",
+        "COMMIT",
+        "ROLLBACK",
+        "START TRANSACTION READ WRITE",
+        "LOCK TABLES contract WRITE",
+        "CREATE USER written",
+        // Commits, and starts a transaction that writes.
+        "CALL escape()",
+        "EXECUTE way_out",
+    ] {
+        let mut execution = session.open().await.unwrap();
+        // Allowed, and lasts until the next statement.
+        for sql in [
+            "PREPARE way_out FROM 'COMMIT'",
+            "SET SESSION TRANSACTION READ WRITE",
+            "SET autocommit = 0",
+        ] {
+            run(&mut execution, sql).await.unwrap();
+        }
+        let error = run(&mut execution, sql).await.expect_err(sql);
+        assert!(error.to_string().starts_with(READ_ONLY_REFUSAL), "{error}");
+        let error = run(&mut execution, write).await.expect_err(sql);
+        assert!(error.to_string().starts_with(READ_ONLY_REFUSAL), "{error}");
+    }
+    let mut execution = session.open().await.unwrap();
+    let several = "COMMIT; INSERT INTO contract VALUES (666, 'escaped')";
+    let error = run(&mut execution, several).await.unwrap_err();
+    assert_eq!(code(error), "1064");
+    let left = "SELECT count(*) FROM contract WHERE id = 666";
+    assert_eq!(value(&session, left).await.as_deref(), Some("0"));
+
+    let insert = Change::Insert {
+        values: values(&[("id", Some("666"))]),
+    };
+    let table = path(["demo", "contract"]);
+    assert_eq!(session.editing(&table).await.unwrap(), Editing::default());
+    let error = session.apply(&table, &[insert]).await.unwrap_err();
+    assert!(error.to_string().starts_with(READ_ONLY_REFUSAL), "{error}");
+}
+
+/// MariaDB runs several statements in one, and its sequences write.
+async fn blocks_cannot_escape_read_only(server: Server) {
+    let session = server.connect(false).await;
+    let mut execution = session.open().await.unwrap();
+    let create = "CREATE SEQUENCE IF NOT EXISTS scratch.steps";
+    run(&mut execution, create).await.unwrap();
+    let session = server.connect(true).await;
+    for sql in [
+        "BEGIN NOT ATOMIC
+            SET SESSION TRANSACTION READ WRITE;
+            COMMIT;
+            START TRANSACTION READ WRITE;
+            INSERT INTO contract VALUES (666, 'escaped');
+            COMMIT;
+        END",
+        "EXECUTE IMMEDIATE 'COMMIT'",
+        "SELECT NEXTVAL(scratch.steps)",
+    ] {
+        let mut execution = session.open().await.unwrap();
+        let error = run(&mut execution, sql).await.expect_err(sql);
+        assert!(error.to_string().starts_with(READ_ONLY_REFUSAL), "{error}");
+    }
+    let left = "SELECT count(*) FROM contract WHERE id = 666";
+    assert_eq!(value(&session, left).await.as_deref(), Some("0"));
+}
+
+/// The user may choose MySQL for a database that only looks like it.
+async fn another_server_cannot_pass_for_read_only(server: Server) {
+    let config = server.config(true);
+    let connected = rowdeo_testkit::connect(&MysqlDriver, "mysql", config).await;
+    let error = connected.err().unwrap();
+    assert!(error.to_string().contains("cannot enforce"), "{error}");
+}
+
+async fn settings_last_for_the_whole_file(server: Server, read_only: bool) {
+    let session = server.connect(read_only).await;
+    let mut execution = session.open().await.unwrap();
+    for sql in ["USE shop", "SET @n = 41"] {
+        run(&mut execution, sql).await.unwrap();
+    }
+    let sql = "SELECT count(*) + max(@n) FROM customers";
+    let (_, rows, _) = run(&mut execution, sql).await.unwrap();
+    assert_eq!(rows, [[Some("141".to_owned())]]);
+}
+
+async fn writes_when_asked_to(server: Server) {
+    let session = server.connect(false).await;
+    let mut execution = session.open().await.unwrap();
+    // Goes away with the connection.
+    let create = "CREATE TEMPORARY TABLE w (a int)";
+    run(&mut execution, create).await.unwrap();
+    let insert = "INSERT INTO w VALUES (1), (2), (3)";
+    let (columns, _, affected) = run(&mut execution, insert).await.unwrap();
+    assert_eq!((columns.len(), affected), (0, Some(3)));
+    let sql = "SELECT count(*) FROM w";
+    assert_eq!(
+        run(&mut execution, sql).await.unwrap().1[0][0].as_deref(),
+        Some("3")
+    );
+}
+
+async fn procedures_do_not_hide_results(server: Server) {
+    let session = server.connect(true).await;
+    let mut execution = session.open().await.unwrap();
+    let error = run(&mut execution, "CALL several()").await.unwrap_err();
+    assert!(error.to_string().contains("several results"), "{error}");
+    // The connection is still good.
+    let (_, rows, _) = run(&mut execution, "SELECT 1").await.unwrap();
+    assert_eq!(rows, [[Some("1".to_owned())]]);
+}
+
+/// How many connections run a query that starts with `SELECT /* {name} */`.
+async fn running(session: &Arc<dyn Session>, name: &str) -> usize {
+    let start = format!("SELECT /* {name} */");
+    let mut execution = session.open().await.unwrap();
+    let (_, rows, _) = run(&mut execution, "SHOW FULL PROCESSLIST").await.unwrap();
+    let has = |row: &&Vec<Cell>, start: &str| {
+        let mut cells = row.iter().flatten();
+        cells.any(|cell| cell.starts_with(start))
+    };
+    // StarRocks also shows the last query of those that do nothing.
+    let busy = rows.iter().filter(|row| !has(row, "Sleep"));
+    busy.filter(|row| has(row, &start)).count()
+}
+
+async fn cancel_stops_the_query_on_the_server(server: Server) {
+    let session = server.connect(false).await;
+    for sql in [
+        "SELECT /* cancel me */ SLEEP(30)",
+        "SELECT /* cancel me */ count(*) FROM million a JOIN million b ON a.hash < b.hash",
+    ] {
+        let mut execution = session.open().await.unwrap();
+        let canceller = execution.canceller();
+        let query = tokio::spawn(async move {
+            let error = run(&mut execution, sql).await.unwrap_err();
+            (error, execution)
+        });
+        timeout(Duration::from_secs(10), async {
+            while running(&session, "cancel me").await != 1 {
+                sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("the query never started");
+        canceller.cancel().await.unwrap();
+        // The connection is still open: it is not its closing that stopped the query.
+        let (error, mut execution) = timeout(Duration::from_secs(5), query)
+            .await
+            .expect("the query goes on")
+            .unwrap();
+        assert!(matches!(error, Error::Cancelled), "{error:?}");
+        assert_eq!(running(&session, "cancel me").await, 0);
+        // Nothing else starts after it.
+        let next = run(&mut execution, "SELECT 1").await;
+        assert!(matches!(next, Err(Error::Cancelled)), "{next:?}");
+    }
+}
+
+async fn an_idle_reader_blocks_the_server_and_dropping_it_frees_it(server: Server) {
+    let session = server.connect(false).await;
+    let mut execution = session.open().await.unwrap();
+    let sql = "SELECT /* slow reader */ * FROM million";
+    execution.start(sql).await.unwrap();
+    let batch = execution.next_batch(10).await.unwrap();
+    assert_eq!((batch.rows.len(), batch.done), (10, false));
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(running(&session, "slow reader").await, 1);
+    drop(execution);
+    timeout(Duration::from_secs(5), async {
+        while running(&session, "slow reader").await != 0 {
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the server is still sending rows");
+}
+
+async fn reads_a_million_rows(server: Server) {
+    let session = server.connect(false).await;
+    let mut execution = session.open().await.unwrap();
+    execution.start("SELECT * FROM million").await.unwrap();
+    let (mut count, mut done) = (0, false);
+    while !done {
+        let batch = execution.next_batch(1000).await.unwrap();
+        assert!(batch.rows.len() <= 1000);
+        (count, done) = (count + batch.rows.len(), batch.done);
+    }
+    assert_eq!(count, 1_000_000);
+}
+
+/// Longer than a packet of the protocol, both ways.
+async fn long_texts_are_whole(server: Server) {
+    let session = server.connect(false).await;
+    let mut execution = session.open().await.unwrap();
+    // StarRocks makes no text over 1 MB.
+    if server.product != "starrocks" {
+        // TiDB answers NULL to such a long LPAD, and SingleStore has no REPEAT.
+        let sql = match server.product {
+            "tidb" => "SELECT REPEAT('é', 9000000)",
+            _ => "SELECT LPAD('', 9000000, 'é')",
+        };
+        let (_, rows, _) = run(&mut execution, sql).await.unwrap();
+        assert_eq!(rows[0][0].as_ref().unwrap().len(), 18_000_000);
+    }
+    let sql = format!("SELECT LENGTH('{}')", "x".repeat(17_000_000));
+    let (_, rows, _) = run(&mut execution, &sql).await.unwrap();
+    assert_eq!(rows[0][0].as_deref(), Some("17000000"));
+}
+
+async fn table(session: &Arc<dyn Session>, query: &TableQuery) -> Result<Vec<Vec<Cell>>, Error> {
+    let (mut execution, statement) = session.open_table(query).await?;
+    Ok(run(&mut execution, &statement).await?.1)
+}
+
+fn table_query(names: [&str; 2]) -> TableQuery {
+    TableQuery {
+        path: path(names),
+        filter: String::new(),
+        sort: None,
+        limit: 2,
+        offset: 0,
+    }
+}
+
+fn first_cells(rows: &[Vec<Cell>]) -> Vec<&str> {
+    rows.iter().map(|row| row[0].as_deref().unwrap()).collect()
+}
+
+async fn reads_tables_page_by_page(server: Server) {
+    let session = server.connect(false).await;
+    let mut query = table_query(["shop", "orders"]);
+    query.offset = 2;
+    // By primary key, though nothing asked for an order.
+    let rows = table(&session, &query).await.unwrap();
+    assert_eq!(first_cells(&rows), ["3", "4"]);
+    query.sort = Some(Sort {
+        column: "customer_id".into(),
+        descending: true,
+    });
+    query.filter = "id > 100 -- not the first ones".into();
+    let rows = table(&session, &query).await.unwrap();
+    assert_eq!(first_cells(&rows), ["399", "499"]);
+    // Another table of the same database in the filter, then names to escape.
+    query.filter = "customer_id IN (SELECT id FROM customers WHERE id = 7)".into();
+    let rows = table(&session, &query).await.unwrap();
+    assert_eq!(rows[0][1].as_deref(), Some("7"));
+    let mut odd = table_query(server.odd_table());
+    odd.sort = Some(Sort {
+        column: names(&session, &server.odd_table()).await.remove(0).1,
+        descending: false,
+    });
+    assert_eq!(table(&session, &odd).await.unwrap().len(), 1);
+}
+
+async fn a_filter_cannot_add_a_statement(server: Server) {
+    let session = server.connect(false).await;
+    let mut query = table_query(["shop", "orders"]);
+    for filter in [
+        "true); DELETE FROM shop.orders WHERE (true",
+        "id = ?); DELETE FROM shop.orders WHERE (true",
+        "true) # ' \n; DELETE FROM shop.orders WHERE (true",
+    ] {
+        query.filter = filter.into();
+        assert!(table(&session, &query).await.is_err(), "{filter}");
+    }
+    let count = value(&session, "SELECT count(*) FROM shop.orders").await;
+    assert_eq!(count.as_deref(), Some("1000"));
+}
+
+/// Doris replaces the row that has the same key, makes NULL of what does not fit, and
+/// only changes the rows of some tables.
+async fn edits_the_tables_of_doris(server: Server) {
+    let session = server.connect(false).await;
+    let mut execution = session.open().await.unwrap();
+    let mut create = async |name: &str, columns: &str, model: &str| {
+        let sql = format!(
+            "DROP TABLE IF EXISTS scratch.`{name}` FORCE;
+            CREATE TABLE scratch.`{name}` (id bigint NOT NULL, {columns}) {model} KEY (id)
+            DISTRIBUTED BY HASH (id) BUCKETS 1 PROPERTIES ('replication_num' = '1')"
+        );
+        for statement in MysqlDriver.split(&sql) {
+            run(&mut execution, statement).await.unwrap();
+        }
+        path(["scratch", name])
+    };
+    let columns = "`it's` varchar(8) DEFAULT 'new', small tinyint, n decimal(5, 2), flt float,
+        dbl double, flag boolean, txt string, js json, day date, at datetime";
+    let path = create("edits", columns, "UNIQUE").await;
+    let editing = session.editing(&path).await.unwrap();
+    assert!(editing.insert);
+    assert_eq!(editing.key, ["id"]);
+    let row = values(&[
+        ("id", Some("9007199254740993")),
+        ("it's", Some(r"a'b\")),
+        ("small", Some("-128")),
+        ("n", Some("123.45")),
+        ("flt", Some("0.1")),
+        ("dbl", Some("0.30000000000000004")),
+        ("flag", Some("1")),
+        ("txt", Some("tab\t quote' \\ \" newline\n é 🦀 ? ")),
+        ("js", Some("[1234567890123456789, null]")),
+        ("day", Some("2024-02-29")),
+        ("at", Some("2024-02-29 12:34:56")),
+    ]);
+    let add = Change::Insert {
+        values: row.clone(),
+    };
+    // Its neighbour has the same key once both are rounded to a double.
+    let neighbour = insert(&[("id", Some("9007199254740992"))]);
+    let applied = session.apply(&path, &[add.clone(), neighbour]).await;
+    assert_eq!(applied.unwrap().count, 2);
+    let rows = all(&session, &path).await;
+    let compact = |row: &[(String, Cell)]| {
+        let cell = |(name, cell): &(String, Cell)| match &**name {
+            "js" => cell.as_ref().map(|cell| cell.replace(' ', "")),
+            _ => cell.clone(),
+        };
+        row.iter().map(cell).collect::<Vec<_>>()
+    };
+    assert_eq!(compact(&rows[1]), compact(&row));
+    assert_eq!(rows[0][1].1.as_deref(), Some("new"));
+
+    // Neither replaced nor stored as something else.
+    let set = |name, value| Change::Update {
+        row: rows[0].clone(),
+        values: values(&[(name, Some(value))]),
+    };
+    for bad in [
+        add,
+        insert(&[("id", Some("1")), ("small", Some("300"))]),
+        insert(&[("id", Some("1")), ("day", Some("2023-02-29"))]),
+        insert(&[("id", Some("1")), ("at", Some("2023-02-28 25:00:00"))]),
+        insert(&[("id", Some("1")), ("n", Some("99999"))]),
+        insert(&[("id", Some("1")), ("flag", Some("2"))]),
+        insert(&[("id", Some("99999999999999999999"))]),
+        // 10 bytes.
+        insert(&[("id", Some("1")), ("it's", Some("ééééé"))]),
+        set("small", "300"),
+        set("day", "2023-02-29"),
+        set("n", "99999"),
+        set("it's", "ééééé"),
+    ] {
+        assert!(is_refused(&session, &path, &bad).await, "{bad:?}");
+        assert_eq!(all(&session, &path).await, rows, "{bad:?}");
+    }
+
+    let sql = session.preview(&path, &[set("it's", r"\'); --")]).await;
+    assert_eq!(
+        sql.unwrap(),
+        r"UPDATE `scratch`.`edits` SET `it's` = '\\''); --' WHERE `id` = '9007199254740992';
+"
+    );
+    // The third comes too late.
+    let changes = [set("it's", r"\'); --"), set("small", "3")];
+    let applied = session.apply(&path, &changes).await.unwrap();
+    assert_eq!(applied.count, 1);
+    let error = applied.error.unwrap().to_string();
+    assert!(error.contains("changed or deleted"), "{error}");
+    let rows = all(&session, &path).await;
+    assert_eq!(rows[0][1].1.as_deref(), Some(r"\'); --"));
+    let delete = rows.into_iter().map(|row| Change::Delete { row });
+    let applied = session.apply(&path, &delete.collect::<Vec<_>>()).await;
+    assert_eq!(applied.unwrap().count, 2);
+    assert!(all(&session, &path).await.is_empty());
+
+    for model in ["AGGREGATE", "DUPLICATE"] {
+        let n = if model == "AGGREGATE" {
+            "n int SUM"
+        } else {
+            "n int"
+        };
+        let path = create(model, n, model).await;
+        let editing = session.editing(&path).await.unwrap();
+        assert!(editing.insert && editing.key.is_empty(), "{model}");
+        let row = insert(&[("id", Some("1")), ("n", Some("2"))]);
+        let applied = session.apply(&path, &[row.clone(), row]).await.unwrap();
+        // Two rows with the same key are only two rows in the last model.
+        let expected = if model == "DUPLICATE" { 2 } else { 1 };
+        assert_eq!(applied.count, expected, "{model}");
+        let rows = all(&session, &path).await;
+        assert_eq!((rows.len(), rows[0][1].1.as_deref()), (expected, Some("2")));
+        let delete = Change::Delete {
+            row: rows[0].clone(),
+        };
+        assert!(is_refused(&session, &path, &delete).await, "{model}");
+    }
+}
+
+async fn is_refused(session: &Arc<dyn Session>, path: &[String], change: &Change) -> bool {
+    let applied = session.apply(path, std::slice::from_ref(change)).await;
+    applied.is_err() || applied.is_ok_and(|applied| applied.count == 0 && applied.error.is_some())
+}
+
+async fn refuses_every_edit(server: Server) {
+    let session = server.connect(false).await;
+    let table = path(["demo", "contract"]);
+    assert_eq!(session.editing(&table).await.unwrap(), Editing::default());
+    let row = insert(&[("id", Some("5"))]);
+    let error = session.apply(&table, &[row]).await.unwrap_err();
+    assert!(error.to_string().contains("to stay safe"), "{error}");
+}
+
+/// The same in the table tab and in a query, which are not sent the same way.
+async fn reads_analytic_types(server: Server, js: &str, last: &str) {
+    let session = server.connect(false).await;
+    let types = path(["demo", "types"]);
+    let rows = cells(&all(&session, &types).await);
+    let mut execution = session.open().await.unwrap();
+    let sql = "SELECT * FROM types ORDER BY id";
+    assert_eq!(run(&mut execution, sql).await.unwrap().1, rows);
+    let text = |row: &Vec<Cell>| {
+        let cells: Vec<_> = row.iter().map(|cell| cell.as_deref().unwrap()).collect();
+        cells.join("|")
+    };
+    let first = format!(
+        "1|127|9223372036854775807|170141183460469231731687303715884105727|\
+        12345678901234567890.123456789012345678|16777216|0.1|1|tab\t quote' newline\n é 🦀|ab|\
+        {js}|2024-02-29|2024-02-29 12:34:56.123456|{last}"
+    );
+    assert_eq!(text(&rows[0]), first);
+    let second = "2|-128|-9223372036854775808|-170141183460469231731687303715884105728|\
+        -0.000000000000000001|1.5e-10|-1.7976931348623157e308|0|||";
+    assert!(text(&rows[1]).starts_with(second), "{}", text(&rows[1]));
+    assert!(rows[2][1..].iter().all(Option::is_none));
+    // Prepared, its answer cannot be read.
+    let (_, rows, _) = run(&mut execution, "EXPLAIN SELECT * FROM types")
+        .await
+        .unwrap();
+    assert!(rows.len() > 5);
+}
+
+/// A table of its own for each test, in a database the other tests do not look at.
+async fn scratch(server: &Server, name: &str, columns: &str) -> (Arc<dyn Session>, Vec<String>) {
+    let session = server.connect(false).await;
+    let mut execution = session.open().await.unwrap();
+    let table = format!("scratch.`edit ``{name}`");
+    for sql in [
+        "SET sql_mode = ''".into(),
+        format!("DROP TABLE IF EXISTS {table}"),
+        format!("CREATE TABLE {table} ({columns}"),
+    ] {
+        run(&mut execution, &sql).await.unwrap();
+    }
+    (session, path(["scratch", &format!("edit `{name}")]))
+}
+
+async fn all(session: &Arc<dyn Session>, path: &[String]) -> Vec<Vec<(String, Cell)>> {
+    let query = TableQuery {
+        path: path.to_vec(),
+        filter: String::new(),
+        sort: None,
+        limit: 100,
+        offset: 0,
+    };
+    let (mut execution, sql) = session.open_table(&query).await.unwrap();
+    let (columns, rows, _) = run(&mut execution, &sql).await.unwrap();
+    let named = |row: Vec<Cell>| columns.iter().map(|c| c.name.clone()).zip(row).collect();
+    rows.into_iter().map(named).collect()
+}
+
+fn values(values: &[(&str, Option<&str>)]) -> Vec<(String, Cell)> {
+    let owned = |(name, value): &(&str, Option<&str>)| (name.to_string(), value.map(str::to_owned));
+    values.iter().map(owned).collect()
+}
+
+fn insert(row: &[(&str, Option<&str>)]) -> Change {
+    Change::Insert {
+        values: values(row),
+    }
+}
+
+async fn edits_rows_and_shows_the_sql_first(server: Server) {
+    let name = match server.is_singlestore() {
+        true => "its",
+        false => "it's",
+    };
+    let twice = match server.is_singlestore() {
+        true => "AS n * 2 PERSISTED decimal(6, 2)",
+        false => "decimal(6, 2) AS (n * 2) STORED",
+    };
+    let columns = format!(
+        "id int AUTO_INCREMENT PRIMARY KEY, `{name}` varchar(8) DEFAULT 'new',
+        n decimal(5, 2), bin varbinary(4), twice {twice})"
+    );
+    let (session, path) = scratch(&server, "rows", &columns).await;
+    let editing = session.editing(&path).await.unwrap();
+    assert!(editing.insert);
+    assert_eq!(editing.key, ["id"]);
+    assert_eq!(editing.automatic, ["id", "twice"]);
+
+    // Not the next number. SingleStore cannot store it: Rowdeo says so.
+    let mut first_id = "0";
+    if server.is_singlestore() {
+        let zero = insert(&[("id", Some("0"))]);
+        let error = session.apply(&path, &[zero]).await.unwrap_err();
+        assert!(error.to_string().contains("not 0"), "{error}");
+        first_id = "-1";
+    }
+    let added = [
+        insert(&[(name, Some(r"a'b\")), ("n", Some("1.5"))]),
+        insert(&[(name, None), ("bin", Some("0x00ff"))]),
+        insert(&[]),
+        insert(&[("id", Some(first_id))]),
+    ];
+    assert_eq!(session.apply(&path, &added).await.unwrap().count, 4);
+    let rows = all(&session, &path).await;
+    let first = [
+        ("id", Some("1")),
+        (name, Some(r"a'b\")),
+        ("n", Some("1.50")),
+        ("bin", None),
+        ("twice", Some("3.00")),
+    ];
+    assert_eq!(first_cells(&cells(&rows)), [first_id, "1", "2", "3"]);
+    assert_eq!(rows[1], values(&first));
+    assert_eq!(
+        (&rows[2][1].1, rows[2][3].1.as_deref()),
+        (&None, Some("0x00FF"))
+    );
+    assert_eq!(rows[3][1].1.as_deref(), Some("new"));
+
+    let changes = [
+        Change::Delete {
+            row: rows[3].clone(),
+        },
+        Change::Update {
+            row: rows[1].clone(),
+            values: values(&[(name, Some(r"\'); --")), ("n", None), ("bin", Some("0x0A"))]),
+        },
+    ];
+    let sql = session.preview(&path, &changes).await.unwrap();
+    assert_eq!(
+        sql,
+        r"START TRANSACTION;
+DELETE FROM `scratch`.`edit ``rows` WHERE `id` = '3';
+UPDATE `scratch`.`edit ``rows` SET `NAME` = '\\''); --', `n` = NULL, `bin` = UNHEX('0A') WHERE `id` = '1';
+COMMIT;
+"
+        .replace("NAME", name)
+    );
+    let unchanged = all(&session, &path).await;
+    assert_eq!(unchanged, rows, "the review writes nothing");
+    session.apply(&path, &changes).await.unwrap();
+    let after = all(&session, &path).await;
+    assert_eq!(after.len(), 3);
+    assert_eq!(after[1][1].1.as_deref(), Some(r"\'); --"));
+    assert_eq!(after[1][3].1.as_deref(), Some("0x0A"));
+
+    // What the review shows does the same as what runs.
+    let mut execution = session.open().await.unwrap();
+    let back = [Change::Update {
+        row: after[1].clone(),
+        values: values(&[(name, Some(r"'\"))]),
+    }];
+    let script = session.preview(&path, &back).await.unwrap();
+    for statement in MysqlDriver.split(&script) {
+        run(&mut execution, statement).await.unwrap();
+    }
+    assert_eq!(all(&session, &path).await[1][1].1.as_deref(), Some(r"'\"));
+}
+
+fn cells(rows: &[Vec<(String, Cell)>]) -> Vec<Vec<Cell>> {
+    let row = |row: &Vec<(String, Cell)>| row.iter().map(|(_, cell)| cell.clone()).collect();
+    rows.iter().map(row).collect()
+}
+
+async fn a_failed_change_undoes_the_others(server: Server) {
+    let columns = "id int PRIMARY KEY, name varchar(3), small tinyint, day date)";
+    let (session, path) = scratch(&server, "undo", columns).await;
+    let row = |id, name| insert(&[("id", Some(id)), ("name", name)]);
+    session.apply(&path, &[row("1", None)]).await.unwrap();
+    let before = all(&session, &path).await;
+    let rename = |to| Change::Update {
+        row: before[0].clone(),
+        values: values(&[("name", Some(to))]),
+    };
+    // Out of range, impossible and already there: refused by the server, even if its own mode
+    // would let them through.
+    let bad_date = if server.is_singlestore() {
+        "2363"
+    } else {
+        "1292"
+    };
+    for (bad, expected) in [
+        (insert(&[("id", Some("2")), ("small", Some("300"))]), "1264"),
+        (
+            insert(&[("id", Some("2")), ("day", Some("2023-02-29"))]),
+            bad_date,
+        ),
+        (row("1", None), "1062"),
+    ] {
+        let changes = [rename("a"), bad];
+        let error = session.apply(&path, &changes).await.unwrap_err();
+        assert!(error.to_string().starts_with("Change 2 of 2: "), "{error}");
+        assert_eq!(code(error), expected);
+        assert_eq!(all(&session, &path).await, before);
+    }
+    // Refused before anything runs.
+    let changes = [rename("a"), row("2", Some("long"))];
+    let error = session.apply(&path, &changes).await.unwrap_err();
+    assert!(error.to_string().contains("3 characters"), "{error}");
+    assert!(session.preview(&path, &changes).await.is_err());
+    // Somebody else was faster.
+    session.apply(&path, &[rename("b")]).await.unwrap();
+    let delete = Change::Delete {
+        row: before[0].clone(),
+    };
+    for late in [rename("c"), delete] {
+        let changes = [row("5", None), late];
+        let error = session.apply(&path, &changes).await.unwrap_err();
+        assert!(error.to_string().contains("changed or deleted"), "{error}");
+        assert_eq!(all(&session, &path).await.len(), 1);
+    }
+}
+
+async fn edits_rows_of_every_type(server: Server) {
+    let mut js = r#"{"a": 1.5, "b": [1234567890123456789, null]}"#.to_owned();
+    let (mut precision, mut millis, mut new_id) = (3, "2024-02-29 12:34:56.123", "7");
+    let (mut zerofill, mut zero) = ("zerofill", "00042");
+    if server.is_singlestore() {
+        // It has no other precision and no ZEROFILL, and never changes a key.
+        (precision, millis) = (6, "2024-02-29 12:34:56.123000");
+        new_id = "18446744073709551615";
+        (zerofill, zero) = ("", "42");
+        js = js.replace(' ', "");
+    }
+    let columns = format!(
+        "id bigint unsigned, part varbinary(4), num decimal(65, 30), flt float, dbl double,
+        flag boolean, bits bit(64), txt text, code char(5), fixed binary(3), raw blob, js json,
+        day date, at datetime(6), ts timestamp({precision}) NULL, span time, yr year,
+        mood enum ('a', 'it''s'), tags set ('a', 'b', 'c'), zero int(5) {zerofill},
+        PRIMARY KEY (id, part))"
+    );
+    let (session, path) = scratch(&server, "types", &columns).await;
+    let row = values(&[
+        ("id", Some("18446744073709551615")),
+        ("part", Some("0x00FF")),
+        (
+            "num",
+            Some("12345678901234567890123456789012345.123456789012345678901234567890"),
+        ),
+        ("flt", Some("16777216")),
+        ("dbl", Some("0.30000000000000004")),
+        ("flag", Some("1")),
+        (
+            "bits",
+            Some("1000000000000000000000000000000000000000000000000000000000000001"),
+        ),
+        ("txt", Some("tab\t quote' \\ newline\n é 🦀 ")),
+        ("code", Some("ab")),
+        ("fixed", Some("0x00FF10")),
+        ("raw", Some("0xC328")),
+        ("js", Some(&js)),
+        ("day", Some("2024-02-29")),
+        ("at", Some("2024-02-29 12:34:56.123456")),
+        ("ts", Some(millis)),
+        ("span", Some("-838:59:59")),
+        ("yr", Some("2024")),
+        ("mood", Some("it's")),
+        ("tags", Some("a,c")),
+        ("zero", Some(zero)),
+    ]);
+    let add = Change::Insert {
+        values: row.clone(),
+    };
+    session.apply(&path, &[add]).await.unwrap();
+    assert_eq!(all(&session, &path).await, std::slice::from_ref(&row));
+    // Its neighbour has the same key once both are rounded to a double.
+    let neighbour = insert(&[
+        ("id", Some("18446744073709551614")),
+        ("part", Some("0x00FF")),
+    ]);
+    session.apply(&path, &[neighbour]).await.unwrap();
+    // Every column takes part in the check that the row is still the same.
+    let changed = match server.is_singlestore() {
+        true => &[("flag", None)][..],
+        false => &[("flag", None), ("id", Some(new_id))],
+    };
+    let update = Change::Update {
+        row: row.clone(),
+        values: values(changed),
+    };
+    session.apply(&path, &[update]).await.unwrap();
+    let rows = all(&session, &path).await;
+    assert_eq!(rows.len(), 2);
+    let changed = rows.iter().find(|row| row[0].1.as_deref() == Some(new_id));
+    assert_eq!(changed.unwrap()[5].1, None);
+    for row in rows {
+        let delete = Change::Delete { row };
+        session.apply(&path, &[delete]).await.unwrap();
+    }
+    assert!(all(&session, &path).await.is_empty());
+}
+
+/// They stop SingleStore as soon as a value is bound.
+async fn refuses_names_with_quotes(server: Server) {
+    let columns = "id int PRIMARY KEY, `it's` varchar(8))";
+    let (session, path) = scratch(&server, "quotes", columns).await;
+    let row = insert(&[("id", Some("1")), ("it's", Some("x"))]);
+    let error = session.apply(&path, &[row]).await.unwrap_err();
+    assert!(error.to_string().contains("quotes"), "{error}");
+    assert!(all(&session, &path).await.is_empty());
+}
+
+/// Without transactions, the changes before the error stay, and Rowdeo says how many.
+async fn counts_the_changes_without_transactions(server: Server) {
+    let columns = "id int PRIMARY KEY) ENGINE = MyISAM";
+    let (session, path) = scratch(&server, "engine", columns).await;
+    let changes = ["1", "2", "1", "3"].map(|id| insert(&[("id", Some(id))]));
+    let sql = session.preview(&path, &changes[..1]).await.unwrap();
+    assert!(sql.starts_with("INSERT"), "{sql}");
+    let applied = session.apply(&path, &changes).await.unwrap();
+    assert_eq!(applied.count, 2);
+    assert!(
+        applied
+            .error
+            .unwrap()
+            .to_string()
+            .starts_with("Change 3 of 4")
+    );
+    assert_eq!(all(&session, &path).await.len(), 2);
+}
+
+async fn refuses_edits_where_it_must(server: Server) {
+    let session = server.connect(false).await;
+    let view = path(["shop", "customer_totals"]);
+    let no_key = path(["demo", "million"]);
+    assert_eq!(session.editing(&view).await.unwrap(), Editing::default());
+    assert!(session.apply(&view, &[insert(&[])]).await.is_err());
+    let editing = session.editing(&no_key).await.unwrap();
+    assert!(editing.insert && editing.key.is_empty());
+    let delete = Change::Delete {
+        row: values(&[("id", Some("1"))]),
+    };
+    let error = session.apply(&no_key, &[delete]).await.unwrap_err();
+    assert!(matches!(error, Error::Unsupported(_)), "{error:?}");
+}
+
+async fn connection_errors_are_clear_and_hold_no_secret(server: Server) {
+    let mut wrong = server.config(false);
+    wrong.password = Secret::new("hunter2");
+    let error = server.refused(wrong).await;
+    assert!(!error.to_string().contains("hunter2"));
+    assert_eq!(code(error), "1045");
+    let mut wrong = server.config(false);
+    wrong.database = Some("nope".into());
+    let unknown = match server.product {
+        "starrocks" => "5501",
+        _ => "1049",
+    };
+    assert_eq!(code(server.refused(wrong).await), unknown);
+    // Its certificate is its own: the password must not leave.
+    let mut secure = server.config(false);
+    secure.tls = Tls::Verify;
+    let error = server.refused(secure).await;
+    assert!(error.to_string().contains("TLS"), "{error}");
+}
+
+async fn keeps_the_common_contract(server: Server) {
+    rowdeo_testkit::check(rowdeo_testkit::Sample {
+        driver: &MysqlDriver,
+        product: server.product,
+        config: server.config(false),
+        table: &["demo", "contract"],
+        select: "SELECT id, name FROM contract ORDER BY id",
+        write: "INSERT INTO contract VALUES (5, 'no')",
+        slow: Some("SELECT SLEEP(30)"),
+    })
+    .await;
+}
+
+/// `test(arguments)` for each function above that the server must pass. `heavy` is `all()` for yes
+/// and `any()` for no.
+macro_rules! server {
+    ($name:ident, $port:literal, heavy: $heavy:meta, $($test:ident($($argument:expr),*))*) => {
+        mod $name {
+            use super::*;
+
+            $(#[tokio::test]
+            #[cfg_attr($heavy, ignore = "needs a lot of memory: start this server alone")]
+            async fn $test() {
+                let server = Server { product: stringify!($name), port: $port };
+                super::$test(server $(, $argument)*).await;
+            })*
+        }
+    };
+}
+
+server! { mysql, 55500, heavy: any(),
+    keeps_the_common_contract()
+    browses_every_level()
+    reads_every_type_without_loss(&[])
+    read_only_cannot_be_escaped()
+    settings_last_for_the_whole_file(true)
+    writes_when_asked_to()
+    procedures_do_not_hide_results()
+    cancel_stops_the_query_on_the_server()
+    an_idle_reader_blocks_the_server_and_dropping_it_frees_it()
+    reads_a_million_rows()
+    long_texts_are_whole()
+    reads_tables_page_by_page()
+    a_filter_cannot_add_a_statement()
+    edits_rows_and_shows_the_sql_first()
+    a_failed_change_undoes_the_others()
+    edits_rows_of_every_type()
+    counts_the_changes_without_transactions()
+    refuses_edits_where_it_must()
+    connection_errors_are_clear_and_hold_no_secret()
+}
+
+server! { mariadb, 55501, heavy: any(),
+    keeps_the_common_contract()
+    browses_every_level()
+    reads_every_type_without_loss(&[("js", "text", r#"{"b": 1.10, "a": 1234567890123456789}"#, "null")])
+    read_only_cannot_be_escaped()
+    settings_last_for_the_whole_file(true)
+    writes_when_asked_to()
+    procedures_do_not_hide_results()
+    cancel_stops_the_query_on_the_server()
+    an_idle_reader_blocks_the_server_and_dropping_it_frees_it()
+    reads_a_million_rows()
+    long_texts_are_whole()
+    reads_tables_page_by_page()
+    a_filter_cannot_add_a_statement()
+    edits_rows_and_shows_the_sql_first()
+    a_failed_change_undoes_the_others()
+    edits_rows_of_every_type()
+    counts_the_changes_without_transactions()
+    refuses_edits_where_it_must()
+    connection_errors_are_clear_and_hold_no_secret()
+    blocks_cannot_escape_read_only()
+}
+
+server! { tidb, 55502, heavy: any(),
+    keeps_the_common_contract()
+    browses_every_level()
+    reads_every_type_without_loss(&[])
+    another_server_cannot_pass_for_read_only()
+    settings_last_for_the_whole_file(false)
+    writes_when_asked_to()
+    cancel_stops_the_query_on_the_server()
+    an_idle_reader_blocks_the_server_and_dropping_it_frees_it()
+    reads_a_million_rows()
+    long_texts_are_whole()
+    reads_tables_page_by_page()
+    a_filter_cannot_add_a_statement()
+    edits_rows_and_shows_the_sql_first()
+    a_failed_change_undoes_the_others()
+    edits_rows_of_every_type()
+    refuses_edits_where_it_must()
+    connection_errors_are_clear_and_hold_no_secret()
+}
+
+server! { singlestore, 55503, heavy: all(),
+    keeps_the_common_contract()
+    browses_every_level()
+    reads_every_type_without_loss(&[
+        ("js", "json", r#"{"a":1234567890123456789,"b":1.5}"#, "null"),
+        ("day", "date", "2024-02-29", "1000-01-01"),
+        ("at", "datetime", "2024-02-29 12:34:56.123456", "1000-01-01 00:00:00.000000"),
+        ("ts", "timestamp", "2024-02-29 12:34:56", "1970-01-02 00:00:00"),
+        ("span", "time", "-838:59:59.000000", "00:00:00.500000"),
+    ])
+    another_server_cannot_pass_for_read_only()
+    settings_last_for_the_whole_file(false)
+    writes_when_asked_to()
+    cancel_stops_the_query_on_the_server()
+    an_idle_reader_blocks_the_server_and_dropping_it_frees_it()
+    reads_a_million_rows()
+    long_texts_are_whole()
+    reads_tables_page_by_page()
+    a_filter_cannot_add_a_statement()
+    edits_rows_and_shows_the_sql_first()
+    a_failed_change_undoes_the_others()
+    edits_rows_of_every_type()
+    refuses_names_with_quotes()
+    refuses_edits_where_it_must()
+    connection_errors_are_clear_and_hold_no_secret()
+}
+
+/// No server is needed for these.
+mod any {
+    use super::*;
+
+    #[tokio::test]
+    async fn untrusted_certificates_are_refused() {
+        let key = rcgen::generate_simple_self_signed(["localhost".to_owned()]).unwrap();
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![key.cert.der().clone()],
+                rustls::pki_types::PrivatePkcs8KeyDer::from(key.signing_key.serialize_der()).into(),
+            )
+            .unwrap();
+        let (port, accepted) = pretend(true, move |mut stream| async move {
+            // The request for TLS, which holds no name yet.
+            stream.read_exact(&mut [0; 36]).await.unwrap();
+            let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+            acceptor.accept(stream).await.is_ok()
+        })
+        .await;
+        let error = refused(port).await;
+        assert!(error.to_string().contains("certificate"), "{error}");
+        assert!(!accepted.await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_server_without_tls_gets_nothing() {
+        let (port, sent) = pretend(false, |mut stream| async move {
+            let mut sent = vec![];
+            stream.read_to_end(&mut sent).await.ok();
+            sent.is_empty()
+        })
+        .await;
+        let error = refused(port).await;
+        assert!(
+            error.to_string().contains("does not support TLS"),
+            "{error}"
+        );
+        assert!(sent.await.unwrap());
+    }
+
+    async fn refused(port: u16) -> Error {
+        let server = Server {
+            product: "mysql",
+            port,
+        };
+        let mut config = server.config(true);
+        (config.host, config.tls) = ("localhost".into(), Tls::Verify);
+        server.refused(config).await
+    }
+
+    /// Greets one client like a server, then does `next`.
+    async fn pretend<F: Future<Output = bool> + Send + 'static>(
+        tls: bool,
+        next: impl FnOnce(tokio::net::TcpStream) -> F + Send + 'static,
+    ) -> (u16, tokio::task::JoinHandle<bool>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let flags: u32 = 0x000f_f7ff | if tls { 0x800 } else { 0 };
+        let mut greeting = b"\x0a8.0\0\x01\0\0\0AAAAAAAA\0".to_vec();
+        greeting.extend(&flags.to_le_bytes()[..2]);
+        greeting.extend([45, 2, 0]);
+        greeting.extend(&flags.to_le_bytes()[2..]);
+        greeting.push(21);
+        greeting.extend([0; 10]);
+        greeting.extend(b"AAAAAAAAAAAA\0caching_sha2_password\0");
+        let mut packet = (greeting.len() as u32).to_le_bytes().to_vec();
+        packet.extend(greeting);
+        let served = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            stream.write_all(&packet).await.unwrap();
+            next(stream).await
+        });
+        (port, served)
+    }
+}
+
+server! { doris, 55504, heavy: all(),
+    keeps_the_common_contract()
+    browses_every_level()
+    another_server_cannot_pass_for_read_only()
+    settings_last_for_the_whole_file(false)
+    writes_when_asked_to()
+    cancel_stops_the_query_on_the_server()
+    an_idle_reader_blocks_the_server_and_dropping_it_frees_it()
+    reads_a_million_rows()
+    long_texts_are_whole()
+    reads_tables_page_by_page()
+    a_filter_cannot_add_a_statement()
+    reads_analytic_types(
+        r#"{"b":1.5,"a":1234567890123456789}"#,
+        r#"[1, null, 3]|{"k":1}|{"a":1, "b":"x"}|192.168.0.1"#
+    )
+    edits_the_tables_of_doris()
+    connection_errors_are_clear_and_hold_no_secret()
+}
+
+server! { starrocks, 55505, heavy: all(),
+    keeps_the_common_contract()
+    browses_every_level()
+    another_server_cannot_pass_for_read_only()
+    settings_last_for_the_whole_file(false)
+    writes_when_asked_to()
+    cancel_stops_the_query_on_the_server()
+    an_idle_reader_blocks_the_server_and_dropping_it_frees_it()
+    reads_a_million_rows()
+    long_texts_are_whole()
+    reads_tables_page_by_page()
+    a_filter_cannot_add_a_statement()
+    reads_analytic_types(
+        r#"{"a": 1234567890123456789, "b": 1.5}"#,
+        r#"[1,null,3]|{"k":1}|{"a":1,"b":"x"}|0x00FF10"#
+    )
+    refuses_every_edit()
+    connection_errors_are_clear_and_hold_no_secret()
+}

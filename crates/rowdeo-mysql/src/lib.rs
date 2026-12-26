@@ -1,0 +1,307 @@
+//! MySQL driver, for the databases that speak its protocol.
+
+mod cell;
+mod client;
+mod edit;
+mod execution;
+mod introspect;
+mod split;
+mod value;
+
+use std::{sync::Arc, time::Duration};
+
+use client::{Client, Protocol};
+use rowdeo_core::{
+    Address, Applied, Capabilities, Change, ConnectConfig, Driver, Editing, Error, Execution, Node,
+    Product, READ_ONLY_REFUSAL, Result, Session, TableQuery, Tls, async_trait, tls_config,
+};
+use rustls::pki_types::ServerName;
+use tokio::{
+    sync::{Mutex, MutexGuard},
+    time::timeout,
+};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+const MYSQL: Product = Product {
+    id: "mysql",
+    name: "MySQL",
+    address: server(3306),
+    read_only: true,
+    hint: None,
+    capabilities: Capabilities {
+        foreign_keys: true,
+        explain: true,
+        locks: true,
+        replication: true,
+    },
+};
+
+/// TLS starts on the same port as plaintext.
+const fn server(port: u16) -> Address {
+    Address::Server {
+        port,
+        tls_port: Some(port),
+        user: true,
+    }
+}
+
+const PRODUCTS: &[Product] = &[
+    MYSQL,
+    Product {
+        id: "mariadb",
+        name: "MariaDB",
+        ..MYSQL
+    },
+    // Accepts READ ONLY and ignores it. Reading at a past date (`tidb_snapshot`) refuses most
+    // writes, but not CREATE USER, and a SET_VAR hint turns it off for an INSERT.
+    Product {
+        id: "tidb",
+        name: "TiDB",
+        address: server(4000),
+        read_only: false,
+        hint: None,
+        capabilities: Capabilities {
+            foreign_keys: true,
+            explain: true,
+            locks: true,
+            replication: false,
+        },
+    },
+    // Accepts `transaction_read_only`, and ignores it.
+    Product {
+        id: "singlestore",
+        name: "SingleStore",
+        address: server(3306),
+        read_only: false,
+        hint: None,
+        capabilities: Capabilities {
+            foreign_keys: false,
+            explain: true,
+            locks: false,
+            replication: true,
+        },
+    },
+    DORIS,
+    Product {
+        id: "starrocks",
+        name: "StarRocks",
+        ..DORIS
+    },
+];
+
+/// Accepts READ ONLY, and ignores it.
+const DORIS: Product = Product {
+    id: "doris",
+    name: "Apache Doris",
+    address: server(9030),
+    read_only: false,
+    hint: None,
+    capabilities: Capabilities {
+        foreign_keys: false,
+        explain: true,
+        locks: false,
+        replication: false,
+    },
+};
+
+pub struct MysqlDriver;
+
+#[async_trait]
+impl Driver for MysqlDriver {
+    fn products(&self) -> &'static [Product] {
+        PRODUCTS
+    }
+
+    fn split<'a>(&self, text: &'a str) -> Vec<&'a str> {
+        split::statements(text)
+    }
+
+    async fn connect(
+        &self,
+        product: &'static Product,
+        config: ConnectConfig,
+    ) -> Result<Arc<dyn Session>> {
+        let connector = Arc::new(Connector::new(config)?);
+        let mut client = connector.connect(None).await?;
+        if connector.read_only() {
+            // The address may be that of another database than the one chosen.
+            execution::check_guard(&mut client).await?;
+        }
+        let (rows, _) = client.run("SELECT VERSION()", &[]).await?;
+        let version = rows.into_iter().flatten().flatten().next();
+        Ok(Arc::new(MysqlSession {
+            connector,
+            product: product.id,
+            version: format!("{} {}", product.name, version.unwrap_or_default()),
+            browsing: Mutex::new(client),
+        }))
+    }
+}
+
+struct MysqlSession {
+    connector: Arc<Connector>,
+    product: &'static str,
+    version: String,
+    /// Connection used by the tree view.
+    browsing: Mutex<Client>,
+}
+
+impl MysqlSession {
+    async fn browse(&self) -> Result<MutexGuard<'_, Client>> {
+        let mut client = self.browsing.lock().await;
+        // Servers close the connections that are idle for long.
+        if !client.is_usable() || client.run("SELECT 1", &[]).await.is_err() {
+            *client = self.connector.connect(None).await?;
+        }
+        Ok(client)
+    }
+
+    fn execution(&self, client: Client) -> Box<dyn Execution> {
+        let connector = self.connector.clone();
+        Box::new(execution::MysqlExecution::new(client, connector))
+    }
+}
+
+#[async_trait]
+impl Session for MysqlSession {
+    fn server_version(&self) -> String {
+        self.version.clone()
+    }
+
+    async fn introspect(&self, path: &[String]) -> Result<Vec<Node>> {
+        let mut client = self.browse().await?;
+        match path {
+            [] => introspect::databases(&mut client).await,
+            [database] => introspect::tables(&mut client, database).await,
+            [database, table] => introspect::columns(&mut client, database, table).await,
+            _ => Ok(vec![]),
+        }
+    }
+
+    async fn open(&self) -> Result<Box<dyn Execution>> {
+        let mut client = self.connector.connect(None).await?;
+        if matches!(self.product, "doris" | "starrocks") {
+            client.protocol = Protocol::Text;
+        }
+        Ok(self.execution(client))
+    }
+
+    async fn open_table(&self, query: &TableQuery) -> Result<(Box<dyn Execution>, String)> {
+        let (database, table) = table_path(&query.path)?;
+        let key = introspect::primary_key(&mut *self.browse().await?, database, table).await?;
+        let key: Vec<_> = key.iter().map(|name| quote(name)).collect();
+        let table = format!("{}.{}", quote(database), quote(table));
+        let statement = query.select(&table, &key.join(", "), quote);
+        // So that the filter can name other tables of the database.
+        let mut client = self.connector.connect(Some(database)).await?;
+        // The filter must not add a statement.
+        client.protocol = match self.product {
+            // Prepared, it leaves out the microseconds.
+            "starrocks" => Protocol::Text,
+            _ => Protocol::Prepared,
+        };
+        if split::statements(&statement).len() != 1 {
+            return Err(Error::Unsupported("a filter cannot hold a \";\"".into()));
+        }
+        Ok((self.execution(client), statement))
+    }
+
+    async fn editing(&self, path: &[String]) -> Result<Editing> {
+        let (database, table) = table_path(path)?;
+        if self.connector.read_only() {
+            return Ok(Editing::default());
+        }
+        introspect::editing(&mut *self.browse().await?, database, table).await
+    }
+
+    async fn preview(&self, path: &[String], changes: &[Change]) -> Result<String> {
+        let (database, table) = table_path(path)?;
+        let table = edit::Table::read(&mut *self.browse().await?, database, table).await?;
+        table.preview(changes)
+    }
+
+    async fn apply(&self, path: &[String], changes: &[Change]) -> Result<Applied> {
+        let (database, table) = table_path(path)?;
+        let table = edit::Table::read(&mut *self.browse().await?, database, table).await?;
+        let mut client = self.connector.connect(Some(database)).await?;
+        let applied = table.apply(&mut client, changes).await;
+        applied.map_err(|error| self.connector.explain(error))
+    }
+}
+
+/// Database and table.
+fn table_path(path: &[String]) -> Result<(&str, &str)> {
+    match path {
+        [database, table] => Ok((database, table)),
+        _ => Err(Error::Unsupported("this is not a table".into())),
+    }
+}
+
+fn quote(name: &str) -> String {
+    format!("`{}`", name.replace('`', "``"))
+}
+
+/// Opens connections with the user's settings.
+struct Connector {
+    config: ConnectConfig,
+    /// `None` for plaintext.
+    tls: Option<client::Tls>,
+}
+
+impl Connector {
+    fn new(config: ConnectConfig) -> Result<Self> {
+        let tls = match config.tls {
+            Tls::Verify => {
+                let host = ServerName::try_from(config.host.clone())
+                    .map_err(|_| Error::Connection("this host name is not valid".into()))?;
+                Some((Arc::new(tls_config()?).into(), host))
+            }
+            Tls::Disable => None,
+        };
+        Ok(Self { config, tls })
+    }
+
+    fn read_only(&self) -> bool {
+        self.config.read_only
+    }
+
+    /// To `database`, or to the one of the settings.
+    async fn connect(&self, database: Option<&str>) -> Result<Client> {
+        let database = database.or(self.config.database.as_deref());
+        let connecting = async {
+            let mut client = Client::connect(&self.config, database, self.tls.as_ref()).await?;
+            // With the order of the texts that the server prefers.
+            client.run("SET NAMES utf8mb4", &[]).await?;
+            // The grid only reads the rows it shows. By default, the server closes a connection
+            // that leaves it waiting for a minute.
+            client
+                .run("SET SESSION net_write_timeout = 86400", &[])
+                .await?;
+            if self.read_only() {
+                let set = client.run("SET SESSION TRANSACTION READ ONLY", &[]).await;
+                set.map_err(execution::cannot_guard)?;
+            }
+            Ok(client)
+        };
+        timeout(CONNECT_TIMEOUT, connecting)
+            .await
+            .map_err(|_| Error::Connection("the server did not answer in time".into()))?
+    }
+
+    fn explain(&self, error: Error) -> Error {
+        match error {
+            Error::Server { code, message }
+                if self.read_only()
+                    && code.as_deref().is_some_and(|code| REFUSALS.contains(&code)) =>
+            {
+                let message = format!("{READ_ONLY_REFUSAL}\n{message}");
+                Error::Server { code, message }
+            }
+            other => other,
+        }
+    }
+}
+
+/// Writing in a read-only transaction, trying to change it, and trying to leave it.
+const REFUSALS: [&str; 3] = ["1792", "1568", "1399"];

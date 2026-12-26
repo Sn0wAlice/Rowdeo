@@ -1,0 +1,8 @@
+[
+  { "driver": "mysql", "name": "MySQL", "port": 55500, "database": "demo" },
+  { "driver": "mariadb", "name": "MariaDB", "port": 55501, "database": "demo" },
+  { "driver": "tidb", "name": "TiDB", "port": 55502, "database": "demo" },
+  { "driver": "singlestore", "name": "SingleStore", "port": 55503, "database": "demo" },
+  { "driver": "doris", "name": "Apache Doris", "port": 55504, "database": "demo" },
+  { "driver": "starrocks", "name": "StarRocks", "port": 55505, "database": "demo" }
+]
