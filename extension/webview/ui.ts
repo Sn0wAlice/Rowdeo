@@ -19,6 +19,7 @@ import guess from "@vscode/codicons/src/icons/question.svg";
 import redo from "@vscode/codicons/src/icons/redo.svg";
 import refresh from "@vscode/codicons/src/icons/refresh.svg";
 import search from "@vscode/codicons/src/icons/search.svg";
+import table from "@vscode/codicons/src/icons/table.svg";
 import trash from "@vscode/codicons/src/icons/trash.svg";
 import unlock from "@vscode/codicons/src/icons/unlock.svg";
 import warning from "@vscode/codicons/src/icons/warning.svg";
@@ -41,6 +42,7 @@ const ICONS = {
   references,
   refresh,
   search,
+  table,
   trash,
   undo,
   unlock,

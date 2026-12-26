@@ -12,6 +12,7 @@ import { Edits, type Value } from "./edits.ts";
 import { createEmpty, type Empty } from "./empty.ts";
 import { createDashboard } from "./explore.ts";
 import { createPanel, ROW_KEYS } from "./panel.ts";
+import { createPivot } from "./pivoter.ts";
 import { createPlot } from "./plot.ts";
 import { Rows } from "./rows.ts";
 import { find, icon, keys, onFocus, showFacts, showMessage } from "./ui.ts";
@@ -71,6 +72,7 @@ document.body.innerHTML = `
   <span class="status" role="status"></span>
   <button class="row-panel quiet" title="Show the selected row on the side (${ROW_KEYS})">${icon("panel")} Row</button>
   <button class="open-chart quiet" title="Draw the selected cells, or every loaded row">${icon("graph")} Chart</button>
+  <button class="open-pivot quiet" title="Group and cross the selected cells, or every loaded row">${icon("table")} Pivot</button>
   <button class="copy-as quiet" title="Copy the selected cells in another format (${keys("⇧⌘C", "Ctrl+Shift+C")})">${icon("copy")} Copy As…</button>
   <button class="related quiet" title="See the rows of other tables that go with this one (F12)" hidden>${icon("references")} Related Rows…</button>
   <button class="export quiet" title="Write the whole table to a file, filtered and sorted as it is here">${icon("export")} Export…</button>
@@ -146,10 +148,9 @@ const panel = createPanel(find("main"), {
   },
 });
 
-createPlot({
+const drawn = {
   source: () => source,
   viewer,
-  button: button("open-chart"),
   scope: () => ({
     complete: !hasMore && !loading && ended.rows.outcome === "done",
     which:
@@ -157,7 +158,8 @@ createPlot({
       (matches ? `${applied.trim() && " and"} that match your search` : "") +
       (edits.count > 0 ? ", with your unsaved changes" : ""),
   }),
-});
+};
+createPivot(drawn, button("open-pivot"), createPlot(drawn, button("open-chart")));
 
 const dashboard = createDashboard(find("main"), {
   onFilter: filterBy,
@@ -431,7 +433,7 @@ function showStatus(): void {
   document.body.classList.toggle("working", loading);
   stop.hidden = !loading;
   button("export").hidden = view === "explore" || rows.count === 0;
-  for (const name of ["row-panel", "open-chart", "copy-as"]) {
+  for (const name of ["row-panel", "open-chart", "open-pivot", "copy-as"]) {
     button(name).hidden = view === "explore" || source.count === 0;
   }
   button("copy-as").disabled = !viewer.area();

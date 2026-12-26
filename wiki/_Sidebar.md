@@ -12,6 +12,7 @@
 - [The row panel](Row-Panel)
 - [Run queries](Run-Queries)
 - [Charts](Charts)
+- [Pivot tables](Pivot-Tables)
 - [Copy rows](Copy-Rows)
 - [Export rows](Export-Rows)
 - [Shortcuts and settings](Shortcuts-and-Settings)

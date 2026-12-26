@@ -1,6 +1,4 @@
 import {
-  covers,
-  describe,
   MAX_SERIES,
   reshape,
   ROWS,
@@ -20,10 +18,9 @@ import {
 import type { Value } from "./edits.ts";
 import { share } from "./stats.ts";
 import { icon } from "./ui.ts";
-import { number, plural, type Source, type Viewer } from "./viewer.ts";
+import { take, type Grid, type Taken } from "./taken.ts";
+import { number, plural } from "./viewer.ts";
 
-/** They are read again for each chart. */
-const MAX_ROWS = 100_000;
 // ponytail: draws them all in a page that scrolls; more would need the windowing of the grid.
 const MAX_BARS = 200;
 const MAX_SLICES = 7;
@@ -38,14 +35,6 @@ const SHAPES: Record<Shape, string> = {
   pie: "Pie",
   points: "Points",
 };
-
-interface Options {
-  source: () => Source | undefined;
-  viewer: Viewer;
-  button: HTMLButtonElement;
-  /** `which`: what the loaded rows have in common. */
-  scope: () => { complete: boolean; which: string };
-}
 
 /** A chart, and how to read it with the pointer or the keyboard. */
 interface Drawing {
@@ -416,8 +405,11 @@ function drawPie(
   };
 }
 
-/** A dialog with a chart of the selected cells, or of every loaded row. */
-export function createPlot({ source, viewer, button, scope }: Options): void {
+/** A dialog with a chart of the selected cells, or of every loaded row. Returns how to draw others. */
+export function createPlot(
+  grid: Grid,
+  button: HTMLButtonElement,
+): (taken: Taken, first: Setup) => void {
   const dialog = document.createElement("dialog");
   dialog.className = "plotter";
   dialog.setAttribute("aria-labelledby", "plot-title");
@@ -461,33 +453,10 @@ export function createPlot({ source, viewer, button, scope }: Options): void {
   let rows: (readonly Value[])[] = [];
   let setup: Setup = { shape: "bars", x: ROWS, ys: [ROWS], largest: true };
   let covered = "";
+  let grouped = false;
   let drawing: Drawing | undefined;
   let cursor: SVGElement | undefined;
   let place = -1;
-
-  /** The rows as they are now: the chart does not move while more are loading. */
-  function read(from: Source): void {
-    const area = viewer.area();
-    const selected = area !== undefined && area.bottom > area.top;
-    const { top, bottom, left, right } = selected
-      ? area
-      : { top: 0, bottom: from.count - 1, left: 0, right: from.columns.length - 1 };
-    rows = [];
-    let [seen, gone] = [0, 0];
-    for (let index = top; index <= bottom && rows.length < MAX_ROWS; index++) {
-      seen++;
-      // They are about to leave the table.
-      if (from.rowMark?.(index) === "deleted") {
-        gone++;
-      } else {
-        rows.push(from.get(index).slice(left, right + 1));
-      }
-    }
-    const names = from.columns.slice(left, right + 1).map(({ name }) => name);
-    columns = describe(names, rows);
-    const of = bottom - top + 1 - gone;
-    covered = covers({ read: seen - gone, of, selected, ...scope() });
-  }
 
   function choose(): void {
     const { shape: now } = setup;
@@ -508,7 +477,7 @@ export function createPlot({ source, viewer, button, scope }: Options): void {
     const single = now === "pie" || now === "points";
     const title = element("legend", "", now === "points" ? "Up" : "Values");
     const offered = columns.flatMap(({ kind }, i) => (kind === "number" ? [i] : []));
-    if (now !== "points") {
+    if (now !== "points" && !grouped) {
       offered.push(ROWS);
     }
     const full = setup.ys.length >= MAX_SERIES;
@@ -672,15 +641,19 @@ export function createPlot({ source, viewer, button, scope }: Options): void {
     draw();
   }
 
+  function open(taken: Taken, first: Setup): void {
+    ({ columns, rows, covered, grouped = false } = taken);
+    setup = first;
+    choose();
+    dialog.showModal();
+    draw();
+    part("[aria-pressed=true]").focus();
+  }
+
   button.addEventListener("click", () => {
-    const from = source();
-    if (from?.count) {
-      read(from);
-      setup = suggest(columns);
-      choose();
-      dialog.showModal();
-      draw();
-      part("[aria-pressed=true]").focus();
+    const taken = take(grid);
+    if (taken) {
+      open(taken, suggest(taken.columns));
     }
   });
   dialog.addEventListener("click", (event) => {
@@ -751,4 +724,5 @@ export function createPlot({ source, viewer, button, scope }: Options): void {
       point(Math.min(kept, (drawing?.count ?? 0) - 1));
     }
   }).observe(canvas);
+  return open;
 }

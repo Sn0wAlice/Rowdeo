@@ -173,3 +173,9 @@ test("the largest comes first, even when floats cannot tell", () => {
     ["new", "late"],
   );
 });
+
+test("large numbers that are close still have an axis", () => {
+  const found = ticks(9007199254741000, 9007199254741300, 3);
+  assert.equal(found.length, 4);
+  assert.equal(new Set(tickLabels(found)).size, 4);
+});

@@ -1,7 +1,7 @@
 // What a chart draws, from rows as the server wrote them. No page here: this is tested alone.
 
 import type { Value } from "./edits.ts";
-import { add, exact, write, type Exact } from "./exact.ts";
+import { add, compare, exact, write, type Exact } from "./exact.ts";
 
 export type Shape = "bars" | "lines" | "areas" | "pie" | "points";
 export type Kind = "number" | "time" | "text";
@@ -52,7 +52,7 @@ export interface Series {
 /** Not those that start with 0: a code, a phone number. */
 const NUMBER = /^[+-]?((0|[1-9]\d*)(\.\d*)?|\.\d+)(e[+-]?\d+)?$/i;
 const TIME =
-  /^(\d{4})-(\d\d)-(\d\d)(?:[ T](\d\d):(\d\d)(?::(\d\d)(\.\d+)?)?)? ?(Z|UTC|[+-]\d\d(?::?\d\d)?)?$/;
+  /^(\d{4})-(0[1-9]|1[0-2])(?:-(\d\d)(?:[ T](\d\d):(\d\d)(?::(\d\d)(\.\d+)?)?)? ?(Z|UTC|[+-]\d\d(?::?\d\d)?)?)?$/;
 /** Numbers and times can be these too, which nothing can draw. */
 const ENDLESS = /^([+-]?inf(inity)?|nan)$/i;
 const SAMPLE = 1000;
@@ -64,13 +64,16 @@ function offset(zone = ""): number {
 
 /** Milliseconds as clocks show them where the text was written. NaN when it is not a time. */
 export function timeOf(text: string): number {
-  const [found, y, mo, d, h = 0, mi = 0, s = 0, part = 0] = TIME.exec(text) ?? [];
+  const [found, y, mo, d = 1, h = 0, mi = 0, s = 0, part = 0] = TIME.exec(text) ?? [];
   if (found === undefined) {
     return NaN;
   }
   const day = Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s));
   return day + Number(part) * 1000;
 }
+
+/** The moment itself: what `timeOf` says, without the time zone. */
+export const instantOf = (text: string): number => timeOf(text) - offset(TIME.exec(text)?.[8]);
 
 function kindOf(texts: string[]): Kind {
   const known = texts.filter((text) => !ENDLESS.test(text));
@@ -94,7 +97,7 @@ export function describe(names: string[], rows: readonly (readonly Value[])[]): 
 }
 
 /** Numbers that name a row more than they measure it. */
-const isKey = ({ name }: Column): boolean => /(^|[_ ])(id|key)$|[a-z]I[dD]$/i.test(name);
+export const isKey = ({ name }: Column): boolean => /(^|[_ ])(id|key)$|[a-z]I[dD]$/i.test(name);
 
 /** The chart that is most likely to say something. */
 export function suggest(columns: Column[]): Setup {
@@ -152,7 +155,7 @@ export function reshape(setup: Setup, shape: Shape, columns: Column[]): Setup {
 /** The order of two amounts that are the same once rounded. */
 function closer(a: Group, b: Group): number {
   const [one, other] = [a, b].map(({ values }) => exact(values[0]?.text ?? ""));
-  return one && other ? Number(add(other, { digits: -one.digits, scale: one.scale }).digits) : 0;
+  return one && other ? compare(other, one) : 0;
 }
 
 interface Sum {
@@ -312,7 +315,7 @@ export function ticks(low: number, high: number, count: number): number[] {
     i++
   ) {
     // Not a sum: its error would grow. Neither -0.
-    found.push(Number((i * step).toPrecision(12)) + 0);
+    found.push(Number((i * step).toPrecision(15)) + 0);
   }
   return found.length > 0 ? found : [low];
 }
@@ -321,12 +324,18 @@ export function ticks(low: number, high: number, count: number): number[] {
 export function tickLabels(values: number[]): string[] {
   const most = Math.max(...values.map(Math.abs));
   const step = values.length > 1 ? Math.abs((values[1] ?? 0) - (values[0] ?? 0)) : most;
+  const apart = step > 0 ? Math.ceil(Math.log10(most / step)) : 4;
   if (most >= 1e15 || (most > 0 && most < 1e-4)) {
-    return values.map((value) => (value === 0 ? "0" : value.toExponential(2).replace("e+", "e")));
+    const digits = Math.min(Math.max(apart, 2), 15);
+    return values.map((value) =>
+      value === 0 ? "0" : value.toExponential(digits).replace("e+", "e"),
+    );
   }
-  const digits = step > 0 ? Math.min(Math.ceil(Math.log10(most / step)) + 2, 15) : 6;
+  const digits = Math.min(apart + 2, 15);
   const format = new Intl.NumberFormat("en-US", {
     maximumSignificantDigits: Math.max(digits, 1),
+    // 2024 may be a year.
+    useGrouping: "min2",
     ...(most >= 1e5 && { notation: "compact" }),
   });
   return values.map((value) => format.format(value));

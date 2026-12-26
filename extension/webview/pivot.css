@@ -1,0 +1,211 @@
+/* The rows of a grid, grouped and crossed. */
+.pivoter {
+  width: min(1100px, 100vw - 24px);
+  height: calc(100vh - 24px);
+  max-height: 800px;
+  overflow: auto;
+}
+.pivoter > header {
+  min-height: 0;
+  padding: 6px 10px 0 0;
+}
+.pivoter h2 {
+  flex: 1;
+  padding: 6px 16px;
+}
+.pivoter ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pivoter .fields {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 54px;
+  overflow: auto;
+  padding: 2px 16px;
+}
+.chip {
+  max-width: 100%;
+  height: 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  cursor: grab;
+}
+.fields .chip {
+  border-color: var(--line);
+}
+.chip span:first-child {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.zones {
+  flex: none;
+  display: grid;
+  gap: 4px;
+  max-height: 40vh;
+  overflow: auto;
+  margin: 8px 16px 0;
+}
+.zone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  padding: 2px 6px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+}
+.zone > span {
+  flex: none;
+  width: 56px;
+  color: var(--muted);
+}
+.zone ul {
+  flex: 1 1 220px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  min-height: 24px;
+}
+.zone .chip {
+  position: relative;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+}
+.zone .chip button {
+  height: 22px;
+}
+.zone .chip select {
+  height: 20px;
+}
+.over {
+  border-style: solid;
+  border-color: var(--vscode-focusBorder);
+}
+.fields.over {
+  outline: 1px solid var(--vscode-focusBorder);
+}
+/* Where the drop goes. */
+.before::before {
+  content: "";
+  position: absolute;
+  inset: -2px auto -2px -4px;
+  width: 2px;
+  background: var(--vscode-focusBorder);
+}
+.pivoter .setup {
+  justify-content: space-between;
+  margin-top: 6px;
+}
+.hint {
+  margin: 0;
+  color: var(--muted);
+}
+.pivoter .drawn {
+  flex: none;
+  margin: 6px 16px 0;
+  color: var(--muted);
+}
+.builder {
+  flex: none;
+}
+.crossed {
+  flex: 1;
+  min-height: 130px;
+  overflow: auto;
+  margin: 8px 16px 12px;
+}
+.crossed .none {
+  color: var(--muted);
+}
+.crossed table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+.crossed :is(th, td) {
+  max-width: 320px;
+  overflow: hidden;
+  padding: 3px 12px;
+  text-overflow: ellipsis;
+  white-space: pre;
+  border-bottom: 1px solid var(--line);
+}
+.crossed th {
+  font-weight: normal;
+  text-align: left;
+}
+.crossed td {
+  max-width: none;
+  font-family: var(--code);
+  text-align: right;
+}
+.crossed th.number {
+  text-align: right;
+}
+.crossed thead {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+}
+.crossed tfoot {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+}
+.crossed :is(thead, tfoot) :is(th, td),
+.crossed tr > :first-child {
+  background: var(--vscode-editorWidget-background);
+}
+.crossed :is(tbody, tfoot) tr > :first-child {
+  position: sticky;
+  left: 0;
+}
+.crossed thead th,
+.crossed .total,
+.crossed .total :is(th, td) {
+  font-weight: 600;
+}
+.crossed .nothing {
+  color: var(--muted);
+  font-style: italic;
+}
+.said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* The panel of results is wide and low: the table goes next to what builds it. */
+@media (max-height: 520px) and (min-width: 700px) {
+  .pivoter[open] {
+    display: grid;
+    grid-template: auto auto 1fr / minmax(300px, 2fr) 3fr;
+    overflow: hidden;
+  }
+  .pivoter > header {
+    grid-column: 1 / -1;
+  }
+  .builder {
+    grid-row: 2 / 4;
+    min-height: 0;
+    overflow: auto;
+    margin-bottom: 12px;
+  }
+  .crossed {
+    min-height: 0;
+  }
+  .pivoter .drawn,
+  .crossed {
+    margin-left: 0;
+  }
+}
