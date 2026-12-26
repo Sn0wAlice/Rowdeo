@@ -1,1 +1,10 @@
-[{ "driver": "postgres", "name": "PostgreSQL", "port": 55432, "database": "rowdeo" }]
+[
+  { "driver": "postgres", "name": "PostgreSQL", "port": 55432, "database": "rowdeo" },
+  { "driver": "timescaledb", "name": "TimescaleDB", "port": 55401, "database": "rowdeo" },
+  { "driver": "cockroachdb", "name": "CockroachDB", "port": 55402, "database": "rowdeo" },
+  { "driver": "yugabytedb", "name": "YugabyteDB", "port": 55403, "database": "rowdeo" },
+  { "driver": "greenplum", "name": "Greenplum", "port": 55404, "database": "rowdeo", "user": "gpadmin" },
+  { "driver": "risingwave", "name": "RisingWave", "port": 55405, "database": "dev" },
+  { "driver": "questdb", "name": "QuestDB", "port": 55406, "database": "qdb" },
+  { "driver": "h2", "name": "H2", "port": 55407, "database": "rowdeo" }
+]

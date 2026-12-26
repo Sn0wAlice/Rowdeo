@@ -3,7 +3,10 @@
 use rowdeo_core::{Editing, Node, NodeKind, Result, size_text};
 use tokio_postgres::{Client, Row, types::ToSql};
 
-use crate::error;
+use crate::{
+    error,
+    products::{Flavor, PRIMARY_KEY},
+};
 
 /// `sql` returns the name, the detail and the `relkind` (empty when `kind` is known), then
 /// optionally the numbers of rows and bytes.
@@ -32,66 +35,82 @@ async fn nodes(
     Ok(nodes.collect())
 }
 
-pub async fn databases(client: &Client) -> Result<Vec<Node>> {
-    let sql = "SELECT datname::text, NULL::text, '', NULL::int8, pg_catalog.pg_database_size(oid)
-        FROM pg_catalog.pg_database
-        WHERE datallowconn AND NOT datistemplate AND has_database_privilege(oid, 'CONNECT')
-        ORDER BY datname";
-    nodes(client, NodeKind::Database, sql, &[]).await
+pub async fn databases(client: &Client, flavor: &Flavor) -> Result<Vec<Node>> {
+    nodes(client, NodeKind::Database, flavor.databases, &[]).await
 }
 
-/// System schemas are left out.
-pub async fn schemas(client: &Client) -> Result<Vec<Node>> {
-    let sql = r"SELECT nspname::text, NULL::text, ''
-        FROM pg_catalog.pg_namespace
-        WHERE nspname NOT LIKE 'pg\_%' AND nspname <> 'information_schema'
-        ORDER BY nspname";
-    nodes(client, NodeKind::Schema, sql, &[]).await
+pub async fn schemas(client: &Client, flavor: &Flavor) -> Result<Vec<Node>> {
+    nodes(client, NodeKind::Schema, flavor.schemas, &[]).await
 }
 
-/// Partitions are left out: their parent table shows their rows. The number of rows is the
-/// server's estimate, unknown (-1) until its first ANALYZE.
-pub async fn relations(client: &Client, schema: &str) -> Result<Vec<Node>> {
-    let sql = "SELECT c.relname::text, NULL::text, c.relkind::text,
-            CASE WHEN c.relkind IN ('r', 'p', 'm') THEN c.reltuples::int8 END,
-            CASE WHEN c.relkind IN ('r', 'm') THEN pg_catalog.pg_total_relation_size(c.oid) END
-        FROM pg_catalog.pg_class c
-        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = $1 AND c.relkind IN ('r', 'p', 'f', 'v', 'm') AND NOT c.relispartition
-        ORDER BY c.relname";
-    nodes(client, NodeKind::Table, sql, &[&schema]).await
+pub async fn relations(client: &Client, flavor: &Flavor, schema: &str) -> Result<Vec<Node>> {
+    nodes(client, NodeKind::Table, flavor.relations, &[&schema]).await
 }
 
-pub async fn columns(client: &Client, schema: &str, relation: &str) -> Result<Vec<Node>> {
-    let sql = "SELECT a.attname::text,
-            pg_catalog.format_type(a.atttypid, a.atttypmod)
-                || CASE WHEN a.attnotnull THEN ' not null' ELSE '' END,
-            ''
-        FROM pg_catalog.pg_attribute a
-        JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
-        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped
-        ORDER BY a.attnum";
-    nodes(client, NodeKind::Column, sql, &[&schema, &relation]).await
+pub async fn columns(
+    client: &Client,
+    flavor: &Flavor,
+    schema: &str,
+    relation: &str,
+) -> Result<Vec<Node>> {
+    let params: &[&(dyn ToSql + Sync)] = &[&schema, &relation];
+    let mut columns = nodes(client, NodeKind::Column, flavor.columns, params).await?;
+    let hidden = names(client, flavor.hidden, schema, relation).await?;
+    columns.retain(|column| !hidden.contains(&column.name));
+    Ok(columns)
 }
 
-/// Names of its columns, in order; empty without a primary key.
-pub async fn primary_key(client: &Client, schema: &str, relation: &str) -> Result<Vec<String>> {
-    let sql = "SELECT a.attname::text
-        FROM pg_catalog.pg_index i
-        JOIN pg_catalog.pg_class c ON c.oid = i.indrelid
-        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-        CROSS JOIN unnest(i.indkey::int2[]) WITH ORDINALITY k (attnum, position)
-        JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum
-        WHERE i.indisprimary AND n.nspname = $1 AND c.relname = $2
-        ORDER BY k.position";
+/// Runs a query of the flavor that lists columns of a table. Nothing when it has none.
+async fn names(
+    client: &Client,
+    sql: Option<&str>,
+    schema: &str,
+    relation: &str,
+) -> Result<Vec<String>> {
+    let Some(sql) = sql else { return Ok(vec![]) };
     let rows = client.query(sql, &[&schema, &relation]).await;
     Ok(rows.map_err(error)?.iter().map(|row| row.get(0)).collect())
 }
 
+/// Names of its columns, in order; empty without a primary key.
+pub async fn primary_key(
+    client: &Client,
+    flavor: &Flavor,
+    schema: &str,
+    relation: &str,
+) -> Result<Vec<String>> {
+    if !flavor.edits {
+        return Ok(vec![]);
+    }
+    let mut key = names(client, Some(PRIMARY_KEY), schema, relation).await?;
+    let hidden = names(client, flavor.hidden, schema, relation).await?;
+    key.retain(|name| !hidden.contains(name));
+    Ok(key)
+}
+
+/// Names of the columns that keep the rows in the same order from one page to the next. Empty when
+/// only the storage does.
+pub async fn order(
+    client: &Client,
+    flavor: &Flavor,
+    schema: &str,
+    relation: &str,
+) -> Result<Vec<String>> {
+    let key = primary_key(client, flavor, schema, relation).await?;
+    if !key.is_empty() {
+        return Ok(key);
+    }
+    names(client, flavor.order, schema, relation).await
+}
+
 /// Views are left out, even those the server could write through.
-pub async fn editing(client: &Client, schema: &str, relation: &str) -> Result<Editing> {
-    let key = primary_key(client, schema, relation).await?;
+pub async fn editing(
+    client: &Client,
+    flavor: &Flavor,
+    schema: &str,
+    relation: &str,
+) -> Result<Editing> {
+    let key = primary_key(client, flavor, schema, relation).await?;
     // Generated and identity columns, and keys with a default.
     let sql = "SELECT a.attname::text
         FROM pg_catalog.pg_attribute a

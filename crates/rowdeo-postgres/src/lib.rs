@@ -1,39 +1,23 @@
-//! PostgreSQL driver.
+//! PostgreSQL, and the databases that speak its protocol.
 
 mod edit;
 mod execution;
 mod introspect;
+mod products;
 
 use std::{collections::HashMap, error::Error as _, sync::Arc, time::Duration};
 
 use rowdeo_core::{
-    Address, Applied, Capabilities, Change, ConnectConfig, Dialect, Driver, Editing, Error,
-    Execution, Node, Product, READ_ONLY_REFUSAL, Result, Session, TableQuery, Tls, async_trait,
-    split_statements, tls_config,
+    Applied, Change, ConnectConfig, Dialect, Driver, Editing, Error, Execution, Node, Product,
+    READ_ONLY_REFUSAL, Result, Session, TableQuery, Tls, async_trait, split_statements, tls_config,
 };
 use tokio::{sync::Mutex, task::JoinHandle, time::timeout};
-use tokio_postgres::{CancelToken, Client, Config, NoTls, config::SslMode};
+use tokio_postgres::{CancelToken, Client, Config, NoTls, SimpleQueryMessage, config::SslMode};
 use tokio_postgres_rustls::MakeRustlsConnect;
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+use products::{Flavor, PRODUCTS, flavor};
 
-const PRODUCTS: &[Product] = &[Product {
-    id: "postgres",
-    name: "PostgreSQL",
-    address: Address::Server {
-        port: 5432,
-        tls_port: Some(5432),
-        user: true,
-    },
-    read_only: true,
-    hint: None,
-    capabilities: Capabilities {
-        foreign_keys: true,
-        explain: true,
-        locks: true,
-        replication: true,
-    },
-}];
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 const DIALECT: Dialect = Dialect {
     backslash_escapes: false,
@@ -56,24 +40,43 @@ impl Driver for PostgresDriver {
 
     async fn connect(
         &self,
-        _product: &'static Product,
+        product: &'static Product,
         config: ConnectConfig,
     ) -> Result<Arc<dyn Session>> {
-        let connector = Connector::new(config)?;
+        let connector = Connector::new(config, flavor(product))?;
         let connection = connector.connect(None).await?;
-        let row = connection
-            .client
-            .query_one(
-                "SELECT current_database()::text, current_setting('server_version')",
-                &[],
-            )
-            .await
-            .map_err(error)?;
+        let client = &connection.client;
+        let one = async |sql: &str| -> Result<String> {
+            let row = client.query_one(sql, &[]).await.map_err(error)?;
+            row.try_get(0).map_err(error)
+        };
+        let database = one("SELECT current_database()::text").await?;
+        let version = one(connector.flavor.version).await?;
+        if connector.read_only {
+            check_read_only(client, &connector.flavor, product).await?;
+        }
         Ok(Arc::new(PostgresSession {
             connector,
-            version: format!("PostgreSQL {}", row.get::<_, String>(1)),
-            browsing: Mutex::new(HashMap::from([(row.get(0), Arc::new(connection))])),
+            version: format!("{} {version}", product.name),
+            browsing: Mutex::new(HashMap::from([(database, Arc::new(connection))])),
         }))
+    }
+}
+
+/// The user may have picked the wrong product, and some of them accept `READ ONLY` only to ignore
+/// it. So this tries what a statement could do to write.
+async fn check_read_only(client: &Client, flavor: &Flavor, product: &Product) -> Result<()> {
+    let begin = client.batch_execute(flavor.begin_read_only).await;
+    begin.map_err(error)?;
+    match client.batch_execute("SET TRANSACTION READ WRITE").await {
+        Err(refused) if refused.as_db_error().is_some() => {
+            client.batch_execute("ROLLBACK").await.map_err(error)
+        }
+        Err(lost) => Err(error(lost)),
+        Ok(()) => Err(Error::Unsupported(format!(
+            "This server does not enforce read-only as {} does. Check the type of the database, or turn read-only off to connect.",
+            product.name
+        ))),
     }
 }
 
@@ -96,6 +99,18 @@ impl PostgresSession {
         browsing.insert(database.to_owned(), connection.clone());
         Ok(connection)
     }
+
+    /// For the changes of the table tab.
+    async fn key(&self, database: &str, schema: &str, relation: &str) -> Result<Vec<String>> {
+        let flavor = &self.connector.flavor;
+        if !flavor.edits {
+            return Err(Error::Unsupported(
+                "Tables of this database cannot be edited here: write the SQL instead.".into(),
+            ));
+        }
+        let browsing = self.browse(database).await?;
+        introspect::primary_key(&browsing.client, flavor, schema, relation).await
+    }
 }
 
 #[async_trait]
@@ -105,20 +120,21 @@ impl Session for PostgresSession {
     }
 
     async fn introspect(&self, path: &[String]) -> Result<Vec<Node>> {
+        let flavor = &self.connector.flavor;
         match path {
             [] => {
                 // Any database will do: the list is the same from all of them.
                 let known = self.browsing.lock().await.keys().next().cloned();
                 let connection = self.browse(&known.unwrap_or_default()).await?;
-                introspect::databases(&connection.client).await
+                introspect::databases(&connection.client, flavor).await
             }
             [database, rest @ ..] => {
                 let connection = self.browse(database).await?;
                 match rest {
-                    [] => introspect::schemas(&connection.client).await,
-                    [schema] => introspect::relations(&connection.client, schema).await,
+                    [] => introspect::schemas(&connection.client, flavor).await,
+                    [schema] => introspect::relations(&connection.client, flavor, schema).await,
                     [schema, relation] => {
-                        introspect::columns(&connection.client, schema, relation).await
+                        introspect::columns(&connection.client, flavor, schema, relation).await
                     }
                     _ => Ok(vec![]),
                 }
@@ -137,16 +153,21 @@ impl Session for PostgresSession {
     async fn open_table(&self, query: &TableQuery) -> Result<(Box<dyn Execution>, String)> {
         let [database, schema, relation] = table_path(&query.path)?;
         let browsing = self.browse(database).await?;
-        let key = introspect::primary_key(&browsing.client, schema, relation).await?;
-        let key: Vec<_> = key.iter().map(|name| quote(name)).collect();
+        let flavor = &self.connector.flavor;
+        let order = introspect::order(&browsing.client, flavor, schema, relation).await?;
+        let order: Vec<_> = order.iter().map(|name| quote(name)).collect();
         let table = qualified(schema, relation);
-        let statement = query.select(&table, &key.join(", "), quote);
+        let mut statement = query.select(&table, &order.join(", "), quote);
+        if !flavor.offset {
+            let (first, last) = (query.offset, query.offset + u64::from(query.limit));
+            let written = format!(" LIMIT {} OFFSET {}", query.limit, query.offset);
+            statement.truncate(statement.len() - written.len());
+            statement.push_str(&format!(" LIMIT {first},{last}"));
+        }
         let connection = self.connector.connect(Some(database)).await?;
-        if key.is_empty() {
-            // Then only the order of the storage makes the pages follow each other. By default,
-            // a scan may start in the middle of the table, or be shared between processes.
-            let settings =
-                "SET synchronize_seqscans = off; SET max_parallel_workers_per_gather = 0";
+        if let Some(settings) = flavor.storage_order
+            && order.is_empty()
+        {
             let set = connection.client.batch_execute(settings).await;
             set.map_err(error)?;
         }
@@ -156,17 +177,16 @@ impl Session for PostgresSession {
 
     async fn editing(&self, path: &[String]) -> Result<Editing> {
         let [database, schema, relation] = table_path(path)?;
-        if self.connector.read_only {
+        if self.connector.read_only || !self.connector.flavor.edits {
             return Ok(Editing::default());
         }
         let browsing = self.browse(database).await?;
-        introspect::editing(&browsing.client, schema, relation).await
+        introspect::editing(&browsing.client, &self.connector.flavor, schema, relation).await
     }
 
     async fn preview(&self, path: &[String], changes: &[Change]) -> Result<String> {
         let [database, schema, relation] = table_path(path)?;
-        let browsing = self.browse(database).await?;
-        let key = introspect::primary_key(&browsing.client, schema, relation).await?;
+        let key = self.key(database, schema, relation).await?;
         let table = qualified(schema, relation);
         let mut script = "BEGIN;\n".to_owned();
         for change in changes {
@@ -178,8 +198,7 @@ impl Session for PostgresSession {
 
     async fn apply(&self, path: &[String], changes: &[Change]) -> Result<Applied> {
         let [database, schema, relation] = table_path(path)?;
-        let browsing = self.browse(database).await?;
-        let key = introspect::primary_key(&browsing.client, schema, relation).await?;
+        let key = self.key(database, schema, relation).await?;
         let connection = self.connector.connect(Some(database)).await?;
         edit::apply(connection, &qualified(schema, relation), &key, changes).await
     }
@@ -206,10 +225,11 @@ struct Connector {
     /// `None` for plaintext.
     tls: Option<MakeRustlsConnect>,
     read_only: bool,
+    flavor: Flavor,
 }
 
 impl Connector {
-    fn new(options: ConnectConfig) -> Result<Self> {
+    fn new(options: ConnectConfig, flavor: Flavor) -> Result<Self> {
         let mut config = Config::new();
         config
             .host(options.host)
@@ -234,6 +254,7 @@ impl Connector {
             config,
             tls,
             read_only: options.read_only,
+            flavor,
         })
     }
 
@@ -244,12 +265,13 @@ impl Connector {
             config.dbname(database);
         }
         let connecting = async {
-            let connection = match &self.tls {
+            let mut connection = match &self.tls {
                 Some(tls) => {
                     let (client, io) = config.connect(tls.clone()).await?;
                     Connection {
                         client,
                         io: tokio::spawn(async { drop(io.await) }),
+                        kill: None,
                     }
                 }
                 None => {
@@ -257,9 +279,13 @@ impl Connector {
                     Connection {
                         client,
                         io: tokio::spawn(async { drop(io.await) }),
+                        kill: None,
                     }
                 }
             };
+            if self.flavor.kill {
+                connection.kill = own_id(&connection.client).await?;
+            }
             if self.read_only {
                 connection
                     .client
@@ -274,7 +300,13 @@ impl Connector {
             .map_err(error)
     }
 
-    async fn cancel(&self, token: &CancelToken) -> Result<()> {
+    /// `kill` is the one of the connection to cancel.
+    async fn cancel(&self, token: &CancelToken, kill: Option<&str>) -> Result<()> {
+        if let Some(id) = kill {
+            let connection = self.connect(None).await?;
+            let sql = format!("KILL {}", edit::literal(&Some(id.to_owned())));
+            return connection.client.batch_execute(&sql).await.map_err(error);
+        }
         match &self.tls {
             Some(tls) => token.cancel_query(tls.clone()).await,
             None => token.cancel_query(NoTls).await,
@@ -286,6 +318,8 @@ impl Connector {
 struct Connection {
     client: Client,
     io: JoinHandle<()>,
+    /// What `KILL` takes to stop its statement, if the server wants that.
+    kill: Option<String>,
 }
 
 impl Drop for Connection {
@@ -295,10 +329,28 @@ impl Drop for Connection {
     }
 }
 
+/// A server can be several nodes that number their connections alike. So this looks for the one
+/// that is asking.
+async fn own_id(client: &Client) -> Result<Option<String>, tokio_postgres::Error> {
+    let row = client.query_one("SELECT pg_backend_pid()", &[]).await?;
+    let end = format!(":{}", row.try_get::<_, i32>(0)?);
+    let list = client.simple_query("SHOW PROCESSLIST").await?;
+    Ok(list.iter().find_map(|message| {
+        let SimpleQueryMessage::Row(row) = message else {
+            return None;
+        };
+        let id = row.try_get("Id").ok()??;
+        let asking = row.try_get("Info").ok()? == Some("SHOW PROCESSLIST");
+        (asking && id.ends_with(&end)).then(|| id.to_owned())
+    }))
+}
+
 fn error(error: tokio_postgres::Error) -> Error {
     if let Some(db) = error.as_db_error() {
         let mut message = db.message().to_owned();
-        for (label, text) in [("Detail", db.detail()), ("Hint", db.hint())] {
+        // H2 repeats the message there, or adds a Java stack trace.
+        let detail = db.detail().filter(|detail| !detail.starts_with("org.h2."));
+        for (label, text) in [("Detail", detail), ("Hint", db.hint())] {
             if let Some(text) = text {
                 message.push_str(&format!("\n{label}: {text}"));
             }
