@@ -1,0 +1,44 @@
+{
+  "name": "rowdeo",
+  "displayName": "Rowdeo",
+  "description": "Browse and query your databases from VS Code.",
+  "version": "0.1.0",
+  "publisher": "Sn0wAlice",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Sn0wAlice/Rowdeo.git",
+    "directory": "extension"
+  },
+  "categories": [
+    "Other"
+  ],
+  "engines": {
+    "vscode": "^1.116.0"
+  },
+  "main": "./dist/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Rowdeo starts a local process and connects to databases."
+    },
+    "virtualWorkspaces": true
+  },
+  "scripts": {
+    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node22 --external:vscode --sourcemap --outfile=dist/extension.js",
+    "typecheck": "tsc",
+    "lint": "eslint --max-warnings 0 .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm test && npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "@types/vscode": "1.116.0",
+    "esbuild": "0.28.2",
+    "eslint": "10.17.0",
+    "prettier": "3.10.3",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.77.0"
+  }
+}
