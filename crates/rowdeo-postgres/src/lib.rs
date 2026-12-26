@@ -10,8 +10,8 @@ use std::{collections::HashMap, error::Error as _, sync::Arc, time::Duration};
 
 use rowdeo_core::{
     Applied, Change, ConnectConfig, Dialect, Driver, Editing, Error, Execution, Exploration,
-    ExploreQuery, Node, Product, READ_ONLY_REFUSAL, Result, Session, TableQuery, Tls, async_trait,
-    explore::Scope, split_statements, tls_config,
+    ExploreQuery, Node, Product, READ_ONLY_REFUSAL, Result, Session, Syntax, TableQuery, Tls,
+    async_trait, explore::Scope, split_statements, tls_config,
 };
 use tokio::{sync::Mutex, task::JoinHandle, time::timeout};
 use tokio_postgres::{CancelToken, Client, Config, NoTls, SimpleQueryMessage, config::SslMode};
@@ -40,6 +40,13 @@ impl Driver for PostgresDriver {
         split_statements(text, DIALECT)
     }
 
+    fn syntax(&self) -> Syntax {
+        Syntax {
+            folds_case: true,
+            ..Syntax::default()
+        }
+    }
+
     async fn connect(
         &self,
         product: &'static Product,
@@ -53,6 +60,8 @@ impl Driver for PostgresDriver {
             row.try_get(0).map_err(error)
         };
         let database = one("SELECT current_database()::text").await?;
+        // NULL when the search path leads nowhere.
+        let schema = one("SELECT current_schema()::text").await.ok();
         let version = one(connector.flavor.version).await?;
         if connector.read_only {
             check_read_only(client, &connector.flavor, product).await?;
@@ -60,6 +69,10 @@ impl Driver for PostgresDriver {
         Ok(Arc::new(PostgresSession {
             connector,
             version: format!("{} {version}", product.name),
+            location: [Some(database.clone()), schema]
+                .into_iter()
+                .flatten()
+                .collect(),
             browsing: Mutex::new(HashMap::from([(database, Arc::new(connection))])),
         }))
     }
@@ -85,6 +98,7 @@ async fn check_read_only(client: &Client, flavor: &Flavor, product: &Product) ->
 struct PostgresSession {
     connector: Connector,
     version: String,
+    location: Vec<String>,
     /// Connections used by the tree view: PostgreSQL needs one per database.
     browsing: Mutex<HashMap<String, Arc<Connection>>>,
 }
@@ -119,6 +133,10 @@ impl PostgresSession {
 impl Session for PostgresSession {
     fn server_version(&self) -> String {
         self.version.clone()
+    }
+
+    fn location(&self) -> Vec<String> {
+        self.location.clone()
     }
 
     async fn introspect(&self, path: &[String]) -> Result<Vec<Node>> {

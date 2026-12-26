@@ -8,6 +8,8 @@ const KEY = "connections";
 interface Connected {
   sessionId: string;
   serverVersion: string;
+  /** Path of the node where queries look for a table named alone. */
+  location: string[];
 }
 
 /** Saved connections, and the sessions opened on them. */
@@ -71,11 +73,15 @@ export class Connections {
 
   /** Session of a connection, opened if needed. */
   async session(id: string): Promise<string> {
+    return (await this.open(id)).sessionId;
+  }
+
+  open(id: string): Promise<Connected> {
     let session = this.#sessions.get(id);
     if (!session) {
       const connection = this.get(id);
       if (!connection) {
-        throw new Error("This connection no longer exists");
+        return Promise.reject(new Error("This connection no longer exists"));
       }
       session = this.#connect(connection, "", id);
       this.#sessions.set(id, session);
@@ -90,7 +96,7 @@ export class Connections {
         },
       );
     }
-    return (await session).sessionId;
+    return session;
   }
 
   /** Running queries are cancelled. */

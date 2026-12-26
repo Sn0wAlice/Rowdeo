@@ -6,6 +6,19 @@
 
 Each file remembers its connection in the workspace. The status bar shows it; click there to choose another one.
 
+## Suggestions
+
+While you type, Rowdeo suggests what the database of the file holds:
+
+- tables, views and schemas after `FROM`, `JOIN`, `UPDATE` or `INTO`;
+- columns of the tables the statement names, or of one of them after its name or alias and a dot;
+- the values of an enum after `=` or inside `IN (...)`, on PostgreSQL, MySQL, MariaDB, TiDB and ClickHouse: type a quote to see them;
+- the common keywords and functions of SQL, not those of one database only.
+
+Names that need quotes get them. `Ctrl+Space` shows the list again.
+
+Typing never opens a connection. Choosing one for the file does, and so does running it; until then, only keywords are suggested. A table created a moment ago can take a minute to show up: **Refresh** in the Connections view makes it immediate.
+
 ## Several statements
 
 Separate them with `;`. They run in order, and a list above the grid switches from one result to another. If one fails, the following ones do not run.

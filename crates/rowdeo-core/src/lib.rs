@@ -159,12 +159,40 @@ impl Batch {
     }
 }
 
+/// How the server reads names and texts, for the suggestions of the editor.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Syntax {
+    /// Goes around the names that need it, doubled inside.
+    pub quote: char,
+    /// Without quotes, `Orders` means `orders`.
+    pub folds_case: bool,
+    /// `\` escapes the next character of a text.
+    pub backslash_escapes: bool,
+    /// `#` starts a comment.
+    pub hash_comments: bool,
+}
+
+impl Default for Syntax {
+    fn default() -> Self {
+        Self {
+            quote: '"',
+            folds_case: false,
+            backslash_escapes: false,
+            hash_comments: false,
+        }
+    }
+}
+
 #[async_trait]
 pub trait Driver: Send + Sync {
     /// The databases it connects to.
     fn products(&self) -> &'static [Product];
     /// Cuts what the user runs into statements, usually with `split_statements`.
     fn split<'a>(&self, text: &'a str) -> Vec<&'a str>;
+    fn syntax(&self) -> Syntax {
+        Syntax::default()
+    }
     /// `product` is one of its own, and accepts `config`.
     async fn connect(
         &self,
@@ -177,6 +205,10 @@ pub trait Driver: Send + Sync {
 #[async_trait]
 pub trait Session: Send + Sync {
     fn server_version(&self) -> String;
+    /// Path of the node where queries look for a table named without its schema or database.
+    fn location(&self) -> Vec<String> {
+        vec![]
+    }
     /// Children of the node at `path` (names from the root); each driver has its own levels.
     async fn introspect(&self, path: &[String]) -> Result<Vec<Node>>;
     /// Opens a dedicated server connection to run statements on.

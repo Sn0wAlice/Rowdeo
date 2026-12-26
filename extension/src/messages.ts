@@ -11,6 +11,26 @@ export interface Product {
   readOnly: boolean;
   hint: string | null;
   capabilities: { explore: boolean };
+  syntax: Syntax;
+}
+
+/** How a database reads names and texts (`Syntax` in rowdeo-core). */
+export interface Syntax {
+  /** Goes around the names that need it, doubled inside. */
+  quote: string;
+  /** Without quotes, `Orders` means `orders`. */
+  foldsCase: boolean;
+  /** `\` escapes the next character of a text. */
+  backslashEscapes: boolean;
+  /** `#` starts a comment. */
+  hashComments: boolean;
+}
+
+/** An entry of the tree view, as the driver describes it (`Node` in rowdeo-core). */
+export interface Node {
+  kind: "database" | "schema" | "table" | "view" | "materializedView" | "column";
+  name: string;
+  detail: string | null;
 }
 
 export interface Connection {

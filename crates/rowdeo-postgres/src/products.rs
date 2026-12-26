@@ -232,8 +232,13 @@ const POSTGRES: Flavor = Flavor {
         "CASE WHEN c.relkind = 'm' OR c.relkind = 'r' AND NOT c.relhassubclass
             THEN pg_catalog.pg_total_relation_size(c.oid) END"
     ),
+    // The interface looks for the values of an enum in `enum('a', 'b')`.
     columns: "SELECT a.attname::text,
             pg_catalog.format_type(a.atttypid, a.atttypmod)
+                || COALESCE((SELECT ' enum(' || string_agg(
+                        '''' || replace(e.enumlabel::text, '''', '''''') || '''', ', '
+                        ORDER BY e.enumsortorder) || ')'
+                    FROM pg_catalog.pg_enum e WHERE e.enumtypid = a.atttypid), '')
                 || CASE WHEN a.attnotnull THEN ' not null' ELSE '' END,
             ''
         FROM pg_catalog.pg_attribute a

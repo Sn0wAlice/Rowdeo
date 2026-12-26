@@ -94,6 +94,8 @@ pub async fn check(sample: Sample<'_>) {
             path[depth]
         );
     }
+    // The queries below name the table alone.
+    assert_eq!(session.location(), path[..path.len() - 1]);
     let columns = session.introspect(&path).await.unwrap();
     assert!(columns.iter().all(|node| node.kind == NodeKind::Column));
     let names: Vec<_> = columns.iter().map(|node| &*node.name).collect();

@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { Completion } from "./completion.ts";
 import { addressOf, Connections } from "./connections.ts";
 import { errorMessage, openConnectionForm } from "./form.ts";
 import { driverIcon, writableBadge } from "./icons.ts";
@@ -53,6 +54,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const connectionOf = (uri: vscode.Uri): Connection | undefined =>
     connections.get(workspaceState.get(fileKey(uri), ""));
 
+  const completion = new Completion(started, connections, connectionOf);
+
+  /** The user chose it for a file: suggestions need it open. Running the file tells the errors. */
+  const openFor = (connection: Connection): void => {
+    connections.session(connection.id).catch(() => undefined);
+  };
+
   const showStatus = (): void => {
     const document = vscode.window.activeTextEditor?.document;
     if (document?.languageId !== "sql") {
@@ -95,6 +103,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     if (picked) {
       await workspaceState.update(fileKey(uri), picked.connection.id);
       showStatus();
+      openFor(picked.connection);
     }
     return picked?.connection;
   };
@@ -118,6 +127,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     await workspaceState.update(fileKey(document.uri), connection?.id);
     await vscode.window.showTextDocument(document);
     showStatus();
+    if (connection) {
+      openFor(connection);
+    }
   };
 
   const testConnection = async (connection: Connection): Promise<void> => {
@@ -166,6 +178,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       webviewOptions: { retainContextWhenHidden: true },
     }),
     vscode.window.registerFileDecorationProvider(writableBadge),
+    vscode.languages.registerCompletionItemProvider("sql", completion, ...Completion.triggers),
+    tree.onDidChangeTreeData(() => {
+      completion.forget();
+    }),
     vscode.window.onDidChangeActiveTextEditor(showStatus),
     vscode.workspace.onDidOpenTextDocument(showStatus),
     connections.onDidChange(showStatus),

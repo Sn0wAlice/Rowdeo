@@ -5,6 +5,8 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+import { complete } from "../src/complete.ts";
+import type { Node } from "../src/messages.ts";
 import { Sidecar } from "../src/sidecar.ts";
 
 const path = fileURLToPath(new URL("../../target/debug/rowdeo-sidecar", import.meta.url));
@@ -21,7 +23,16 @@ function start(): { sidecar: Sidecar; crashes: () => number } {
   return { sidecar, crashes: () => crashes };
 }
 
+interface Connected {
+  sessionId: string;
+  location: string[];
+}
+
 async function connect(sidecar: Sidecar): Promise<string> {
+  return (await open(sidecar)).sessionId;
+}
+
+function open(sidecar: Sidecar): Promise<Connected> {
   const config = {
     host: "127.0.0.1",
     port: 55432,
@@ -31,7 +42,7 @@ async function connect(sidecar: Sidecar): Promise<string> {
     tls: "disable",
   };
   const params = { product: "postgres", config };
-  return (await sidecar.request<{ sessionId: string }>("connect", params)).sessionId;
+  return sidecar.request("connect", params);
 }
 
 /** Only the sidecars started by this test process. */
@@ -61,6 +72,29 @@ test("every database has its logos", async () => {
       assert.match(svg, /^<svg /, file);
     }
   }
+  await sidecar.stop();
+});
+
+test("suggests what is in the database", async () => {
+  const { sidecar } = start();
+  const { sessionId, location } = await open(sidecar);
+  assert.deepEqual(location, ["rowdeo", "public"]);
+  const product = (await sidecar.products()).find(({ id }) => id === "postgres");
+  assert.ok(product);
+  const catalog = {
+    syntax: product.syntax,
+    location,
+    children: async (path: string[]) =>
+      (await sidecar.request<{ nodes: Node[] }>("introspect", { sessionId, path })).nodes,
+  };
+  const inserted = async (sql: string): Promise<string[]> =>
+    (await complete(sql, sql.length, catalog)).items.map(({ insert }) => insert);
+  assert.deepEqual(await inserted("SELECT * FROM types WHERE feeling = "), [
+    "'sad'",
+    "'ok'",
+    "'happy'",
+  ]);
+  assert.ok((await inserted("SELECT * FROM ")).includes('"Odd ""names""".'));
   await sidecar.stop();
 });
 

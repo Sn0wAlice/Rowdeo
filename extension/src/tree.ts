@@ -2,16 +2,10 @@ import * as vscode from "vscode";
 import { addressOf, type Connections } from "./connections.ts";
 import { errorMessage } from "./form.ts";
 import { connectionUri, driverIcon } from "./icons.ts";
-import type { Connection } from "./messages.ts";
+import type { Connection, Node } from "./messages.ts";
 import type { Sidecar } from "./sidecar.ts";
 
-type NodeKind = "database" | "schema" | "table" | "view" | "materializedView" | "column";
-
-interface Node {
-  kind: NodeKind;
-  name: string;
-  detail: string | null;
-}
+type NodeKind = Node["kind"];
 
 export type Element =
   | { type: "connection"; connection: Connection }

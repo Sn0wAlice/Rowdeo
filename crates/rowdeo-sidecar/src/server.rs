@@ -261,7 +261,13 @@ impl Server {
                 ),
             ));
         }
-        let products = self.drivers.iter().flat_map(|driver| driver.products());
+        let products = self.drivers.iter().flat_map(|driver| {
+            driver.products().iter().map(|product| {
+                let mut product = json!(product);
+                product["syntax"] = json!(driver.syntax());
+                product
+            })
+        });
         Ok(json!({
             "protocolVersion": PROTOCOL_VERSION,
             "version": env!("CARGO_PKG_VERSION"),
@@ -284,13 +290,13 @@ impl Server {
         product.check(&params.config)?;
         let driver = driver.clone();
         let session = driver.connect(product, params.config).await?;
-        let server_version = session.server_version();
+        let (server_version, location) = (session.server_version(), session.location());
         let id = self
             .next_session
             .fetch_add(1, Ordering::Relaxed)
             .to_string();
         lock(&self.sessions).insert(id.clone(), OpenSession { driver, session });
-        Ok(json!({ "sessionId": id, "serverVersion": server_version }))
+        Ok(json!({ "sessionId": id, "serverVersion": server_version, "location": location }))
     }
 
     fn session(&self, id: &str) -> Result<OpenSession, RpcError> {
@@ -710,7 +716,8 @@ mod tests {
             let reply = client
                 .ok("connect", json!({ "product": "fake", "config": config }))
                 .await;
-            assert_eq!(reply, json!({ "sessionId": "1", "serverVersion": "1.0" }));
+            let expected = json!({ "sessionId": "1", "serverVersion": "1.0", "location": [] });
+            assert_eq!(reply, expected);
             client
         }
 

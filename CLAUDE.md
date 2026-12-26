@@ -18,6 +18,8 @@ Edits in the table tab wait in the webview (`webview/edits.ts`) until the user h
 
 The Explore view of the table tab (`webview/explore.ts`) draws what `explore` returns: the driver writes one statement per column, `rowdeo-core/src/explore.rs` says what they return, and they run like any query. `Scope` says which rows were read, and the page always shows it. `webview/stats.ts` turns the answers into words, and is tested alone.
 
+`src/complete.ts` decides what the SQL editor suggests, and is tested alone; `completion.ts` feeds it with `introspect`. What depends on the database comes from its driver: `Driver::syntax` (quotes, case), `Session::location` (where a table named alone is looked for), and enum values in the type of the column.
+
 Where there are no rows, the webviews show `webview/empty.ts`: a drawing from `scenes.ts`, what happened, and what to do next. The markup of a scene is its final state and `empty.css` animates the way there, so reduced motion loses nothing. While there is no connection, the `rowdeo.welcome` webview replaces the tree.
 
 ## Security rules

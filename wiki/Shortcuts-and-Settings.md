@@ -5,8 +5,9 @@
 | Key | Action |
 | --- | --- |
 | `Cmd+Alt+Enter`, `Ctrl+Alt+Enter` | Run the file, or the selection |
+| `Ctrl+Space` | Show the [suggestions](Run-Queries#suggestions) |
 
-Change it in the Keyboard Shortcuts of VS Code: the command is `rowdeo.runQuery`.
+Change them in the Keyboard Shortcuts of VS Code: the command that runs is `rowdeo.runQuery`.
 
 ## In a grid
 

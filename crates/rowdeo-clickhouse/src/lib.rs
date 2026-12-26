@@ -17,7 +17,7 @@ use nativeclick::{Client, ClientOptions, NativeclickError, block::Block};
 use rowdeo_core::{
     Address, Applied, Capabilities, Change, ConnectConfig, Dialect, Driver, Editing, Error,
     Execution, Exploration, ExploreQuery, Node, Product, READ_ONLY_REFUSAL, Result, Session,
-    TableQuery, Tls, async_trait, split_statements, tls_config,
+    Syntax, TableQuery, Tls, async_trait, split_statements, tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{net::TcpStream, sync::Mutex, time::timeout};
@@ -75,6 +75,14 @@ impl Driver for ClickHouseDriver {
         split_statements(text, DIALECT)
     }
 
+    fn syntax(&self) -> Syntax {
+        Syntax {
+            backslash_escapes: true,
+            hash_comments: true,
+            ..Syntax::default()
+        }
+    }
+
     async fn connect(
         &self,
         _product: &'static Product,
@@ -82,12 +90,15 @@ impl Driver for ClickHouseDriver {
     ) -> Result<Arc<dyn Session>> {
         let connector = Connector::new(config)?;
         let connection = connector.connect().await?;
+        let sql = "SELECT currentDatabase(), ''";
+        let location = introspect::text_pairs(&connection.client, sql).await?;
         let server = connection.client.server_info();
         Ok(Arc::new(ClickHouseSession {
             version: format!(
                 "{} {}.{}.{}",
                 server.name, server.version_major, server.version_minor, server.version_patch
             ),
+            location: location.into_iter().map(|(name, _)| name).collect(),
             connector,
             browsing: Mutex::new(Arc::new(connection)),
         }))
@@ -97,6 +108,8 @@ impl Driver for ClickHouseDriver {
 struct ClickHouseSession {
     connector: Connector,
     version: String,
+    /// The database.
+    location: Vec<String>,
     /// Connection used by the tree view.
     browsing: Mutex<Arc<Connection>>,
 }
@@ -115,6 +128,10 @@ impl ClickHouseSession {
 impl Session for ClickHouseSession {
     fn server_version(&self) -> String {
         self.version.clone()
+    }
+
+    fn location(&self) -> Vec<String> {
+        self.location.clone()
     }
 
     async fn introspect(&self, path: &[String]) -> Result<Vec<Node>> {

@@ -13,7 +13,7 @@ use std::{sync::Arc, time::Duration};
 use client::{Client, Protocol};
 use rowdeo_core::{
     Address, Applied, Capabilities, Change, ConnectConfig, Driver, Editing, Error, Execution, Node,
-    Product, READ_ONLY_REFUSAL, Result, Session, TableQuery, Tls, async_trait, tls_config,
+    Product, READ_ONLY_REFUSAL, Result, Session, Syntax, TableQuery, Tls, async_trait, tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{
@@ -121,6 +121,15 @@ impl Driver for MysqlDriver {
         split::statements(text)
     }
 
+    fn syntax(&self) -> Syntax {
+        Syntax {
+            quote: '`',
+            folds_case: false,
+            backslash_escapes: true,
+            hash_comments: true,
+        }
+    }
+
     async fn connect(
         &self,
         product: &'static Product,
@@ -134,9 +143,11 @@ impl Driver for MysqlDriver {
         }
         let (rows, _) = client.run("SELECT VERSION()", &[]).await?;
         let version = rows.into_iter().flatten().flatten().next();
+        let (location, _) = client.run("SELECT DATABASE()", &[]).await?;
         Ok(Arc::new(MysqlSession {
             connector,
             product: product.id,
+            location: location.into_iter().flatten().flatten().collect(),
             version: format!("{} {}", product.name, version.unwrap_or_default()),
             browsing: Mutex::new(client),
         }))
@@ -147,6 +158,8 @@ struct MysqlSession {
     connector: Arc<Connector>,
     product: &'static str,
     version: String,
+    /// The database, if one was chosen.
+    location: Vec<String>,
     /// Connection used by the tree view.
     browsing: Mutex<Client>,
 }
@@ -171,6 +184,10 @@ impl MysqlSession {
 impl Session for MysqlSession {
     fn server_version(&self) -> String {
         self.version.clone()
+    }
+
+    fn location(&self) -> Vec<String> {
+        self.location.clone()
     }
 
     async fn introspect(&self, path: &[String]) -> Result<Vec<Node>> {
