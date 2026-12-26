@@ -39,7 +39,13 @@
     "clickhouse",
     "sqlite",
     "libsql",
-    "pocketbase"
+    "pocketbase",
+    "duckdb",
+    "csv",
+    "parquet",
+    "excel",
+    "avro",
+    "arrow"
   ],
   "engines": {
     "vscode": "^1.116.0"

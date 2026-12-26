@@ -1,0 +1,250 @@
+//! DuckDB driver: its databases, and the data files it reads.
+
+mod connection;
+mod edit;
+mod explore;
+mod introspect;
+mod reader;
+mod script;
+mod sheets;
+mod source;
+
+use std::sync::Arc;
+
+use rowdeo_core::{
+    Address, Applied, Capabilities, Cell, Change, ConnectConfig, Dialect, Driver, Editing, Error,
+    Execution, Exploration, ExploreQuery, Kind, Node, Product, Result, Session, Syntax, TableQuery,
+    Target, async_trait, split_statements,
+};
+
+use connection::Connection;
+use source::{Format, Source};
+
+const DATABASE: Capabilities = Capabilities {
+    foreign_keys: true,
+    explain: true,
+    locks: false,
+    replication: false,
+    explore: true,
+};
+
+const DATA: Capabilities = Capabilities {
+    foreign_keys: false,
+    ..DATABASE
+};
+
+const PRODUCTS: &[Product] = &[
+    Product {
+        id: "duckdb",
+        name: "DuckDB",
+        address: Address::File,
+        read_only: true,
+        hint: None,
+        capabilities: DATABASE,
+    },
+    // DuckDB can keep a statement from every file but the one it reads, which COPY can then write
+    // over. No setting tells reading from writing.
+    Product {
+        id: "csv",
+        name: "CSV",
+        address: Address::File,
+        read_only: false,
+        hint: Some("Or TSV, compressed with gzip or not. Rows cannot be edited."),
+        capabilities: DATA,
+    },
+    Product {
+        id: "parquet",
+        name: "Parquet",
+        address: Address::File,
+        read_only: false,
+        hint: Some("Rows cannot be edited."),
+        capabilities: DATA,
+    },
+    // These ones are read by Rowdeo: DuckDB never has the file, so it can be kept from all of them.
+    Product {
+        id: "excel",
+        name: "Excel",
+        address: Address::File,
+        read_only: true,
+        hint: Some("One table for each sheet. Rows cannot be edited."),
+        capabilities: DATA,
+    },
+    Product {
+        id: "avro",
+        name: "Avro",
+        address: Address::File,
+        read_only: true,
+        hint: Some("Rows cannot be edited."),
+        capabilities: DATA,
+    },
+    Product {
+        id: "arrow",
+        name: "Arrow",
+        address: Address::File,
+        read_only: true,
+        hint: Some("Or Feather. Rows cannot be edited."),
+        capabilities: DATA,
+    },
+];
+
+pub struct DuckDbDriver;
+
+#[async_trait]
+impl Driver for DuckDbDriver {
+    fn products(&self) -> &'static [Product] {
+        PRODUCTS
+    }
+
+    fn split<'a>(&self, text: &'a str) -> Vec<&'a str> {
+        split_statements(text, DIALECT)
+    }
+
+    fn syntax(&self) -> Syntax {
+        Syntax {
+            // A name matches whatever its case, with or without quotes.
+            folds_case: false,
+            ..Syntax::default()
+        }
+    }
+
+    fn kind(&self, type_name: &str) -> Kind {
+        script::kind(type_name)
+    }
+
+    fn literal(&self, type_name: &str, value: &Cell) -> Result<String> {
+        Ok(script::literal(type_name, value))
+    }
+
+    async fn connect(
+        &self,
+        product: &'static Product,
+        config: ConnectConfig,
+    ) -> Result<Arc<dyn Session>> {
+        let format = match product.id {
+            "csv" => Some(Format::Csv),
+            "parquet" => Some(Format::Parquet),
+            "excel" => Some(Format::Excel),
+            "avro" => Some(Format::Avro),
+            "arrow" => Some(Format::Arrow),
+            _ => None,
+        };
+        let file = config.file.unwrap_or_default();
+        let source = Arc::new(Source::new(&file, config.read_only, format)?);
+        let version = Connection::open(source.clone())?
+            .query("SELECT version()", vec![])
+            .await?;
+        let version = version.first().and_then(|row| row[0].clone());
+        let version = version.unwrap_or_default();
+        let version = version.trim_start_matches('v');
+        Ok(Arc::new(DuckDbSession {
+            version: match format {
+                None => format!("DuckDB {version}"),
+                Some(_) => format!("{} (DuckDB {version})", product.name),
+            },
+            read_only: config.read_only,
+            source,
+        }))
+    }
+}
+
+const DIALECT: Dialect = Dialect {
+    backslash_escapes: false,
+    backtick_quotes: false,
+    nested_comments: true,
+    hash_comments: false,
+};
+
+/// Holds no connection: an open file keeps other programs from using it.
+struct DuckDbSession {
+    source: Arc<Source>,
+    version: String,
+    read_only: bool,
+}
+
+impl DuckDbSession {
+    fn connect(&self) -> Result<Connection> {
+        Connection::open(self.source.clone())
+    }
+
+    async fn table(&self, connection: &Connection, path: &[String]) -> Result<introspect::Table> {
+        let (schema, name) = match path {
+            [name] if self.source.is_data() => ("main", name),
+            [schema, name] if !self.source.is_data() => (&**schema, name),
+            _ => return Err(Error::Unsupported("this is not a table".into())),
+        };
+        introspect::table(connection, &self.source, schema, name).await
+    }
+}
+
+#[async_trait]
+impl Session for DuckDbSession {
+    fn server_version(&self) -> String {
+        self.version.clone()
+    }
+
+    fn location(&self) -> Vec<String> {
+        if self.source.is_data() {
+            vec![]
+        } else {
+            vec!["main".into()]
+        }
+    }
+
+    async fn introspect(&self, path: &[String]) -> Result<Vec<Node>> {
+        let connection = self.connect()?;
+        match path {
+            [] => introspect::root(&connection, &self.source).await,
+            [name] if self.source.is_data() => introspect::columns(&connection, "main", name).await,
+            [schema] => introspect::relations(&connection, schema).await,
+            [schema, name] => introspect::columns(&connection, schema, name).await,
+            _ => Ok(vec![]),
+        }
+    }
+
+    async fn open(&self) -> Result<Box<dyn Execution>> {
+        Ok(Box::new(self.connect()?))
+    }
+
+    async fn open_table(&self, query: &TableQuery) -> Result<(Box<dyn Execution>, String)> {
+        let connection = self.connect()?;
+        let table = self.table(&connection, &query.path).await?;
+        let key: Vec<_> = table.key.iter().map(|name| quote(name)).collect();
+        let mut statement = query.select(&table.name, &key.join(", "), quote);
+        if table.shows_rowid {
+            statement = statement.replacen('*', &format!("{}, *", introspect::ROWID), 1);
+        }
+        Ok((Box::new(connection), statement))
+    }
+
+    async fn target(&self, path: &[String]) -> Result<Target> {
+        let connection = self.connect()?;
+        Ok(script::target(self.table(&connection, path).await?))
+    }
+
+    async fn explore(&self, query: &ExploreQuery) -> Result<(Box<dyn Execution>, Exploration)> {
+        let connection = self.connect()?;
+        let table = self.table(&connection, &query.path).await?;
+        Ok((Box::new(connection), explore::plan(&table, query)))
+    }
+
+    async fn editing(&self, path: &[String]) -> Result<Editing> {
+        if self.read_only {
+            return Ok(Editing::default());
+        }
+        Ok(self.table(&self.connect()?, path).await?.editing())
+    }
+
+    async fn preview(&self, path: &[String], changes: &[Change]) -> Result<String> {
+        edit::preview(&self.table(&self.connect()?, path).await?, changes)
+    }
+
+    async fn apply(&self, path: &[String], changes: &[Change]) -> Result<Applied> {
+        let connection = self.connect()?;
+        let table = self.table(&connection, path).await?;
+        edit::apply(&connection, &table, changes).await
+    }
+}
+
+fn quote(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}

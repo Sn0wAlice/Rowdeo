@@ -18,6 +18,7 @@
 - [MySQL, MariaDB, TiDB…](MySQL)
 - [ClickHouse](ClickHouse)
 - [SQLite, PocketBase, libSQL](SQLite)
+- [DuckDB, CSV, Parquet, Excel…](DuckDB)
 
 **Good to know**
 - [Security](Security)

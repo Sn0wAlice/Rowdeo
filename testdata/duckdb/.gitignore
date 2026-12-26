@@ -1,0 +1,7 @@
+# Built from init.sql.
+*.duckdb*
+*.csv
+*.parquet
+*.xlsx
+*.avro
+*.arrow

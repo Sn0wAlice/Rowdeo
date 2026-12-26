@@ -6,7 +6,7 @@
 | --- | --- |
 | Name | How the connection is called in the tree, the status bar and the results. |
 | Database type | Decides which fields appear, and the usual port. |
-| File | For databases that are a file, such as [SQLite](SQLite#opening-a-file). It replaces the fields of a server. |
+| File | For databases that are a file, such as [SQLite](SQLite#opening-a-file) or [DuckDB](DuckDB#opening-a-database), and for data files. It replaces the fields of a server. |
 | Host, Port | Where the server is. The port follows the database type and the encryption until you type your own. |
 | User, Password | The password goes to your system's secret storage. When you edit a connection, leave it empty to keep the saved one. |
 | Database | Where queries run. Left empty, the server decides. |
@@ -17,7 +17,7 @@
 
 ## Read-only and read-write
 
-A read-only connection cannot change data, whatever you run: the server refuses. Rowdeo does not read your SQL to guess. How each database does it is on its page: [PostgreSQL](PostgreSQL#read-only) and [its cousins](PostgreSQL-Family#read-only), [MySQL and MariaDB](MySQL#read-only), [ClickHouse](ClickHouse#read-only), [SQLite](SQLite#read-only).
+A read-only connection cannot change data, whatever you run: the server refuses. Rowdeo does not read your SQL to guess. How each database does it is on its page: [PostgreSQL](PostgreSQL#read-only) and [its cousins](PostgreSQL-Family#read-only), [MySQL and MariaDB](MySQL#read-only), [ClickHouse](ClickHouse#read-only), [SQLite](SQLite#read-only), [DuckDB](DuckDB#read-only).
 
 To write, clear the **Read-only** box of that connection. It is then marked everywhere:
 

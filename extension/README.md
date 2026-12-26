@@ -12,7 +12,7 @@ Rowdeo is in preview.
 
 ## What it does
 
-- **Connect.** PostgreSQL, TimescaleDB, CockroachDB, YugabyteDB, Greenplum, RisingWave, QuestDB, H2, MySQL, MariaDB, TiDB, SingleStore, Apache Doris, StarRocks, ClickHouse, SQLite, PocketBase and libSQL.
+- **Connect.** PostgreSQL, TimescaleDB, CockroachDB, YugabyteDB, Greenplum, RisingWave, QuestDB, H2, MySQL, MariaDB, TiDB, SingleStore, Apache Doris, StarRocks, ClickHouse, SQLite, PocketBase, libSQL and DuckDB. CSV, Parquet, Excel, Avro and Arrow files too.
 - **Browse.** Databases, schemas, tables, views and columns, in a tree.
 - **Look.** Click a table to see its rows. Filter with your own `WHERE`, sort by a column, search what is loaded; more rows load as you scroll.
 - **Explore.** See a table as a dashboard: totals, a chart per column and what stands out. Click a value to filter by it.
@@ -26,7 +26,7 @@ Rowdeo is in preview.
 
 ## Safe by default
 
-- Connections are read-only unless you say otherwise. The database enforces it. Some cannot (libSQL, TiDB, SingleStore, Doris, StarRocks, RisingWave, QuestDB and H2), so their connections are always marked read-write.
+- Connections are read-only unless you say otherwise. The database enforces it. Some cannot (libSQL, TiDB, SingleStore, Doris, StarRocks, RisingWave, QuestDB, H2, and CSV or Parquet files), so their connections are always marked read-write.
 - Connections that can write are marked `RW`, and their tables and results say **Read-write**.
 - Passwords are kept in your system's secret storage, never in the settings.
 - TLS certificates are checked. Turning encryption off is a choice you make for each connection.

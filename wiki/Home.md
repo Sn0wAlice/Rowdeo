@@ -43,6 +43,9 @@ Rowdeo is in preview. It is not on the Marketplace yet: [build it from source](G
 | [SQLite](SQLite) | yes | add, update, delete | yes |
 | [PocketBase](SQLite#pocketbase) | yes | add, update, delete | yes |
 | [libSQL](SQLite#libsql) | yes | add, update, delete | no |
+| [DuckDB](DuckDB) | yes | add, update, delete | yes |
+| [CSV, Parquet](DuckDB#opening-a-data-file) | yes | no | no |
+| [Excel, Avro, Arrow](DuckDB#opening-a-data-file) | yes | no | yes |
 
 More are being written. A database is listed here once it passes the same tests as the others, on a real server or file.
 
