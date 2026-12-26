@@ -1,0 +1,84 @@
+/* The shape of a value, under its field in the row panel. */
+.map {
+  --mark: var(--vscode-charts-blue, var(--vscode-foreground));
+  flex: 0 0 100%;
+  min-width: 0;
+  margin: 4px 0 6px;
+}
+/* The one of the last row, until its own is there. */
+.map.waiting {
+  visibility: hidden;
+}
+.map svg {
+  display: block;
+}
+.map path {
+  fill: none;
+  stroke: var(--vscode-foreground);
+}
+.map .sheet {
+  fill: none;
+  stroke: var(--line);
+}
+.map .rule {
+  stroke-opacity: 0.15;
+}
+.map .main {
+  stroke-opacity: 0.45;
+}
+.map .area {
+  fill: var(--mark);
+  fill-opacity: 0.2;
+  fill-rule: evenodd;
+}
+.map .area,
+.map .line {
+  stroke: var(--mark);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.map .ring,
+.map .point {
+  stroke: var(--vscode-editor-background);
+  stroke-width: 11;
+  stroke-linecap: round;
+}
+.map .point {
+  stroke: var(--mark);
+  stroke-width: 8;
+}
+.map text {
+  fill: var(--vscode-foreground);
+  stroke: var(--vscode-editor-background);
+  stroke-width: 3px;
+  paint-order: stroke;
+  font-size: 10px;
+}
+.map figcaption {
+  margin-top: 4px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.map b {
+  color: var(--vscode-foreground);
+  font-weight: 400;
+}
+.map p {
+  margin: 2px 0 0;
+}
+.map summary {
+  width: max-content;
+  margin-top: 2px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.map pre {
+  max-height: 120px;
+  margin: 4px 0;
+  overflow: auto;
+  font: 12px / 18px var(--code);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}

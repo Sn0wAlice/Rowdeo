@@ -697,3 +697,13 @@ fn splits_statements() {
     let sql = "SELECT ';' /* a /* ; */ */; SELECT $$;$$; SELECT E'\\';'; SELECT '\\'; -- ;\n";
     assert_eq!(DuckDbDriver.split(sql).len(), 4);
 }
+
+#[tokio::test]
+async fn reads_places() {
+    let folder = Folder::new();
+    let session = folder.connect(true).await;
+    let sql = "SELECT 'POINT(1 2)'::GEOMETRY, 'POINT(2 48)'::GEOMETRY('OGC:CRS84')";
+    let texts = ["POINT (1 2)", "POINT (2 48)°"];
+    rowdeo_testkit::check_places(&DuckDbDriver, &*session, sql, &texts).await;
+    assert!(DuckDbDriver.place("GEOMETRY[]", "[]").is_none());
+}

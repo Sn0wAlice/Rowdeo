@@ -698,3 +698,18 @@ async fn follows_relations() {
     rowdeo_testkit::check_relations(&ClickHouseDriver, "clickhouse", config, &["default"], adapt)
         .await;
 }
+
+#[tokio::test]
+async fn reads_places() {
+    let session = connect(true).await;
+    let sql =
+        "SELECT (1.5, 2)::Point, [(0, 0), (1, 1), (2, 0)]::Ring, [(0, 0), (1, 1)]::LineString,
+        [[(0, 0), (4, 0), (4, 4)], [(1, 1), (2, 1), (2, 2)]]::Polygon";
+    let texts = [
+        "POINT (1.5 2)",
+        "POLYGON ((0 0, 1 1, 2 0, 0 0))",
+        "LINESTRING (0 0, 1 1)",
+        "POLYGON ((0 0, 4 0, 4 4, 0 0), (1 1, 2 1, 2 2, 1 1))",
+    ];
+    rowdeo_testkit::check_places(&ClickHouseDriver, session.as_ref(), sql, &texts).await;
+}

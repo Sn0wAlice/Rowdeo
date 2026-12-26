@@ -16,8 +16,8 @@ use client::Client;
 use execution::SqlServerExecution;
 use rowdeo_core::{
     ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Driver, Editing, Error,
-    Execution, Exploration, ExploreQuery, Kind, Node, Product, Result, Session, Syntax, TableQuery,
-    Target, async_trait,
+    Execution, Exploration, ExploreQuery, Kind, Node, Place, Product, Result, Session, Syntax,
+    TableQuery, Target, async_trait,
 };
 use tokio::{
     sync::{Mutex, MutexGuard},
@@ -74,6 +74,14 @@ impl Driver for SqlServerDriver {
 
     fn literal(&self, type_name: &str, value: &Cell) -> Result<String> {
         script::literal(type_name, value)
+    }
+
+    fn place(&self, type_name: &str, value: &str) -> Option<Result<Place>> {
+        match type_name {
+            "geography" => Some(Place::from_sql_server(value, true).map(Place::on_globe)),
+            "geometry" => Some(Place::from_sql_server(value, false)),
+            _ => None,
+        }
     }
 
     async fn connect(

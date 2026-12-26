@@ -17,8 +17,8 @@ use futures_util::StreamExt;
 use nativeclick::{Client, ClientOptions, NativeclickError, block::Block};
 use rowdeo_core::{
     Address, Applied, Capabilities, Cell, Change, ConnectConfig, Dialect, Driver, Editing, Error,
-    Execution, Exploration, ExploreQuery, Kind, Node, Product, READ_ONLY_REFUSAL, Relation, Result,
-    Session, Syntax, TableQuery, Target, Tls, async_trait, split_statements, tls_config,
+    Execution, Exploration, ExploreQuery, Kind, Node, Place, Product, READ_ONLY_REFUSAL, Relation,
+    Result, Session, Syntax, TableQuery, Target, Tls, async_trait, split_statements, tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{net::TcpStream, sync::Mutex, time::timeout};
@@ -94,6 +94,15 @@ impl Driver for ClickHouseDriver {
 
     fn literal(&self, type_name: &str, value: &Cell) -> Result<String> {
         script::literal(type_name, value)
+    }
+
+    fn place(&self, type_name: &str, value: &str) -> Option<Result<Place>> {
+        match type_name {
+            "Point" => Some(Place::from_pair(value)),
+            "LineString" | "MultiLineString" => Some(Place::from_lines(value)),
+            "Ring" | "Polygon" | "MultiPolygon" => Some(Place::from_rings(value)),
+            _ => None,
+        }
     }
 
     async fn connect(

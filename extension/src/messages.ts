@@ -104,6 +104,37 @@ export interface RowsJson {
   text: string;
 }
 
+/** What a row has to draw on a map, which its driver reads. `id` comes back with the answer. */
+export interface PlacesRequest {
+  type: "places";
+  id: number;
+  columns: Column[];
+  row: (string | null)[];
+}
+
+export interface RowPlaces {
+  type: "places";
+  id: number;
+  /** One per column whose type holds places. Its value has neither when it is NULL. */
+  places: { column: number; place?: Place; error?: string }[];
+}
+
+/** Longitude or x, then latitude or y. */
+export type Point = [number, number];
+
+export interface Place {
+  /** In WKT. */
+  text: string;
+  /** A polygon has one line for its outside, then one for each hole. */
+  shapes: { kind: "point" | "line" | "polygon"; lines: Point[][] }[];
+  degrees: boolean;
+  /** On a globe, where a line may cross the 180th meridian. */
+  round: boolean;
+  system: string | null;
+  /** It has heights or measures too, which are not here. */
+  more: boolean;
+}
+
 /** VS Code does not tell which webview the keyboard is in, which the shortcuts need. */
 export interface Focus {
   type: "focus";
@@ -155,6 +186,7 @@ export type ToResults =
   | { type: "exportNext" }
   | { type: "exportEnd" }
   | RowsJson
+  | RowPlaces
   | { type: "error"; message: string }
   | { type: "cancelled" };
 
@@ -174,6 +206,7 @@ export type FromResults =
   | { type: "exportRows"; rows: string | null }
   | Focus
   | JsonRequest
+  | PlacesRequest
   | CopyRequest;
 
 /** Which rows of the table to read; `id` comes back with the answers. */
@@ -236,6 +269,7 @@ export type ToTable =
   | { type: "editing"; id: number; readOnly: boolean; editing: Editing; key: string[] }
   | { type: "copyAs" }
   | RowsJson
+  | RowPlaces
   /** The links of the table at `path`, the one of the tab. */
   | { type: "relations"; path: string[]; relations: Relation[] }
   | { type: "review"; sql: string }
@@ -259,4 +293,5 @@ export type FromTable =
   | { type: "export"; filter: string; sort: TableRequest["sort"] }
   | Focus
   | JsonRequest
+  | PlacesRequest
   | CopyRequest;

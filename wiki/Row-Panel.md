@@ -17,6 +17,28 @@ On a [read-write connection](Connections#read-only-and-read-write), the fields o
 
 Nothing is written yet: the change waits with the others until you [review and save](Edit-Rows#review-and-save).
 
+## Shapes and points on a map
+
+Under a geometry, a geography or a point, the form draws it on a grid of latitudes and longitudes. The field above keeps the text of the server.
+
+- **A shape or a line** fills the grid. A bar shows a distance when the shape is small enough for it to be true everywhere.
+- **A point alone** is placed in the whole world.
+- **Coordinates** opens the same value as WKT, longitude first, to read or to copy.
+
+There is no country, no street and no background: nothing is loaded from the Internet, so your data stays on your machine.
+
+A value is only drawn in degrees when its system is known to be, like WGS 84 (SRID 4326). Otherwise, the grid shows x and y as they are, and says why.
+
+| Database | What is drawn |
+| --- | --- |
+| [PostgreSQL](PostgreSQL) | `point`, `lseg`, `path`, `box` and `polygon`, which have no system, but not `circle` nor `line`. PostGIS `geometry` and `geography`. |
+| [MySQL and MariaDB](MySQL) | Every spatial type. |
+| [SQL Server](SQL-Server) | `geometry` and `geography`. |
+| [ClickHouse](ClickHouse) | `Point`, `Ring`, `LineString`, `Polygon` and their `Multi…` types, which have no system. |
+| [DuckDB](DuckDB) | `GEOMETRY`, in degrees when its type is `GEOMETRY('OGC:CRS84')`. |
+
+Rowdeo says so, and draws nothing, for curves, for a shape that goes round a pole or covers most of the globe, and for more than 100,000 points. Heights and measures are left out. On a `geography`, long lines are drawn straight although they follow the curve of the globe.
+
 ## Several rows at once
 
 Select several rows and the panel shows what they have in common. Columns that differ say **Different values**.

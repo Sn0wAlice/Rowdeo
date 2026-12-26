@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import type { Connections } from "./connections.ts";
-import { copyAs, rowsJson, setFocus } from "./copy.ts";
+import { copyAs, rowPlaces, rowsJson, setFocus } from "./copy.ts";
 import { exportTable } from "./export.ts";
 import { follow } from "./follow.ts";
 import { errorMessage, showError } from "./form.ts";
@@ -244,6 +244,9 @@ export class TableTabs {
           break;
         case "json":
           post(await rowsJson(this.#sidecar, connection.driver, message));
+          break;
+        case "places":
+          post(await rowPlaces(this.#sidecar, connection.driver, message));
           break;
         case "copyAs":
         case "copyRefused":

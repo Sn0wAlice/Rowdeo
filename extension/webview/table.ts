@@ -135,7 +135,7 @@ const panel = createPanel(find("main"), {
   source: () => source,
   viewer,
   button: button("row-panel"),
-  onJson: (request) => {
+  ask: (request) => {
     vscode.postMessage(request);
   },
   edit: {
@@ -672,6 +672,9 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
       return;
     case "json":
       panel.showJson(data);
+      return;
+    case "places":
+      panel.showPlaces(data);
       return;
   }
   if (data.id !== id) {

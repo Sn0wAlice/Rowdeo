@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use rowdeo_core::{
     ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Dialect, Driver,
-    Editing, Error, Execution, Exploration, ExploreQuery, Kind, Node, Product, Result, Session,
-    Syntax, TableQuery, Target, async_trait, split_statements,
+    Editing, Error, Execution, Exploration, ExploreQuery, Kind, Node, Place, Product, Result,
+    Session, Syntax, TableQuery, Target, async_trait, split_statements,
 };
 
 use connection::Connection;
@@ -113,6 +113,18 @@ impl Driver for DuckDbDriver {
 
     fn literal(&self, type_name: &str, value: &Cell) -> Result<String> {
         Ok(script::literal(type_name, value))
+    }
+
+    fn place(&self, type_name: &str, value: &str) -> Option<Result<Place>> {
+        let system = type_name.strip_prefix("GEOMETRY")?;
+        match system
+            .strip_prefix("('")
+            .and_then(|system| system.strip_suffix("')"))
+        {
+            Some(system) => Some(Place::from_wkt(value).map(|place| place.in_system(system))),
+            // Not a list of them.
+            None => system.is_empty().then(|| Place::from_wkt(value)),
+        }
     }
 
     async fn connect(

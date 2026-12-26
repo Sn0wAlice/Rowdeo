@@ -1078,3 +1078,20 @@ async fn a_server_without_tls_gets_nothing() {
         assert!(served.await.unwrap());
     }
 }
+
+#[tokio::test]
+async fn reads_places() {
+    let session = connect(true).await;
+    let sql = "SELECT geography::Point(48.85, 2.35, 4326) a, geometry::Point(1, 2, 0) b,
+        geography::STGeomFromText('POLYGON((2 48, 3 48, 3 49, 2 48))', 4326) c";
+    let texts = [
+        "POINT (2.35 48.85)°",
+        "POINT (1 2)",
+        "POLYGON ((2 48, 3 48, 3 49, 2 48))°",
+    ];
+    rowdeo_testkit::check_places(&SqlServerDriver, session.as_ref(), sql, &texts).await;
+    let other = "SELECT geography::STGeomFromText('POLYGON((2 48, 3 49, 3 48, 2 48))', 4326)";
+    let other = value(&session, other).await.unwrap();
+    let refused = SqlServerDriver.place("geography", &other).unwrap();
+    assert!(refused.unwrap_err().to_string().contains("whole globe"));
+}

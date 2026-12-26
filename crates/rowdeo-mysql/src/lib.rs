@@ -15,8 +15,8 @@ use std::{sync::Arc, time::Duration};
 use client::{Client, Protocol};
 use rowdeo_core::{
     Address, Applied, Capabilities, Cell, Change, ConnectConfig, Driver, Editing, Error, Execution,
-    Exploration, ExploreQuery, Kind, Node, Product, READ_ONLY_REFUSAL, Relation, Result, Session,
-    Syntax, TableQuery, Target, Tls, async_trait, tls_config,
+    Exploration, ExploreQuery, Kind, Node, Place, Product, READ_ONLY_REFUSAL, Relation, Result,
+    Session, Syntax, TableQuery, Target, Tls, async_trait, tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{
@@ -139,6 +139,10 @@ impl Driver for MysqlDriver {
 
     fn literal(&self, type_name: &str, value: &Cell) -> Result<String> {
         script::literal(type_name, value)
+    }
+
+    fn place(&self, type_name: &str, value: &str) -> Option<Result<Place>> {
+        (type_name == "geometry").then(|| Place::from_srid_wkb(value))
     }
 
     async fn connect(
