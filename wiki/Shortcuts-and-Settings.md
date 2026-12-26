@@ -7,7 +7,7 @@
 | `Cmd+Alt+Enter`, `Ctrl+Alt+Enter` | Run the file, or the selection |
 | `Ctrl+Space` | Show the [suggestions](Run-Queries#suggestions) |
 
-Change them in the Keyboard Shortcuts of VS Code: the command that runs is `rowdeo.runQuery`.
+Change them in the Keyboard Shortcuts of VS Code: the command that runs is `rowdeo.runQuery`, and the one that copies from a grid is `rowdeo.copyAs`.
 
 ## In a grid
 
@@ -17,9 +17,13 @@ Change them in the Keyboard Shortcuts of VS Code: the command that runs is `rowd
 | `Cmd` or `Ctrl` with `↑` `↓` | First or last loaded row |
 | `Page Up`, `Page Down` | One screen up or down |
 | `Home`, `End` | First or last column |
-| `Cmd+C`, `Ctrl+C` | Copy the value of the cell |
+| `Shift` with any of these | Select from the current cell to there |
+| `Shift+Space`, `Ctrl+Space` | Select the whole row, the whole column |
+| `Cmd+A`, `Ctrl+A` | Select everything loaded |
+| `Cmd+C`, `Ctrl+C` | Copy the selection |
+| `Cmd+Shift+C`, `Ctrl+Shift+C` | [Copy it as](Copy-Rows) CSV, JSON, SQL… |
 | `Space` | Show the whole value on the side |
-| `Escape` | Close the side panel |
+| `Escape` | Close the side panel, or go back to one cell |
 | `Enter`, `F2` | Edit the cell, or show its value when it cannot be edited |
 
 While editing a cell:

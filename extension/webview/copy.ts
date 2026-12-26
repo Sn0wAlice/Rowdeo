@@ -1,0 +1,86 @@
+// What leaves the grid for the clipboard.
+
+import type { Column, CopyRefusal, CopyRequest } from "../src/messages.ts";
+import type { Value } from "./edits.ts";
+import type { Row } from "./rows.ts";
+import type { Area } from "./selection.ts";
+
+/** The copy goes through memory several times. */
+const MAX_CHARS = 20_000_000;
+
+interface Cells {
+  readonly columns: Column[];
+  get(index: number): readonly Value[];
+}
+
+/** What tells the rows apart in the table. */
+export interface Keys {
+  columns: Column[];
+  /** Undefined when the table does not have this row, or not with this key. */
+  get(index: number): Row | undefined;
+}
+
+function take(
+  source: Cells,
+  { top, bottom, left, right }: Area,
+  maxChars: number,
+): Row[] | CopyRefusal {
+  const rows: Row[] = [];
+  let chars = 0;
+  for (let index = top; index <= bottom; index++) {
+    const row = source.get(index).slice(left, right + 1);
+    // JSON adds quotes and a comma.
+    chars += row.reduce((sum, value) => sum + (value?.length ?? 0) + 3, 0);
+    if (chars > maxChars) {
+      return "size";
+    }
+    if (!row.every((value) => value !== undefined)) {
+      return "default";
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
+/** One value as it is, several as spreadsheets exchange them. */
+export function plainText(
+  source: Cells,
+  area: Area,
+  maxChars = MAX_CHARS,
+): { text: string } | CopyRefusal {
+  const get = (index: number): Row => source.get(index).map((value) => value ?? null);
+  const rows = take({ columns: source.columns, get }, area, maxChars);
+  if (typeof rows === "string") {
+    return rows;
+  }
+  if (rows.length === 1 && rows[0]?.length === 1) {
+    return { text: rows[0][0] ?? "" };
+  }
+  const field = (value: string | null): string =>
+    value !== null && /["\t\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : (value ?? "");
+  return { text: rows.map((row) => row.map(field).join("\t")).join("\n") };
+}
+
+/** The selected cells, for the extension to ask in which format. */
+export function copyRequest(
+  source: Cells,
+  area: Area | undefined,
+  keys?: Keys,
+  maxChars = MAX_CHARS,
+): CopyRequest {
+  if (!area) {
+    return { type: "copyRefused", reason: "nothing" };
+  }
+  const rows = take(source, area, maxChars);
+  if (typeof rows === "string") {
+    return { type: "copyRefused", reason: rows };
+  }
+  const found = keys?.columns.length ? rows.map((_, index) => keys.get(area.top + index)) : [];
+  const known = found.length > 0 && found.every((row) => row !== undefined);
+  return {
+    type: "copyAs",
+    columns: source.columns.slice(area.left, area.right + 1),
+    rows,
+    keys: keys && known ? { columns: keys.columns, rows: found } : null,
+  };
+}

@@ -100,6 +100,7 @@ header[hidden] ~ main {
   min-width: 0;
   overflow: auto;
   position: relative;
+  user-select: none;
   scrollbar-color: var(--vscode-scrollbarSlider-background) transparent;
   outline: none;
 }
@@ -231,6 +232,17 @@ header[hidden] ~ main {
 .row.current > .corner {
   color: var(--vscode-foreground);
 }
+/* Of the selection, when it is more than one cell. */
+.row > .in {
+  background-color: color-mix(in srgb, var(--vscode-focusBorder) 22%, transparent);
+}
+.head > .chosen,
+.row > .corner.chosen {
+  color: var(--vscode-foreground);
+  background:
+    linear-gradient(color-mix(in srgb, var(--vscode-focusBorder) 14%, transparent) 0 0),
+    var(--surface);
+}
 .null {
   color: var(--vscode-disabledForeground);
   font-style: italic;
@@ -292,6 +304,10 @@ aside small {
 }
 .vscode-high-contrast .row.current {
   outline: 1px dotted var(--vscode-contrastActiveBorder);
+  outline-offset: -1px;
+}
+.vscode-high-contrast .row > .in {
+  outline: 1px solid var(--vscode-contrastActiveBorder);
   outline-offset: -1px;
 }
 .vscode-high-contrast #selected {

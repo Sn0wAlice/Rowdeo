@@ -141,6 +141,16 @@
         "title": "Refresh",
         "category": "Rowdeo",
         "icon": "$(refresh)"
+      },
+      {
+        "command": "rowdeo.copy",
+        "title": "Copy",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.copyAs",
+        "title": "Copy As…",
+        "category": "Rowdeo"
       }
     ],
     "viewsContainers": {
@@ -276,6 +286,26 @@
         {
           "command": "rowdeo.explore",
           "when": "false"
+        },
+        {
+          "command": "rowdeo.copy",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.copyAs",
+          "when": "false"
+        }
+      ],
+      "webview/context": [
+        {
+          "command": "rowdeo.copy",
+          "when": "webviewId =~ /^rowdeo\\.(results|table)$/ && webviewSection == grid",
+          "group": "1_copy@1"
+        },
+        {
+          "command": "rowdeo.copyAs",
+          "when": "webviewId =~ /^rowdeo\\.(results|table)$/ && webviewSection == grid",
+          "group": "1_copy@2"
         }
       ]
     },
@@ -285,6 +315,12 @@
         "key": "ctrl+alt+enter",
         "mac": "cmd+alt+enter",
         "when": "editorTextFocus && editorLangId == sql"
+      },
+      {
+        "command": "rowdeo.copyAs",
+        "key": "ctrl+shift+c",
+        "mac": "cmd+shift+c",
+        "when": "rowdeo.gridFocus"
       }
     ],
     "configuration": {

@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import type { Connections } from "./connections.ts";
-import { errorMessage } from "./form.ts";
+import { copyAs, setFocus } from "./copy.ts";
+import { errorMessage, showError } from "./form.ts";
 import type { Batch, Connection, FromResults, ToResults } from "./messages.ts";
 import { SidecarError, type Sidecar } from "./sidecar.ts";
 import { webviewHtml, webviewRoot } from "./webview.ts";
@@ -22,9 +23,14 @@ export class ResultsView implements vscode.WebviewViewProvider {
   readonly #extensionUri: vscode.Uri;
   readonly #sidecar: Sidecar;
   readonly #connections: Connections;
+  readonly #askSelection = (): void => {
+    this.#post({ type: "copyAs" });
+  };
   #view: vscode.WebviewView | undefined;
   #ready = Promise.withResolvers<undefined>();
   #run: Run | undefined;
+  /** Id of the `Product` that the rows on screen come from. */
+  #product = "";
 
   constructor(extensionUri: vscode.Uri, sidecar: Sidecar, connections: Connections) {
     this.#extensionUri = extensionUri;
@@ -43,12 +49,19 @@ export class ResultsView implements vscode.WebviewViewProvider {
         await this.#fetch();
       } else if (message.type === "newQuery") {
         await vscode.commands.executeCommand("rowdeo.newQuery");
+      } else if (message.type === "focus") {
+        setFocus(this.#askSelection, message.focused);
+      } else if (message.type === "copyAs" || message.type === "copyRefused") {
+        await copyAs(this.#sidecar, this.#product, message, () => {
+          view.show(false);
+        }).catch(showError);
       } else {
         await this.cancel();
       }
     });
     view.onDidDispose(() => {
       this.#view = undefined;
+      setFocus(this.#askSelection, false);
       this.#ready = Promise.withResolvers();
       void this.cancel();
     });
@@ -72,6 +85,7 @@ export class ResultsView implements vscode.WebviewViewProvider {
       await vscode.commands.executeCommand(`${ResultsView.id}.focus`, { preserveFocus: true });
     }
     await this.#ready.promise;
+    this.#product = connection.driver;
     this.#post({
       type: "start",
       connection: connection.name,

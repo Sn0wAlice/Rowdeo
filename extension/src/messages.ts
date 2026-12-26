@@ -53,6 +53,38 @@ export interface Column {
   typeName: string;
 }
 
+/** What writing rows as SQL needs to know of their table (`Target` in rowdeo-core). */
+export interface Target {
+  name: string;
+  /** Empty when nothing tells the rows apart. */
+  key: string[];
+  /** Columns that nobody can write. */
+  computed: string[];
+  /** Columns whose text can be read in two ways. */
+  ambiguous: string[];
+  rowid: string | null;
+  beforeValues: string | null;
+}
+
+export interface CopiedRows {
+  columns: Column[];
+  rows: (string | null)[][];
+}
+
+/** `default`: a new row has values that only the server knows. */
+export type CopyRefusal = "nothing" | "size" | "default";
+
+/** The selected cells. `keys`: the key of each of their rows, when the table has them all. */
+export type CopyRequest =
+  | ({ type: "copyAs"; keys: CopiedRows | null } & CopiedRows)
+  | { type: "copyRefused"; reason: CopyRefusal };
+
+/** VS Code does not tell which webview the keyboard is in, which the shortcuts need. */
+export interface Focus {
+  type: "focus";
+  focused: boolean;
+}
+
 /** `connection` is what the form holds; an empty password keeps the saved one. */
 export interface FormValues {
   connection: Omit<Connection, "id">;
@@ -92,6 +124,8 @@ export type ToResults =
       done: boolean;
     }
   | { type: "opened" }
+  /** From the menu and the shortcut: the answer is a `CopyRequest`. */
+  | { type: "copyAs" }
   | { type: "error"; message: string }
   | { type: "cancelled" };
 
@@ -101,7 +135,12 @@ export interface FromWelcome {
 }
 
 export type FromResults =
-  { type: "ready" } | { type: "newQuery" } | { type: "fetch" } | { type: "cancel" };
+  | { type: "ready" }
+  | { type: "newQuery" }
+  | { type: "fetch" }
+  | { type: "cancel" }
+  | Focus
+  | CopyRequest;
 
 /** Which rows of the table to read; `id` comes back with the answers. */
 export interface TableRequest {
@@ -159,7 +198,9 @@ export type ToTable =
   /** `more`: the table may have rows after these. */
   | { type: "done"; id: number; more: boolean }
   | { type: "error"; id: number; message: string }
-  | { type: "editing"; id: number; readOnly: boolean; editing: Editing }
+  /** `key` is there on a read-only connection too. */
+  | { type: "editing"; id: number; readOnly: boolean; editing: Editing; key: string[] }
+  | { type: "copyAs" }
   | { type: "review"; sql: string }
   /** The first `applied` changes are written; `error` says why the others are not. */
   | { type: "saved"; applied: number; error: string | null }
@@ -174,4 +215,6 @@ export type FromTable =
   | { type: "pending"; count: number }
   | { type: "review"; changes: Change[] }
   /** The changes of the last review. */
-  | { type: "save" };
+  | { type: "save" }
+  | Focus
+  | CopyRequest;

@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import type { Connections } from "./connections.ts";
-import { errorMessage } from "./form.ts";
+import { copyAs, setFocus } from "./copy.ts";
+import { errorMessage, showError } from "./form.ts";
 import type {
   Batch,
   Change,
@@ -13,6 +14,7 @@ import type {
   Part,
   TableRequest,
   TableView,
+  Target,
   ToTable,
 } from "./messages.ts";
 import { SidecarError, type Sidecar } from "./sidecar.ts";
@@ -55,6 +57,15 @@ export class TableTabs {
       const products = await this.#sidecar.products();
       const product = products.find(({ id }) => id === connection.driver);
       post({ type: "open", canExplore: product?.capabilities.explore ?? false, view });
+    };
+
+    const askSelection = (): void => {
+      post({ type: "copyAs" });
+    };
+    let target: Target | undefined;
+    const readTarget = async (): Promise<Target> => {
+      const sessionId = await this.#connections.session(connection.id);
+      return this.#sidecar.request<Target>("target", { sessionId, path });
     };
 
     // The query whose rows the tab waits for. Answers to any other are ignored.
@@ -132,7 +143,8 @@ export class TableTabs {
       try {
         const editing = await this.#sidecar.request<Editing>("editing", { sessionId, path });
         const readOnly = this.#connections.get(connection.id)?.readOnly ?? true;
-        post({ type: "editing", id, readOnly, editing });
+        target = await readTarget();
+        post({ type: "editing", id, readOnly, editing, key: target.key });
       } catch (error) {
         // The webview ignores the errors of an older request.
         if (running === undefined) {
@@ -202,6 +214,26 @@ export class TableTabs {
             );
           });
           break;
+        case "focus":
+          setFocus(askSelection, message.focused);
+          break;
+        case "copyAs":
+        case "copyRefused":
+          try {
+            target ??= await readTarget();
+            await copyAs(
+              this.#sidecar,
+              connection.driver,
+              message,
+              () => {
+                panel.reveal();
+              },
+              target,
+            );
+          } catch (error) {
+            showError(error);
+          }
+          break;
         case "pending":
           panel.title = `${message.count > 0 ? "● " : ""}${path.at(-1) ?? ""}`;
           break;
@@ -218,6 +250,7 @@ export class TableTabs {
       void open(next);
     });
     panel.onDidDispose(() => {
+      setFocus(askSelection, false);
       this.#open.delete(key);
       replaceBy(undefined).catch(() => undefined);
     });

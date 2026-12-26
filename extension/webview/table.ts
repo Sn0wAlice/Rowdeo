@@ -1,19 +1,25 @@
 import type { Editing, FromTable, TableRequest, TableView, ToTable } from "../src/messages.ts";
+import { copyRequest } from "./copy.ts";
 import { Edits, type Value } from "./edits.ts";
 import { createEmpty, type Empty } from "./empty.ts";
 import { createDashboard } from "./explore.ts";
 import { Rows } from "./rows.ts";
-import { find, icon, showFacts, showMessage } from "./ui.ts";
+import { find, icon, keys, onFocus, showFacts, showMessage } from "./ui.ts";
 import { createViewer, duration, number, plural, type Source } from "./viewer.ts";
 
 declare function acquireVsCodeApi(): { postMessage(message: FromTable): void };
 const vscode = acquireVsCodeApi();
 
-const UNDO_KEY = navigator.platform.startsWith("Mac") ? "⌘Z" : "Ctrl+Z";
-const REDO_KEY = navigator.platform.startsWith("Mac") ? "⇧⌘Z" : "Ctrl+Shift+Z";
+const UNDO_KEY = keys("⌘Z", "Ctrl+Z");
+const REDO_KEY = keys("⇧⌘Z", "Ctrl+Shift+Z");
 /** A button that is only an icon: its name shows on hover, with its keys. */
-const tool = (name: string, look: Parameters<typeof icon>[0], label: string, keys = ""): string =>
-  `<button type="button" class="${name} quiet square" aria-label="${label}" title="${label}${keys && ` (${keys})`}">${icon(look)}</button>`;
+const tool = (
+  name: string,
+  look: Parameters<typeof icon>[0],
+  label: string,
+  shortcut = "",
+): string =>
+  `<button type="button" class="${name} quiet square" aria-label="${label}" title="${label}${shortcut && ` (${shortcut})`}">${icon(look)}</button>`;
 
 document.body.innerHTML = `
 <header>
@@ -53,6 +59,7 @@ document.body.innerHTML = `
 <main></main>
 <footer>
   <span class="status" role="status"></span>
+  <button class="copy-as quiet" title="Copy the selected cells in another format (${keys("⇧⌘C", "Ctrl+Shift+C")})">${icon("copy")} Copy As…</button>
   <button class="more quiet" hidden>Load More</button>
   <button class="stop quiet" hidden>Cancel</button>
 </footer>
@@ -94,6 +101,10 @@ const viewer = createViewer(find("main"), {
   },
   onSelect: () => {
     showTools();
+    showStatus();
+  },
+  onRefuse: (reason) => {
+    vscode.postMessage({ type: "copyRefused", reason });
   },
   canEdit: (row) => canEdit(idOf(row)),
   onEdit: (row, column, value) => {
@@ -138,6 +149,8 @@ const ended: Record<TableView, { outcome: Outcome; elapsed: number }> = {
 let startedAt = 0;
 let matches: number[] | undefined;
 let editing: Editing = { insert: false, key: [], automatic: [] };
+/** What tells the rows apart, even when they cannot be edited. */
+let key: string[] = [];
 const edits = new Edits((index) => rows.get(index));
 /** Waiting for the review or for the end of the save. */
 let busy = false;
@@ -366,6 +379,8 @@ function showStatus(): void {
   showEmpty(empty());
   document.body.classList.toggle("working", loading);
   stop.hidden = !loading;
+  button("copy-as").hidden = view === "explore" || source.count === 0;
+  button("copy-as").disabled = !viewer.area();
   if (view === "explore") {
     more.hidden = true;
     const { known, columns } = dashboard;
@@ -377,7 +392,13 @@ function showStatus(): void {
   const loaded = `${plural(rows.count, "row")}${hasMore || loading ? " loaded" : ""}`;
   const found =
     matches && `${number.format(matches.length)} of ${number.format(rows.count)} loaded rows match`;
-  showFacts(status, found ?? loaded, loading ? "Loading…" : duration(ended[view].elapsed));
+  const selection = viewer.describe();
+  showFacts(
+    status,
+    found ?? loaded,
+    loading ? "Loading…" : duration(ended[view].elapsed),
+    ...(selection ? [selection] : []),
+  );
   more.hidden = !hasMore || loading;
 }
 
@@ -403,6 +424,23 @@ const source: Source = {
 function idOf(index: number): number {
   const loaded = index - edits.added;
   return loaded < 0 ? -1 - index : (matches?.[loaded] ?? loaded);
+}
+
+function copyAs(): void {
+  const at = key.map((name) => rows.columns.findIndex((column) => column.name === name));
+  vscode.postMessage(
+    copyRequest(source, viewer.area(), {
+      columns: at.flatMap((column) => rows.columns[column] ?? []),
+      get(index) {
+        const id = idOf(index);
+        // The table does not have the new rows, nor a key that waits to be saved.
+        if (id < 0 || at.some((column) => column < 0 || edits.isUpdated(id, column))) {
+          return undefined;
+        }
+        return at.map((column) => rows.get(id)[column] ?? null);
+      },
+    }),
+  );
 }
 
 function searchRows(): void {
@@ -436,17 +474,21 @@ function hasUnsaved(): boolean {
 function showTools(): void {
   const at = viewer.selected();
   const id = at && idOf(at.row);
-  const editable = id !== undefined && canEdit(id);
+  // These act on one row or one cell, and would seem to act on all that is selected.
+  const { top, bottom, left, right } = viewer.area() ?? { top: 0, bottom: 0, left: 0, right: 0 };
+  const oneRow = top === bottom;
+  const oneCell = oneRow && left === right;
+  const editable = id !== undefined && canEdit(id) && oneCell;
   const { count } = edits;
   find(".tools").inert = busy;
   button("add").disabled = !editing.insert;
-  button("copy").disabled = !editing.insert || id === undefined;
-  button("delete").disabled = id === undefined || (id >= 0 && editing.key.length === 0);
+  button("copy").disabled = !editing.insert || id === undefined || !oneRow;
+  button("delete").disabled = id === undefined || !oneRow || (id >= 0 && editing.key.length === 0);
   const deleted = id !== undefined && edits.mark(id) === "deleted";
   button("delete").title = button("delete").ariaLabel = deleted ? "Restore Row" : "Delete Row";
   button("delete").classList.toggle("on", deleted);
   button("set-null").disabled = !editable;
-  button("set-default").disabled = id === undefined || id >= 0;
+  button("set-default").disabled = id === undefined || id >= 0 || !oneCell;
   button("undo").disabled = !edits.canUndo;
   button("redo").disabled = !edits.canRedo;
   const pending = find(".pending");
@@ -508,13 +550,16 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
       return;
     case "editing":
       if (data.id === firstId) {
-        ({ editing } = data);
+        ({ editing, key } = data);
         find(".tools").hidden = !editing.insert && editing.key.length === 0;
         find(".note").textContent =
           editing.key.length === 0 ? "No primary key: rows can only be added." : "";
         showTools();
         showStatus();
       }
+      return;
+    case "copyAs":
+      copyAs();
       return;
   }
   if (data.id !== id) {
@@ -587,6 +632,7 @@ button("show-rows").addEventListener("click", () => {
 button("show-explore").addEventListener("click", () => {
   show("explore");
 });
+button("copy-as").addEventListener("click", copyAs);
 more.addEventListener("click", loadMore);
 stop.addEventListener("click", () => {
   vscode.postMessage({ type: "cancel" });
@@ -688,5 +734,8 @@ button("save").addEventListener("click", () => {
   button("save").disabled = true;
   button("back").disabled = true;
   vscode.postMessage({ type: "save" });
+});
+onFocus((focused) => {
+  vscode.postMessage({ type: "focus", focused });
 });
 vscode.postMessage({ type: "ready" });

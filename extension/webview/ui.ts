@@ -40,12 +40,29 @@ const ICONS = {
 export const icon = (name: keyof typeof ICONS): string =>
   `<span class="icon icon-${name}" aria-hidden="true">${ICONS[name]}</span>`;
 
+/** The keys of a shortcut, as this system writes them. */
+export const keys = (mac: string, others: string): string =>
+  navigator.platform.startsWith("Mac") ? mac : others;
+
 export function find<T extends HTMLElement>(selector: string): T {
   const element = document.querySelector<T>(selector);
   if (!element) {
     throw new Error(`no ${selector}`);
   }
   return element;
+}
+
+/** The keyboard came to this webview, or left it. */
+export function onFocus(tell: (focused: boolean) => void): void {
+  window.addEventListener("focus", () => {
+    tell(true);
+  });
+  window.addEventListener("blur", () => {
+    tell(false);
+  });
+  if (document.hasFocus()) {
+    tell(true);
+  }
 }
 
 /** Shows a message in `box`, or hides it when there is nothing to say. */

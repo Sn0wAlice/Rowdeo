@@ -61,3 +61,7 @@ export function openConnectionForm(
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+export function showError(error: unknown): void {
+  void vscode.window.showErrorMessage(`Rowdeo: ${errorMessage(error)}`);
+}

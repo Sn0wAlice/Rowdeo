@@ -1,12 +1,15 @@
-import type { Column } from "../src/messages.ts";
+import type { Column, CopyRefusal } from "../src/messages.ts";
+import { plainText } from "./copy.ts";
 import type { Value } from "./edits.ts";
 import { visibleRows } from "./rows.ts";
+import { areaOf, isIn, isOneCell, type Area, type Cell, type Selection } from "./selection.ts";
 import { find, icon } from "./ui.ts";
 
 const ROW_HEIGHT = 24;
 /** Of a character, and of the space around the text of a cell. */
 const CHAR = 7.3;
 const PADDING = 26;
+const MAC = navigator.platform.startsWith("Mac");
 /** Longer texts are cut in the cells; the side panel shows them whole. */
 const CELL_CHARS = 300;
 
@@ -28,6 +31,7 @@ interface Options {
   /** The last rows are on screen. */
   onEnd?: () => void;
   onSelect?: () => void;
+  onRefuse?: (reason: CopyRefusal) => void;
   canEdit?: (row: number) => boolean;
   onEdit?: (row: number, column: number, value: string) => void;
 }
@@ -41,7 +45,11 @@ export interface Viewer {
   replace(source: Source): void;
   /** Arrow next to the sorted column. */
   sorted(column: string | undefined, descending: boolean): void;
-  selected(): { row: number; column: number } | undefined;
+  /** The cell that the keyboard moves. */
+  selected(): Cell | undefined;
+  area(): Area | undefined;
+  /** Of more than one cell; otherwise empty. */
+  describe(): string;
   select(row: number, column: number): void;
 }
 
@@ -67,7 +75,8 @@ const text = (value: Value): string => value ?? (value === null ? "NULL" : "DEFA
 /** Fills `main` with a grid that only draws the visible rows, and a side panel for long values. */
 export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
   main.innerHTML = `
-  <div class="scroller" role="grid" aria-label="Results" aria-readonly="true" tabindex="0" hidden>
+  <div class="scroller" role="grid" aria-label="Results" aria-readonly="true" aria-multiselectable="true" tabindex="0"
+    data-vscode-context='{"webviewSection":"grid","preventDefaultContextMenuItems":true}' hidden>
     <div class="head" role="row"></div>
     <div class="space"><div class="rows" role="presentation"></div></div>
   </div>
@@ -86,12 +95,17 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
   let numeric: boolean[] = [];
   /** Of the row numbers. */
   let corner = 0;
-  let selected: { row: number; column: number } | undefined;
+  let selection: Selection | undefined;
+  /** What the pointer selects while its button is down. */
+  let dragging: "cells" | "rows" | undefined;
+
+  const area = (): Area | undefined =>
+    areaOf(selection, rows?.count ?? 0, rows?.columns.length ?? 0);
 
   /** Columns are sized after the first rows. */
   function show(source: Source | undefined): void {
     rows = source;
-    selected = undefined;
+    selection = undefined;
     aside.hidden = true;
     options.onSelect?.();
     scroller.hidden = !rows?.columns.length;
@@ -112,6 +126,7 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
     });
     corner = 0;
     head.append(cell("th corner", ""));
+    find(".head .corner").title = "Select all";
     columns.forEach(({ name, typeName }, column) => {
       const header = cell(numeric[column] ? "th number" : "th", "");
       const label = document.createElement(options.onSort ? "button" : "span");
@@ -122,6 +137,7 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
       }
       header.setAttribute("role", "columnheader");
       header.title = `${name} (${typeName})`;
+      header.dataset["column"] = String(column);
       const type = document.createElement("small");
       type.textContent = typeName;
       const arrow = document.createElement("span");
@@ -173,13 +189,24 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
       showWidths();
     }
     const lines: HTMLElement[] = [];
+    const chosen = area();
+    const several = chosen !== undefined && !isOneCell(chosen);
+    const focus = selection?.focus;
+    head.querySelectorAll<HTMLElement>("[data-column]").forEach((header) => {
+      const column = Number(header.dataset["column"]);
+      header.classList.toggle("chosen", several && isIn(chosen, chosen.top, column));
+    });
     for (let index = view.first; index < view.last; index++) {
       const line = cell(index % 2 ? "row odd" : "row", "");
       line.setAttribute("role", "row");
       line.setAttribute("aria-rowindex", String(index + 1));
       line.classList.add(...(rows.rowMark?.(index)?.split(" ") ?? []));
-      line.classList.toggle("current", selected?.row === index);
-      line.append(cell("corner", rows.label?.(index) ?? number.format(index + 1)));
+      line.classList.toggle("current", focus?.row === index);
+      const header = cell("corner", rows.label?.(index) ?? number.format(index + 1));
+      header.setAttribute("role", "rowheader");
+      header.dataset["row"] = String(index);
+      header.classList.toggle("chosen", several && isIn(chosen, index, chosen.left));
+      line.append(header);
       rows.get(index).forEach((value, column) => {
         const element = cell(value == null ? "null" : "", text(value).slice(0, CELL_CHARS));
         element.classList.add(...(rows?.cellMark?.(index, column)?.split(" ") ?? []));
@@ -187,9 +214,11 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
         element.setAttribute("role", "gridcell");
         element.dataset["row"] = String(index);
         element.dataset["column"] = String(column);
-        if (selected?.row === index && selected.column === column) {
+        const inside = isIn(chosen, index, column);
+        element.setAttribute("aria-selected", String(inside));
+        element.classList.toggle("in", inside && several);
+        if (focus?.row === index && focus.column === column) {
           element.id = "selected";
-          element.setAttribute("aria-selected", "true");
         }
         line.append(element);
       });
@@ -212,19 +241,27 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
     }
   }
 
-  function select(row: number, column: number): void {
+  /** `extend`: from the cell where the selection began. */
+  function select(row: number, column: number, extend = false, whole?: Selection["whole"]): void {
     if (!rows?.count) {
       return;
     }
     row = Math.max(0, Math.min(row, rows.count - 1));
     column = Math.max(0, Math.min(column, rows.columns.length - 1));
-    selected = { row, column };
+    const focus = { row, column };
+    const anchor = extend && selection ? selection.anchor : focus;
+    selection = { focus, anchor, ...(whole && { whole }) };
     scroller.setAttribute("aria-activedescendant", "selected");
 
     const viewHeight = scroller.clientHeight - head.offsetHeight;
     const view = visibleRows(rows.count, ROW_HEIGHT, scroller.scrollTop, viewHeight);
     const fitting = Math.floor(viewHeight / ROW_HEIGHT);
-    if (row < view.first || row >= view.first + fitting) {
+    // A side that is selected whole stays where it is on screen.
+    const [wholeRows, wholeColumns] = [
+      whole === "rows" || whole === "all",
+      whole === "columns" || whole === "all",
+    ];
+    if (!wholeColumns && (row < view.first || row >= view.first + fitting)) {
       const first = row < view.first ? row : row - fitting + 1;
       const scaled = view.height < rows.count * ROW_HEIGHT;
       scroller.scrollTop = scaled
@@ -233,9 +270,9 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
     }
     const left = widths.slice(0, column).reduce((sum, width) => sum + width, 0);
     const right = left + (widths[column] ?? 0) + corner;
-    if (left < scroller.scrollLeft) {
+    if (!wholeRows && left < scroller.scrollLeft) {
       scroller.scrollLeft = left;
-    } else if (right > scroller.scrollLeft + scroller.clientWidth) {
+    } else if (!wholeRows && right > scroller.scrollLeft + scroller.clientWidth) {
       scroller.scrollLeft = right - scroller.clientWidth;
     }
     if (!aside.hidden) {
@@ -246,16 +283,17 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
   }
 
   function selectedValue(): Value {
-    return selected && rows?.get(selected.row)[selected.column];
+    const focus = selection?.focus;
+    return focus && rows?.get(focus.row)[focus.column];
   }
 
   /** Edits the selected cell in place, or shows it when it cannot be. */
   function edit(): void {
-    if (!selected || !options.canEdit?.(selected.row)) {
+    if (!selection || !options.canEdit?.(selection.focus.row)) {
       showValue();
       return;
     }
-    const { row, column } = selected;
+    const { row, column } = selection.focus;
     const before = selectedValue();
     // Not an input: it would drop the line breaks.
     const editor = document.createElement("textarea");
@@ -309,10 +347,10 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
 
   function showValue(): void {
     const value = selectedValue();
-    if (!selected) {
+    if (!selection) {
       return;
     }
-    const { name = "", typeName = "" } = rows?.columns[selected.column] ?? {};
+    const { name = "", typeName = "" } = rows?.columns[selection.focus.column] ?? {};
     find("aside strong").textContent = name;
     find("aside small").textContent = typeName;
     const box = find(".value");
@@ -328,15 +366,68 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
   });
   scroller.addEventListener("scroll", draw);
   new ResizeObserver(draw).observe(scroller);
-  body.addEventListener("mousedown", (event) => {
+  /** Without a column on the number of a row. */
+  function cellAt(event: MouseEvent): { row: number; column: number | undefined } | undefined {
     const { row, column } = (event.target as HTMLElement).dataset;
-    if (row === undefined || column === undefined) {
+    return row === undefined
+      ? undefined
+      : { row: Number(row), column: column === undefined ? undefined : Number(column) };
+  }
+  /** On screen now. */
+  function firstRow(): number {
+    const viewHeight = scroller.clientHeight - head.offsetHeight;
+    return visibleRows(rows?.count ?? 0, ROW_HEIGHT, scroller.scrollTop, viewHeight).first;
+  }
+  head.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    const header = target.closest<HTMLElement>(".th");
+    // The name sorts, and the edge resizes.
+    if (!header || target.closest("button, i")) {
       return;
     }
-    select(Number(row), Number(column));
+    const { column } = header.dataset;
+    const extend = event.shiftKey && selection?.whole === "columns";
+    select(firstRow(), Number(column ?? 0), extend, column === undefined ? "all" : "columns");
+    scroller.focus();
+  });
+  body.addEventListener("mouseover", (event) => {
+    if (!(event.buttons & 1)) {
+      dragging = undefined;
+    }
+    const at = dragging && cellAt(event);
+    const focus = selection?.focus;
+    if (!at || !focus) {
+      return;
+    }
+    const column = dragging === "rows" ? focus.column : (at.column ?? 0);
+    if (at.row !== focus.row || column !== focus.column) {
+      select(at.row, column, true, dragging === "rows" ? "rows" : undefined);
+    }
+  });
+  body.addEventListener("mousedown", (event) => {
+    const at = cellAt(event);
+    if (!at) {
+      return;
+    }
+    const { row, column } = at;
+    const whole = column === undefined ? "rows" : undefined;
+    // The menu is for what is selected, or for what is under the pointer.
+    if (event.button !== 0 || (event.ctrlKey && MAC)) {
+      if (!isIn(area(), row, column ?? 0)) {
+        select(row, column ?? 0, false, whole);
+      }
+      return;
+    }
+    dragging = whole ?? "cells";
+    if (column === undefined) {
+      const extend = event.shiftKey && selection?.whole === "rows";
+      select(row, selection?.focus.column ?? 0, extend, whole);
+      return;
+    }
+    select(row, column, event.shiftKey);
     // Not `dblclick`: the first click draws the cells again, and the browser then sees two
     // clicks on different elements.
-    if (event.detail === 2) {
+    if (event.detail === 2 && !event.shiftKey) {
       // Or the focus would leave the editor at once.
       event.preventDefault();
       edit();
@@ -346,7 +437,8 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
     if (event.target !== scroller) {
       return; // A header button.
     }
-    const { row, column } = selected ?? { row: 0, column: 0 };
+    const { row, column } = selection?.focus ?? { row: 0, column: 0 };
+    const whole = selection?.whole;
     const page = Math.floor(scroller.clientHeight / ROW_HEIGHT) - 2;
     const last = (rows?.count ?? 1) - 1;
     const jump = event.metaKey || event.ctrlKey;
@@ -363,7 +455,13 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
     const move = moves[event.key];
     if (move) {
       event.preventDefault();
-      select(...move);
+      select(...move, event.shiftKey, event.shiftKey && whole !== "all" ? whole : undefined);
+    } else if (jump && event.key.toLowerCase() === "a") {
+      event.preventDefault();
+      select(firstRow(), column, false, "all");
+    } else if (event.key === " " && (event.shiftKey || event.ctrlKey)) {
+      event.preventDefault();
+      select(row, column, false, event.shiftKey ? "rows" : "columns");
     } else if (event.key === "Enter" || event.key === "F2") {
       event.preventDefault();
       edit();
@@ -371,18 +469,39 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
       event.preventDefault();
       showValue();
     } else if (event.key === "Escape") {
+      if (aside.hidden && selection) {
+        select(row, column);
+      }
       aside.hidden = true;
     }
   });
+  // VS Code gives the focus back to the page, not to what had it.
+  window.addEventListener("focus", () => {
+    if (document.activeElement === document.body) {
+      scroller.focus({ preventScroll: true });
+    }
+  });
+  // It also turns "select all" into a selection of the text around the grid.
+  document.addEventListener("selectionchange", () => {
+    if (document.activeElement === scroller) {
+      getSelection()?.removeAllRanges();
+    }
+  });
   document.addEventListener("copy", (event) => {
-    const value = selectedValue();
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
       return;
     }
     // Text selected by hand, in the side panel for instance, is copied as usual.
-    if (value !== undefined && getSelection()?.isCollapsed !== false) {
-      event.clipboardData?.setData("text/plain", value ?? "");
-      event.preventDefault();
+    const chosen = area();
+    if (!rows || !chosen || getSelection()?.isCollapsed === false) {
+      return;
+    }
+    event.preventDefault();
+    const copied = plainText(rows, chosen);
+    if (typeof copied === "string") {
+      options.onRefuse?.(copied);
+    } else {
+      event.clipboardData?.setData("text/plain", copied.text);
     }
   });
 
@@ -392,11 +511,23 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
       draw();
     },
     draw,
-    selected: () => (selected && selected.row < (rows?.count ?? 0) ? selected : undefined),
-    select,
+    selected: () =>
+      selection && selection.focus.row < (rows?.count ?? 0) ? selection.focus : undefined,
+    area,
+    describe() {
+      const chosen = area();
+      if (!chosen || isOneCell(chosen)) {
+        return "";
+      }
+      const { top, bottom, left, right } = chosen;
+      return `${plural(bottom - top + 1, "row")} × ${plural(right - left + 1, "column")} selected`;
+    },
+    select(row, column) {
+      select(row, column);
+    },
     replace(source) {
       rows = source;
-      selected = undefined;
+      selection = undefined;
       aside.hidden = true;
       options.onSelect?.();
       scroller.scrollTop = 0;

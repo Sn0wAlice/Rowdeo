@@ -9,6 +9,7 @@
 - [Explore a table](Explore-Tables)
 - [Edit rows](Edit-Rows)
 - [Run queries](Run-Queries)
+- [Copy rows](Copy-Rows)
 - [Shortcuts and settings](Shortcuts-and-Settings)
 
 **Databases**
