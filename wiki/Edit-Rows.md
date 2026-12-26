@@ -29,12 +29,13 @@ Changes wait in the tab, which gets a dot next to its name. While there are any,
 | MySQL, MariaDB, TiDB, SingleStore | yes | with a primary key | nothing is written, if the table [has transactions](MySQL#editing) |
 | Apache Doris | yes | on `UNIQUE KEY` tables | rows written before the failure stay |
 | SQLite, PocketBase, libSQL | yes | yes | nothing is written |
+| DuckDB | yes | yes | nothing is written |
 | ClickHouse | yes | no | rows written before the failure stay |
 | RisingWave, QuestDB, H2, StarRocks | no | no | |
 
 On the last line, the table tab only reads. [PostgreSQL's cousins](PostgreSQL-Family) and [MySQL's](MySQL#editing) have the reasons.
 
-Without a primary key, a row cannot be told from its duplicates, so Rowdeo does not offer to change it. SQLite [numbers its rows itself](SQLite#editing), so it does not need one. Views cannot be edited.
+Without a primary key, a row cannot be told from its duplicates, so Rowdeo does not offer to change it. SQLite and DuckDB [number their rows themselves](SQLite#editing), so they do not need one. Views cannot be edited.
 
 ## If the row changed meanwhile
 

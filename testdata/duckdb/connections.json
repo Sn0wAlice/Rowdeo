@@ -1,0 +1,8 @@
+[
+  { "driver": "duckdb", "name": "DuckDB", "file": "rowdeo.duckdb" },
+  { "driver": "csv", "name": "CSV", "file": "customers.csv" },
+  { "driver": "parquet", "name": "Parquet", "file": "orders.parquet" },
+  { "driver": "excel", "name": "Excel", "file": "shop.xlsx" },
+  { "driver": "avro", "name": "Avro", "file": "orders.avro" },
+  { "driver": "arrow", "name": "Arrow", "file": "orders.arrow" }
+]

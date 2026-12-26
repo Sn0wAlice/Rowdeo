@@ -33,6 +33,7 @@ Where there are no rows, the webviews show `webview/empty.ts`: a drawing from `s
   - At connection, the driver checks that the server holds: the user may have chosen the wrong product.
   - ClickHouse: `readonly = 1`. With 2, `INSERT INTO FUNCTION file(...)` goes through.
   - SQLite: the file is opened read-only, and `VACUUM INTO` is refused while it runs. libSQL cannot enforce it.
+  - DuckDB: the file is opened read-only, then external access, extensions and the settings themselves are locked. CSV and Parquet cannot enforce it: `COPY` may write over the file it may read. Rowdeo reads Excel, Avro and Arrow itself (`reader.rs`, `sheets.rs`), so DuckDB has no file at all and the same lock holds.
 - Write access is explicit, set per connection and visible in the interface.
 - Values are bound parameters; the driver escapes identifiers.
 - TLS is verified by default. No silent fallback to plaintext.

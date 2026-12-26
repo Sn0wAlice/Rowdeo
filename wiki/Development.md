@@ -11,6 +11,7 @@ docker compose -f testdata/mysql/compose.yml up -d --wait  # MySQL, MariaDB and 
 docker compose -f testdata/clickhouse/compose.yml up -d --wait
 docker compose -f testdata/sqlite/compose.yml up -d --wait # libSQL and PocketBase
 cargo run -p rowdeo-sqlite --example testdata              # the SQLite file
+cargo run -p rowdeo-duckdb --example testdata              # the DuckDB, CSV, Parquet, Excel, Avro and Arrow files
 cd extension
 npm ci
 npm run build:dev             # Rust binary, webviews and extension

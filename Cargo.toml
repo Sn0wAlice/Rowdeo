@@ -30,5 +30,10 @@ tokio-util = "0.7.20"
 lto = true
 strip = true
 
+# Without this, the tests of DuckDB take ten times longer.
+[profile.dev.package.libduckdb-sys]
+opt-level = 1
+debug = false
+
 [workspace.lints.rust]
 unsafe_code = "forbid"

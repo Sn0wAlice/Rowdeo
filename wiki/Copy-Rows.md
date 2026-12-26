@@ -40,7 +40,7 @@ A CSV is copied as it is, so that nothing changes behind your back. If it holds 
 ### SQL
 
 - **The rows of a query have no table**: a query can join several, or none. `INSERT` then says `table_name`, for you to replace. Copy from a table tab to get the real name.
-- **`UPDATE` is there only in a table tab**, when the table has a primary key and you selected something else than the key. SQLite tables without one use their `rowid`. ClickHouse has no key that tells a row from all others, so it never offers `UPDATE`.
+- **`UPDATE` is there only in a table tab**, when the table has a primary key and you selected something else than the key. SQLite and DuckDB tables without one use their `rowid`. ClickHouse has no key that tells a row from all others, so it never offers `UPDATE`.
 - **Columns the server computes are left out** of `INSERT` and `UPDATE`, since nobody can write them.
 - **`IN` never finds `NULL`**, so the list leaves it out and Rowdeo tells you. Add `OR … IS NULL` to your condition. On MySQL, a `FLOAT` rarely equals what is displayed: use a range instead.
 - **Rowdeo refuses to copy a value as SQL** when the grid cannot show all of it, such as bytes that are not text. The message names the column.

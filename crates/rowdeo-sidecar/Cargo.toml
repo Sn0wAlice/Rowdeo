@@ -9,6 +9,7 @@ publish.workspace = true
 futures-util.workspace = true
 rowdeo-clickhouse = { path = "../rowdeo-clickhouse" }
 rowdeo-core.workspace = true
+rowdeo-duckdb = { path = "../rowdeo-duckdb" }
 rowdeo-mysql = { path = "../rowdeo-mysql" }
 rowdeo-postgres = { path = "../rowdeo-postgres" }
 rowdeo-sqlite = { path = "../rowdeo-sqlite" }
