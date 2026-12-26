@@ -821,3 +821,46 @@ async fn copies_every_type_as_sql() {
     let drop = r#"DROP TABLE "copied types", "copied from", "copied to""#;
     run(&mut execution, drop).await.unwrap();
 }
+
+#[tokio::test]
+async fn follows_relations() {
+    let parent = ["rowdeo", "public"];
+    let create = str::to_owned;
+    rowdeo_testkit::check_relations(&PostgresDriver, "postgres", config(false), &parent, create)
+        .await;
+}
+
+/// A key between schemas is seen from both, and a partition does not repeat those of its parent.
+#[tokio::test]
+async fn follows_relations_out_of_the_schema() {
+    let session = connect(false).await;
+    let mut execution = session.open().await.unwrap();
+    let drop = "DROP TABLE IF EXISTS public.nav_visits";
+    for sql in [
+        drop,
+        "CREATE TABLE public.nav_visits (day int, visitor bigint REFERENCES shop.customers)
+            PARTITION BY RANGE (day)",
+        "CREATE TABLE public.nav_visits_1 PARTITION OF public.nav_visits FOR VALUES FROM (0) TO (9)",
+    ] {
+        run(&mut execution, sql).await.unwrap();
+    }
+    let path = |schema: &str, table: &str| ["rowdeo", schema, table].map(str::to_owned);
+    let visits = session.relations(&path("public", "nav_visits")).await;
+    let customers = session.relations(&path("shop", "customers")).await;
+    run(&mut execution, drop).await.unwrap();
+    let [out] = &visits.unwrap()[..] else {
+        panic!("one key was declared");
+    };
+    assert_eq!(out.path, path("shop", "customers"));
+    assert_eq!((&*out.columns[0], &*out.others[0]), ("visitor", "id"));
+    let customers = customers.unwrap();
+    let from: Vec<_> = customers
+        .iter()
+        .map(|relation| &*relation.path[2])
+        .collect();
+    assert_eq!(from, ["nav_visits", "orders"]);
+    assert!(customers.iter().all(|r| r.incoming && !r.guessed));
+    // A view declares nothing, and nothing refers to it.
+    let view = session.relations(&path("shop", "customer_totals")).await;
+    assert!(view.unwrap().iter().all(|r| r.guessed && !r.incoming));
+}

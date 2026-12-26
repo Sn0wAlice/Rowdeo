@@ -54,6 +54,13 @@ async fn contract(product: &str, config: &ConnectConfig, slow: &str) {
     .await;
 }
 
+/// Links between tables, declared or guessed.
+async fn relations(product: &str, config: ConnectConfig, create: impl Fn(&str) -> String) {
+    let database = config.database.clone().unwrap();
+    let parent = [&*database, "public"];
+    rowdeo_testkit::check_relations(&PostgresDriver, product, config, &parent, create).await;
+}
+
 /// Read alike by all.
 const VALUES: &[(&str, Option<&str>)] = &[
     ("NULL", None),
@@ -640,4 +647,51 @@ async fn h2() {
     let error = run(&mut execution, "SELECT nope").await.unwrap_err();
     assert!(!error.to_string().contains("org.h2"), "{error}");
     is_not_postgres(&config).await;
+}
+
+macro_rules! relations {
+    ($($name:ident: $product:literal, $port:literal, $user:literal, $database:literal;)*) => {
+        $(#[tokio::test]
+        #[ignore = "needs its server"]
+        async fn $name() {
+            relations($product, config($port, $user, $database), str::to_owned).await;
+        })*
+    };
+}
+
+relations! {
+    timescaledb_relations: "timescaledb", 55401, "rowdeo", "rowdeo";
+    cockroachdb_relations: "cockroachdb", 55402, "rowdeo", "rowdeo";
+    yugabytedb_relations: "yugabytedb", 55403, "rowdeo", "rowdeo";
+    greenplum_relations: "greenplum", 55404, "gpadmin", "rowdeo";
+    h2_relations: "h2", 55407, "rowdeo", "rowdeo";
+}
+
+/// What is written shows once flushed.
+#[tokio::test]
+#[ignore = "needs `up -d --wait risingwave`"]
+async fn risingwave_relations() {
+    let adapt = |sql: &str| {
+        let sql = sql.replace("(20)", "").replace(" NULL,", ",");
+        match sql.starts_with("INSERT") {
+            true => format!("{sql}; FLUSH"),
+            false => sql.replace(" NOT,", " NOT NULL,"),
+        }
+    };
+    relations("risingwave", config(55405, "rowdeo", "dev"), adapt).await;
+}
+
+/// Neither keys nor NOT NULL there, and only what reads can name the schema of a table.
+#[tokio::test]
+#[ignore = "needs `up -d --wait questdb`"]
+async fn questdb_relations() {
+    let adapt = |sql: &str| {
+        let sql = sql.replace(r#""public"."#, "");
+        let Some((columns, _)) = sql.split_once(", PRIMARY KEY") else {
+            return sql;
+        };
+        let columns = columns.replace(" NOT NULL", "").replace(" NULL", "");
+        format!("{})", columns.replace("(20)", ""))
+    };
+    relations("questdb", config(55406, "rowdeo", "qdb"), adapt).await;
 }

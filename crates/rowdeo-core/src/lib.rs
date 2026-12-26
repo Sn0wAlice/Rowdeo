@@ -3,6 +3,7 @@
 mod edit;
 pub mod explore;
 mod product;
+pub mod relations;
 pub mod script;
 mod split;
 mod table;
@@ -14,6 +15,7 @@ pub use async_trait::async_trait;
 pub use edit::{Applied, Change, Editing, Values, value_of};
 pub use explore::{Exploration, ExploreQuery};
 pub use product::{Address, Capabilities, Product};
+pub use relations::Relation;
 pub use script::{Kind, Target};
 use serde::{Deserialize, Serialize};
 pub use split::{Dialect, split_statements};
@@ -234,6 +236,11 @@ pub trait Session: Send + Sync {
         Err(Error::Unsupported(
             "this database cannot be explored".into(),
         ))
+    }
+    /// The links of the table at `path` with others: its foreign keys, those that refer to it, and
+    /// what the names suggest where nothing is declared.
+    async fn relations(&self, _path: &[String]) -> Result<Vec<Relation>> {
+        Ok(vec![])
     }
     /// How to write the rows of the table at `path` as SQL text.
     async fn target(&self, path: &[String]) -> Result<Target>;

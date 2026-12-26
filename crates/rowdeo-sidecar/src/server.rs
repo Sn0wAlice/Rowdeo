@@ -14,7 +14,7 @@ use std::{
 use futures_util::{FutureExt, future::BoxFuture, future::join_all};
 use rowdeo_core::{
     Canceller, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, ExploreQuery,
-    Session, TableQuery, Target,
+    Session, TableQuery, Target, relations,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -219,6 +219,15 @@ struct ChangeParams {
     changes: Vec<Change>,
 }
 
+/// The names of the columns are those of the other table, and the types those of the values.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RelatedParams {
+    session_id: String,
+    columns: Vec<Column>,
+    row: Vec<Cell>,
+}
+
 /// Rows that the extension already holds, for the clipboard. Needs no connection.
 #[derive(Deserialize)]
 struct FormatParams {
@@ -258,6 +267,8 @@ impl Server {
             "editing" => rpc::params(params).and_then(|p| self.editing(p)),
             "preview" => rpc::params(params).and_then(|p| self.preview(p)),
             "apply" => rpc::params(params).and_then(|p| self.apply(p)),
+            "relations" => rpc::params(params).and_then(|p| self.relations(p)),
+            "related" => rpc::params(params).and_then(|p| self.related(&p)),
             "target" => rpc::params(params).and_then(|p| self.target(p)),
             "format" => rpc::params(params).map(|p| server.format(p).boxed()),
             "fetch" => rpc::params(params).and_then(|p| server.fetch(p)),
@@ -351,6 +362,21 @@ impl Server {
     fn target(&self, params: IntrospectParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
         let session = self.session(&params.session_id)?.session;
         Ok(async move { Ok(json!(session.target(&params.path).await?)) }.boxed())
+    }
+
+    fn relations(&self, params: IntrospectParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let session = self.session(&params.session_id)?.session;
+        Ok(
+            async move { Ok(json!({ "relations": session.relations(&params.path).await? })) }
+                .boxed(),
+        )
+    }
+
+    /// The condition that finds the rows of the other table.
+    fn related(&self, params: &RelatedParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let driver = self.session(&params.session_id)?.driver;
+        let filter = relations::condition(driver.as_ref(), &params.columns, &params.row)?;
+        Ok(async move { Ok(json!({ "filter": filter })) }.boxed())
     }
 
     async fn format(self: Arc<Self>, params: FormatParams) -> Reply {
@@ -595,7 +621,7 @@ mod tests {
 
     use rowdeo_core::{
         Address, Applied, Batch, Capabilities, Dialect, Editing, Exploration, Kind, Node, NodeKind,
-        Product, Result, async_trait,
+        Product, Relation, Result, async_trait,
         explore::{Explored, Measure, Scope},
         split_statements,
     };
@@ -680,6 +706,15 @@ mod tests {
                 statements: vec!["rows 1".into(), "hang".into()],
             };
             Ok((self.open().await?, exploration))
+        }
+        async fn relations(&self, path: &[String]) -> Result<Vec<Relation>> {
+            Ok(vec![Relation {
+                path: path.to_vec(),
+                incoming: true,
+                guessed: true,
+                columns: vec!["id".into()],
+                others: vec!["a_id".into()],
+            }])
         }
         async fn target(&self, path: &[String]) -> Result<Target> {
             Ok(Target {
@@ -941,6 +976,29 @@ mod tests {
         assert!(reply["text"].to_string().contains("table_name"));
         params["rows"] = json!([["1"]]);
         assert_eq!(client.error_kind("format", params).await, "badRows");
+    }
+
+    #[tokio::test]
+    async fn finds_the_rows_of_another_table() {
+        let mut client = Client::connected().await;
+        let table = json!({ "sessionId": "1", "path": ["a", "b"] });
+        let expected = json!({ "relations": [{
+            "path": ["a", "b"], "incoming": true, "guessed": true,
+            "columns": ["id"], "others": ["a_id"],
+        }] });
+        assert_eq!(client.ok("relations", table).await, expected);
+        let column = |name: &str| json!({ "name": name, "typeName": "int" });
+        let columns = [column("a"), column("b\"")];
+        let mut params = json!({ "sessionId": "1", "columns": columns, "row": ["1", "2"] });
+        assert_eq!(
+            client.ok("related", params.clone()).await,
+            json!({ "filter": r#""a" = 1 AND "b""" = 2"# })
+        );
+        for row in [json!(["1", null]), json!(["1"])] {
+            params["row"] = row;
+            let refused = client.error_kind("related", params.clone()).await;
+            assert_eq!(refused, "unsupported");
+        }
     }
 
     #[tokio::test]

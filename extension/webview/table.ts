@@ -1,4 +1,12 @@
-import type { Editing, FromTable, TableRequest, TableView, ToTable } from "../src/messages.ts";
+import type {
+  Editing,
+  FromTable,
+  Relation,
+  TableRequest,
+  TableView,
+  ToTable,
+} from "../src/messages.ts";
+import { hint, invitation, leading } from "../src/relations.ts";
 import { copyRequest } from "./copy.ts";
 import { Edits, type Value } from "./edits.ts";
 import { createEmpty, type Empty } from "./empty.ts";
@@ -60,6 +68,7 @@ document.body.innerHTML = `
 <footer>
   <span class="status" role="status"></span>
   <button class="copy-as quiet" title="Copy the selected cells in another format (${keys("⇧⌘C", "Ctrl+Shift+C")})">${icon("copy")} Copy As…</button>
+  <button class="related quiet" title="See the rows of other tables that go with this one (F12)" hidden>${icon("references")} Related Rows…</button>
   <button class="more quiet" hidden>Load More</button>
   <button class="stop quiet" hidden>Cancel</button>
 </footer>
@@ -102,6 +111,9 @@ const viewer = createViewer(find("main"), {
   onSelect: () => {
     showTools();
     showStatus();
+  },
+  onFollow: (row, column) => {
+    follow(row, rows.columns[column]?.name ?? null);
   },
   onRefuse: (reason) => {
     vscode.postMessage({ type: "copyRefused", reason });
@@ -151,6 +163,9 @@ let matches: number[] | undefined;
 let editing: Editing = { insert: false, key: [], automatic: [] };
 /** What tells the rows apart, even when they cannot be edited. */
 let key: string[] = [];
+/** The links with other tables, and the path of this one. */
+let relations: Relation[] = [];
+let path: string[] = [];
 const edits = new Edits((index) => rows.get(index));
 /** Waiting for the review or for the end of the save. */
 let busy = false;
@@ -381,6 +396,8 @@ function showStatus(): void {
   stop.hidden = !loading;
   button("copy-as").hidden = view === "explore" || source.count === 0;
   button("copy-as").disabled = !viewer.area();
+  button("related").hidden = view === "explore" || source.count === 0 || relations.length === 0;
+  button("related").disabled = related() === undefined;
   if (view === "explore") {
     more.hidden = true;
     const { known, columns } = dashboard;
@@ -418,6 +435,12 @@ const source: Source = {
   label: (index) => (idOf(index) < 0 ? "new" : number.format(idOf(index) + 1)),
   rowMark: (index) => edits.mark(idOf(index)),
   cellMark: (index, column) => (edits.isUpdated(idOf(index), column) ? "updated" : undefined),
+  link: (index, column) => {
+    const links = linksOf(index, rows.columns[column]?.name ?? null);
+    return links.length > 0
+      ? { text: invitation(links, path), guessed: links.every(({ guessed }) => guessed) }
+      : undefined;
+  },
 };
 
 /** The row of `edits` on a line of the grid. */
@@ -425,6 +448,33 @@ function idOf(index: number): number {
   const loaded = index - edits.added;
   return loaded < 0 ? -1 - index : (matches?.[loaded] ?? loaded);
 }
+
+/** Values of a row as it is on screen. What only the server knows leads nowhere, like NULL. */
+const valuesOf = (index: number): (string | null)[] =>
+  source.get(index).map((value) => value ?? null);
+
+const linksOf = (index: number, column: string | null): Relation[] =>
+  relations.length > 0 ? leading(relations, rows.columns, valuesOf(index), column) : [];
+
+function follow(index: number, column: string | null): void {
+  vscode.postMessage({ type: "follow", columns: rows.columns, row: valuesOf(index), column });
+}
+
+/** The selected row, if it is the only one and leads somewhere. */
+function related(): number | undefined {
+  const area = viewer.area();
+  const alone = area && area.top === area.bottom;
+  return alone && linksOf(area.top, null).length > 0 ? area.top : undefined;
+}
+
+const showLinks = (): void => {
+  viewer.linked((column) => {
+    const links = relations.filter(({ columns }) => columns.includes(column));
+    return links.length > 0
+      ? { text: hint(links, path), guessed: links.every(({ guessed }) => guessed) }
+      : undefined;
+  });
+};
 
 function copyAs(): void {
   const at = key.map((name) => rows.columns.findIndex((column) => column.name === name));
@@ -528,6 +578,15 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
   switch (data.type) {
     case "open":
       find(".views").hidden = !data.canExplore;
+      if (data.filter !== null) {
+        if (hasUnsaved()) {
+          return;
+        }
+        filter.value = applied = data.filter;
+        search.value = "";
+        showFilter();
+        stale.add("rows").add("explore");
+      }
       show(data.canExplore ? data.view : "rows");
       return;
     case "review":
@@ -557,6 +616,12 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
         showTools();
         showStatus();
       }
+      return;
+    case "relations":
+      ({ relations, path } = data);
+      showLinks();
+      showStatus();
+      viewer.draw();
       return;
     case "copyAs":
       copyAs();
@@ -595,6 +660,11 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
         viewer.show(source);
       }
       viewer.sorted(sort?.column, sort?.descending ?? false);
+      showLinks();
+      // Hidden until now, the grid could not have the keyboard.
+      if (document.hasFocus() && document.activeElement === document.body) {
+        find(".scroller").focus();
+      }
     } else {
       rows.add(data.rows, data.count);
       searchRows();
@@ -633,6 +703,12 @@ button("show-explore").addEventListener("click", () => {
   show("explore");
 });
 button("copy-as").addEventListener("click", copyAs);
+button("related").addEventListener("click", () => {
+  const row = related();
+  if (row !== undefined) {
+    follow(row, null);
+  }
+});
 more.addEventListener("click", loadMore);
 stop.addEventListener("click", () => {
   vscode.postMessage({ type: "cancel" });
@@ -698,6 +774,12 @@ for (const [name, action] of [
 }
 document.addEventListener("keydown", (event) => {
   const typing = event.target instanceof HTMLInputElement;
+  const at = viewer.selected();
+  if (event.key === "F12" && !typing && view === "rows" && at && related() !== undefined) {
+    event.preventDefault();
+    const column = rows.columns[at.column]?.name ?? null;
+    follow(at.row, linksOf(at.row, column).length > 0 ? column : null);
+  }
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z" && !typing && !busy) {
     event.preventDefault();
     // A disabled button does nothing.

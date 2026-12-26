@@ -24,6 +24,7 @@ Change them in the Keyboard Shortcuts of VS Code: the command that runs is `rowd
 | `Cmd+Shift+C`, `Ctrl+Shift+C` | [Copy it as](Copy-Rows) CSV, JSON, SQL… |
 | `Space` | Show the whole value on the side |
 | `Escape` | Close the side panel, or go back to one cell |
+| `F12` | In a table tab, go to the [related rows](Follow-Relations) |
 | `Enter`, `F2` | Edit the cell, or show its value when it cannot be edited |
 
 While editing a cell:

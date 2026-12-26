@@ -18,6 +18,8 @@ Edits in the table tab wait in the webview (`webview/edits.ts`) until the user h
 
 The Explore view of the table tab (`webview/explore.ts`) draws what `explore` returns: the driver writes one statement per column, `rowdeo-core/src/explore.rs` says what they return, and they run like any query. `Scope` says which rows were read, and the page always shows it. `webview/stats.ts` turns the answers into words, and is tested alone.
 
+Links between tables come from `Session::relations` (`rowdeo-core/src/relations.rs`): declared keys, then guesses from the names, always shown as guesses. `src/follow.ts` offers them, and the driver writes the filter that the related tab opens with.
+
 `src/complete.ts` decides what the SQL editor suggests, and is tested alone; `completion.ts` feeds it with `introspect`. What depends on the database comes from its driver: `Driver::syntax` (quotes, case), `Session::location` (where a table named alone is looked for), and enum values in the type of the column.
 
 `webview/viewer.ts` is the grid of results and tables. `webview/selection.ts` says which cells are selected, and `src/copy.ts` copies them: the sidecar writes every format (`format.rs`), and the driver every value and name in SQL (`rowdeo-core/src/script.rs`). That SQL is text for the user; what Rowdeo runs has bound values. VS Code does not say which webview has the keyboard, so grids tell it (`rowdeo.gridFocus`).

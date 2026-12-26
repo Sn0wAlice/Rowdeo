@@ -1,6 +1,9 @@
 //! What is in the database: tables and views at the root of the tree, then columns.
 
-use rowdeo_core::{Editing, Error, Node, NodeKind, Result};
+use rowdeo_core::{
+    Editing, Error, Node, NodeKind, Relation, Result,
+    relations::{self, ForeignKey, Identifier},
+};
 use rusqlite::types::Value;
 
 use crate::{Connection, quote, value, value::Affinity};
@@ -62,7 +65,7 @@ fn text(value: &Value) -> String {
 }
 
 /// The tables SQLite keeps for itself are left out, and those behind a virtual table.
-pub async fn relations(connection: &mut dyn Connection) -> Result<Vec<Node>> {
+pub async fn tables(connection: &mut dyn Connection) -> Result<Vec<Node>> {
     let sql = r"SELECT name, type FROM pragma_table_list
         WHERE schema = 'main' AND type <> 'shadow' AND name NOT LIKE 'sqlite\_%' ESCAPE '\'
         ORDER BY name";
@@ -176,4 +179,51 @@ pub async fn table(connection: &mut dyn Connection, relation: &str) -> Result<Ta
         accepts_rows: is_table,
         automatic,
     })
+}
+
+/// The links of a table.
+pub async fn relations(connection: &mut dyn Connection, table: &str) -> Result<Vec<Relation>> {
+    // A key may name a table that is not there, leave out the columns when they are the primary
+    // key, and write the names in another case than the table.
+    let sql = r#"SELECT f.id, s.name, f."from", t.name, c.name
+        FROM pragma_table_list s
+        JOIN pragma_foreign_key_list(s.name) f
+        JOIN pragma_table_list t ON t.schema = 'main' AND t.name = f."table" COLLATE NOCASE
+        LEFT JOIN pragma_table_xinfo(t.name) c ON CASE WHEN f."to" IS NULL
+            THEN c.pk = f.seq + 1 ELSE c.name = f."to" COLLATE NOCASE END
+        WHERE s.schema = 'main' AND s.type = 'table'
+        ORDER BY s.name, f.id, f.seq"#;
+    let rows = connection.query(sql, vec![]).await?;
+    let mut keys = relations::foreign_keys(rows.iter().map(|row| {
+        let key = ForeignKey {
+            from: vec![text(&row[1])],
+            columns: vec![text(&row[2])],
+            to: vec![text(&row[3])],
+            others: vec![text(&row[4])],
+        };
+        (text(&row[0]), key)
+    }));
+    // SQLite accepts a key to columns that do not exist.
+    keys.retain(|key| key.others.iter().all(|column| !column.is_empty()));
+
+    let sql = r"SELECT t.name, c.name, c.type
+        FROM pragma_table_list t JOIN pragma_table_xinfo(t.name) c
+        WHERE t.schema = 'main' AND (t.type = 'table' OR t.name = ?1)
+            AND t.name NOT LIKE 'sqlite\_%' ESCAPE '\'
+            AND c.hidden <> 1 AND lower(c.name) LIKE '%id'
+        ORDER BY t.name, c.cid";
+    let rows = connection
+        .query(sql, vec![Value::Text(table.into())])
+        .await?;
+    let identifiers = rows.iter().map(|row| Identifier {
+        table: text(&row[0]),
+        column: text(&row[1]),
+        type_name: text(&row[2]),
+    });
+    let identifiers: Vec<_> = identifiers.collect();
+    Ok(relations::relations(
+        &[table.to_owned()],
+        &keys,
+        &identifiers,
+    ))
 }

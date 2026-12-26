@@ -37,6 +37,11 @@ b {
 .icon svg {
   display: block;
 }
+/* Drawn for 24 pixels, unlike the others. */
+.icon-references svg {
+  width: 16px;
+  height: 16px;
+}
 .icon-busy {
   animation: spin 1.5s steps(30) infinite;
 }

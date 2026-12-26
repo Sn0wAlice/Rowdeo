@@ -276,3 +276,10 @@ async fn explores_a_million_rows() {
         assert_eq!(part(parts, "distinct")[0][2].as_deref(), Some("1000000"));
     }
 }
+
+#[tokio::test]
+async fn follows_relations() {
+    let _writing = WRITING.lock().await;
+    let create = str::to_owned;
+    rowdeo_testkit::check_relations(&SqliteDriver, "libsql", config(), &[], create).await;
+}

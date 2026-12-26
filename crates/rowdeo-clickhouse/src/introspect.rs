@@ -1,7 +1,11 @@
 use std::collections::HashMap;
 
 use nativeclick::{Client, QueryOptions, Value};
-use rowdeo_core::{Node, NodeKind, Result, size_text};
+use rowdeo_core::{
+    Node, NodeKind, Relation, Result,
+    relations::{self, Identifier},
+    size_text,
+};
 
 use crate::read;
 
@@ -99,6 +103,32 @@ pub async fn readable_columns(
         WHERE database = {database:String} AND table = {table:String}
             AND default_kind != 'EPHEMERAL' ORDER BY position";
     text_pairs(&client.with_options(options), sql).await
+}
+
+/// There are no foreign keys: only names can suggest a link.
+pub async fn relations(client: &Client, path: &[String]) -> Result<Vec<Relation>> {
+    let (database, table) = crate::table_path(path)?;
+    let options = QueryOptions::new()
+        .param_string("database", database)
+        .param_string("table", table);
+    let sql = r"SELECT table, concat(name, '\0', type) FROM system.columns
+        WHERE database = {database:String} AND lower(name) LIKE '%id'
+            AND default_kind != 'EPHEMERAL'
+            AND (table = {table:String} OR table IN (SELECT name FROM system.tables
+                WHERE database = {database:String} AND engine NOT LIKE '%View'
+                    AND NOT is_temporary AND NOT startsWith(name, '.inner')))
+        ORDER BY table, position";
+    let found = text_pairs(&client.with_options(options), sql).await?;
+    let identifiers = found.into_iter().filter_map(|(table, column)| {
+        let (column, type_name) = column.split_once('\0')?;
+        Some(Identifier {
+            table,
+            column: column.into(),
+            type_name: type_name.into(),
+        })
+    });
+    let identifiers: Vec<_> = identifiers.collect();
+    Ok(relations::relations(path, &[], &identifiers))
 }
 
 /// What the server knows of a table without reading it.

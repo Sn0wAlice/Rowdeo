@@ -181,6 +181,12 @@ pub struct Flavor {
     pub literal: fn(&str) -> String,
     /// Writes the SQL that measures a column.
     pub statement: fn(&Flavor, &Column, &str, &str) -> String,
+    /// Reads the foreign keys of a schema, and those that refer to it: `introspect::relations` says
+    /// what it returns. `None` when there are none to declare.
+    pub foreign_keys: Option<&'static str>,
+    /// Reads the table, the name and the type of the columns of a schema whose name ends with `id`:
+    /// those of its tables, and of the given one if it is a view.
+    pub identifiers: &'static str,
     /// Has `corr`.
     pub correlates: bool,
     /// Reads the names of the columns whose order costs nothing, for Explore to read the first
@@ -270,6 +276,29 @@ pub const PRIMARY_KEY: &str = "SELECT a.attname::text
     WHERE i.indisprimary AND n.nspname = $1 AND c.relname = $2
     ORDER BY k.position";
 
+/// Those of the partitions are left out: they repeat those of their parent.
+macro_rules! foreign_keys {
+    ($system:literal) => {
+        concat!(
+            "SELECT k.conname::text, n.nspname::text, c.relname::text, a.attname::text,
+                fn.nspname::text, f.relname::text, fa.attname::text
+            FROM pg_catalog.pg_constraint k
+            JOIN pg_catalog.pg_class c ON c.oid = k.conrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_catalog.pg_class f ON f.oid = k.confrelid
+            JOIN pg_catalog.pg_namespace fn ON fn.oid = f.relnamespace
+            CROSS JOIN unnest(k.conkey::int2[], k.confkey::int2[])
+                WITH ORDINALITY p (attnum, other, position)
+            JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = p.attnum
+            JOIN pg_catalog.pg_attribute fa ON fa.attrelid = f.oid AND fa.attnum = p.other
+            WHERE k.contype = 'f' AND (n.nspname = $1 OR fn.nspname = $1)
+                AND c.relispartition IS NOT TRUE AND f.relispartition IS NOT TRUE",
+            $system,
+            " ORDER BY n.nspname, c.relname, k.conname, p.position"
+        )
+    };
+}
+
 const POSTGRES: Flavor = Flavor {
     version: "SELECT current_setting('server_version')",
     // `default_transaction_read_only` alone can be turned off by a simple SET. A read-only
@@ -312,6 +341,16 @@ const POSTGRES: Flavor = Flavor {
     highest: None,
     literal: |sql| format!("quote_literal({sql})"),
     statement: explore::statement,
+    foreign_keys: Some(foreign_keys!("")),
+    identifiers: "SELECT c.relname::text, a.attname::text,
+            pg_catalog.format_type(a.atttypid, a.atttypmod)
+        FROM pg_catalog.pg_attribute a
+        JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = $1 AND (c.relkind IN ('r', 'p', 'f') OR c.relname = $2)
+            AND c.relispartition IS NOT TRUE AND a.attnum > 0 AND NOT a.attisdropped
+            AND lower(a.attname::text) LIKE '%id'
+        ORDER BY c.relname, a.attnum",
     correlates: true,
     types: Some(|_| {
         "SELECT a.attname::text, COALESCE(b.typname, t.typname)::text, t.typcategory::text
@@ -333,6 +372,10 @@ const TIMESCALEDB: Flavor = Flavor {
         ) || 'PostgreSQL ' || current_setting('server_version')",
     // Those of the extension, with the chunks of the hypertables.
     schemas: schemas!("|_?timescaledb_"),
+    // The chunks repeat those of their hypertable.
+    foreign_keys: Some(foreign_keys!(
+        " AND n.nspname <> '_timescaledb_internal' AND fn.nspname <> '_timescaledb_internal'"
+    )),
     // A compressed chunk says that it is empty, and TABLESAMPLE returns all of its rows. The views
     // of the extension are only there when it is, hence a query inside of the query.
     size: Some(size!(
@@ -424,6 +467,7 @@ const RISINGWAVE: Flavor = Flavor {
     first: Some(ROW_ID),
     // Its `numeric` has 28 digits: enough for any bigint, and for the sum of many.
     highest: Some("1e19"),
+    foreign_keys: None,
     correlates: false,
     types: None,
     ..POSTGRES
@@ -453,6 +497,10 @@ const QUESTDB: Flavor = Flavor {
         )
     }),
     statement: |_, column, from, narrow| questdb::statement(column, from, narrow),
+    foreign_keys: None,
+    identifiers: "SELECT table_name, column_name, data_type FROM information_schema.columns
+        WHERE table_schema = $1 AND $2 <> '' AND lower(column_name) LIKE '%id'
+        ORDER BY table_name, ordinal_position",
     ..POSTGRES
 };
 
@@ -485,6 +533,25 @@ const H2: Flavor = Flavor {
     exact: "decfloat(40)",
     // A backslash is an ordinary character there.
     literal: |sql| format!("'''' || replace({sql}, '''', '''''') || ''''"),
+    foreign_keys: Some(
+        "SELECT k.constraint_name, k.table_schema, k.table_name, k.column_name,
+            u.table_schema, u.table_name, u.column_name
+        FROM information_schema.referential_constraints r
+        JOIN information_schema.key_column_usage k
+            ON k.constraint_schema = r.constraint_schema AND k.constraint_name = r.constraint_name
+        JOIN information_schema.key_column_usage u
+            ON u.constraint_schema = r.unique_constraint_schema
+            AND u.constraint_name = r.unique_constraint_name
+            AND u.ordinal_position = k.position_in_unique_constraint
+        WHERE k.table_schema = $1 OR u.table_schema = $1
+        ORDER BY k.table_schema, k.table_name, k.constraint_name, k.ordinal_position",
+    ),
+    identifiers: "SELECT table_name, column_name, data_type FROM information_schema.columns
+        WHERE table_schema = $1 AND lower(column_name) LIKE '%id'
+            AND (table_name = $2 OR table_name IN (SELECT table_name
+                FROM information_schema.tables
+                WHERE table_schema = $1 AND table_type = 'BASE TABLE'))
+        ORDER BY table_name, ordinal_position",
     types: None,
     ..POSTGRES
 };
