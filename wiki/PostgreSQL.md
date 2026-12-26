@@ -6,6 +6,8 @@
 | Edit rows | add, and with a primary key change and delete |
 | Read-only | enforced by the server |
 
+TimescaleDB, CockroachDB, YugabyteDB, Greenplum, RisingWave, QuestDB and H2 speak the same protocol: see [their page](PostgreSQL-Family).
+
 ## Read-only
 
 Two protections work together:
@@ -19,7 +21,7 @@ A statement cannot leave that transaction either: the server refuses several sta
 
 - All the databases you may connect to are listed. PostgreSQL needs one connection for each, which Rowdeo opens when you unfold it.
 - System schemas are hidden. You can still query them.
-- Partitions are not listed: their parent table shows their rows.
+- Partitions are not listed: their parent table shows their rows. It shows no size, which would not count them.
 - The number of rows is the estimate of the server, and is missing until its first `ANALYZE`.
 
 Queries run on the database of the connection. For another database, make another connection.

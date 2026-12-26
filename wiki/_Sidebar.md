@@ -13,6 +13,8 @@
 
 **Databases**
 - [PostgreSQL](PostgreSQL)
+- [Its cousins: TimescaleDB, CockroachDB…](PostgreSQL-Family)
+- [MySQL, MariaDB, TiDB…](MySQL)
 - [ClickHouse](ClickHouse)
 - [SQLite, PocketBase, libSQL](SQLite)
 

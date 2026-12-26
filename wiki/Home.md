@@ -27,6 +27,17 @@ Rowdeo is in preview. It is not on the Marketplace yet: [build it from source](G
 | Database | Browse and query | Edit | Read-only enforced by the database |
 | --- | --- | --- | --- |
 | [PostgreSQL](PostgreSQL) | yes | add, update, delete | yes |
+| [TimescaleDB](PostgreSQL-Family#timescaledb) | yes | add, update, delete | yes |
+| [CockroachDB](PostgreSQL-Family#cockroachdb) | yes | add, update, delete | yes |
+| [YugabyteDB](PostgreSQL-Family#yugabytedb) | yes | add, update, delete | yes |
+| [Greenplum](PostgreSQL-Family#greenplum) | yes | add, update, delete | yes |
+| [RisingWave](PostgreSQL-Family#risingwave) | yes | no | no |
+| [QuestDB](PostgreSQL-Family#questdb) | yes | no | no |
+| [H2](PostgreSQL-Family#h2) | yes | no | no |
+| [MySQL, MariaDB](MySQL) | yes | add, update, delete | yes |
+| [TiDB, SingleStore](MySQL) | yes | add, update, delete | no |
+| [Apache Doris](MySQL#editing) | yes | add; update and delete on some tables | no |
+| [StarRocks](MySQL#editing) | yes | no | no |
 | [ClickHouse](ClickHouse) | yes | add only | yes |
 | [SQLite](SQLite) | yes | add, update, delete | yes |
 | [PocketBase](SQLite#pocketbase) | yes | add, update, delete | yes |

@@ -8,6 +8,10 @@
 
 **ClickHouse closes the connection or answers something strange.** Rowdeo uses the native protocol: port 9000, or 9440 with TLS. 8123 and 8443 are for HTTP and do not work.
 
+**"This server does not enforce read-only as … does", or "This server cannot enforce read-only".** The type of the database is not the right one, or the server has no way to refuse writes. Choose the right type, or turn **Read-only** off knowing what it means.
+
+**"this user signs in with …, which Rowdeo does not know yet".** See [the known limits of MySQL](MySQL#known-limits).
+
 **"this file cannot be written".** The connection is read-write, but your system protects the file. Change its permissions, or make the connection [read-only](SQLite#read-only).
 
 **"Another program is using it."** Something else is writing to the SQLite file. Rowdeo waits 3 seconds, then gives up: try again when it is done.
@@ -24,7 +28,7 @@
 
 ## Editing
 
-**There is no way to edit.** The connection is read-only, or this is a view.
+**There is no way to edit.** The connection is read-only, this is a view, or it is one of the databases [where the table tab only reads](Edit-Rows#what-each-database-allows).
 
 **"No primary key: rows can only be added."** See [what each database allows](Edit-Rows#what-each-database-allows).
 

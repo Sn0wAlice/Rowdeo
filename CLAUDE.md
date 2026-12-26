@@ -1,6 +1,6 @@
 # Rowdeo
 
-VS Code extension to browse and query databases: PostgreSQL, ClickHouse and SQLite (with PocketBase and libSQL) now, others later. Commands are in README.md.
+VS Code extension to browse and query databases: PostgreSQL, MySQL, ClickHouse, SQLite and the databases that speak their protocols now, others later. Commands are in README.md.
 
 ## Architecture
 
@@ -24,7 +24,9 @@ Where there are no rows, the webviews show `webview/empty.ts`: a drawing from `s
 
 - Passwords live in `SecretStorage` only: never in settings, logs, process arguments or error messages.
 - Read-only is the default and the server enforces it. Never decide it by reading the SQL. A database that cannot enforce it says so (`Product::read_only`) and its connections are shown as read-write.
-  - PostgreSQL: `default_transaction_read_only`, plus an open read-only transaction.
+  - PostgreSQL and its cousins: `default_transaction_read_only`, plus an open read-only transaction. CockroachDB only holds when it reads the past. RisingWave, QuestDB and H2 cannot enforce it.
+  - MySQL and MariaDB: a read-only XA transaction with a random name, since a procedure can commit any other. TiDB, SingleStore, Doris and StarRocks ignore `READ ONLY`.
+  - At connection, the driver checks that the server holds: the user may have chosen the wrong product.
   - ClickHouse: `readonly = 1`. With 2, `INSERT INTO FUNCTION file(...)` goes through.
   - SQLite: the file is opened read-only, and `VACUUM INTO` is refused while it runs. libSQL cannot enforce it.
 - Write access is explicit, set per connection and visible in the interface.

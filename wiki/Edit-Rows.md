@@ -23,14 +23,19 @@ Changes wait in the tab, which gets a dot next to its name. While there are any,
 
 ## What each database allows
 
-| | PostgreSQL | ClickHouse | SQLite, PocketBase, libSQL |
+| Database | Add rows | Change and delete rows | If something fails |
 | --- | --- | --- | --- |
-| Add rows | yes | yes | yes |
-| Change and delete rows | with a primary key | no | yes |
-| If something fails | nothing is written | rows written before the failure stay | nothing is written |
+| PostgreSQL, TimescaleDB, CockroachDB, YugabyteDB, Greenplum | yes | with a primary key | nothing is written |
+| MySQL, MariaDB, TiDB, SingleStore | yes | with a primary key | nothing is written, if the table [has transactions](MySQL#editing) |
+| Apache Doris | yes | on `UNIQUE KEY` tables | rows written before the failure stay |
+| SQLite, PocketBase, libSQL | yes | yes | nothing is written |
+| ClickHouse | yes | no | rows written before the failure stay |
+| RisingWave, QuestDB, H2, StarRocks | no | no | |
+
+On the last line, the table tab only reads. [PostgreSQL's cousins](PostgreSQL-Family) and [MySQL's](MySQL#editing) have the reasons.
 
 Without a primary key, a row cannot be told from its duplicates, so Rowdeo does not offer to change it. SQLite [numbers its rows itself](SQLite#editing), so it does not need one. Views cannot be edited.
 
 ## If the row changed meanwhile
 
-On PostgreSQL and SQLite, Rowdeo checks that each row is still as you loaded it. If someone changed or deleted it since, nothing is written and Rowdeo tells you. Refresh to see it as it is now.
+Wherever rows can be changed, Rowdeo checks that each row is still as you loaded it. If someone changed or deleted it since, that change is not written and Rowdeo tells you. Refresh to see it as it is now.

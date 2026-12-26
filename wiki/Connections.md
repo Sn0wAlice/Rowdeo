@@ -17,7 +17,7 @@
 
 ## Read-only and read-write
 
-A read-only connection cannot change data, whatever you run: the server refuses. Rowdeo does not read your SQL to guess. How each database does it is on its page: [PostgreSQL](PostgreSQL#read-only), [ClickHouse](ClickHouse#read-only), [SQLite](SQLite#read-only).
+A read-only connection cannot change data, whatever you run: the server refuses. Rowdeo does not read your SQL to guess. How each database does it is on its page: [PostgreSQL](PostgreSQL#read-only) and [its cousins](PostgreSQL-Family#read-only), [MySQL and MariaDB](MySQL#read-only), [ClickHouse](ClickHouse#read-only), [SQLite](SQLite#read-only).
 
 To write, clear the **Read-only** box of that connection. It is then marked everywhere:
 
@@ -27,7 +27,7 @@ To write, clear the **Read-only** box of that connection. It is then marked ever
 
 A common setup is two connections to the same server: one read-only for every day, one read-write for when you need it.
 
-If a database has no way to enforce read-only, as with [libSQL](SQLite#libsql), the form says so and the box cannot be ticked. Use an account that has no right to write.
+If a database has no way to enforce read-only, as with [libSQL](SQLite#libsql) or [TiDB](MySQL#read-only), the form says so and the box cannot be ticked. Use an account that has no right to write.
 
 ## Encryption
 

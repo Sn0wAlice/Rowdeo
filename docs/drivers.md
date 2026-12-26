@@ -46,7 +46,7 @@ Only touch the containers of your own project.
 
 | Driver | Products | Ports |
 |---|---|---|
-| `postgres` | PostgreSQL, TimescaleDB, YugabyteDB, CockroachDB, Greenplum, QuestDB, RisingWave, PGlite, H2, immudb | 55400-55499 |
+| `postgres` | PostgreSQL, TimescaleDB, YugabyteDB, CockroachDB, Greenplum, QuestDB, RisingWave, H2 | 55400-55499 |
 | `mysql` | MySQL, MariaDB, TiDB, SingleStore, Doris, StarRocks | 55500-55599 |
 | `sqlite` | SQLite, libSQL, PocketBase | 55600-55699 |
 | `sqlserver` | SQL Server | 55700-55799 |
@@ -60,6 +60,8 @@ Only touch the containers of your own project.
 | `ignite` | Ignite, GridGain | 56500-56599 |
 | `db2` | IBM DB2, Derby | 56600-56699 |
 | `clickhouse` | ClickHouse, Timeplus Proton | 59000-59099 |
+
+PGlite was left out because it ignores cancellation, and immudb because `SELECT NULL` makes `tokio-postgres` panic.
 
 This is the plan, not what works today: that is in `PRODUCTS`. The databases that are not SQL come after these. They need a decision first on what a query, a filter and a table are for them.
 

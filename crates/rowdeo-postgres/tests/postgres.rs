@@ -268,10 +268,15 @@ async fn an_idle_reader_blocks_the_server_and_dropping_it_frees_it() {
     execution.start(sql).await.unwrap();
     let batch = execution.next_batch(10).await.unwrap();
     assert_eq!((batch.rows.len(), batch.done), (10, false));
-    sleep(Duration::from_millis(500)).await;
     let state = "SELECT coalesce(max(wait_event), 'gone') FROM pg_stat_activity
         WHERE query LIKE 'SELECT /* slow reader */%'";
-    assert_eq!(value(&session, state).await.as_deref(), Some("ClientWrite"));
+    timeout(Duration::from_secs(10), async {
+        while value(&session, state).await.as_deref() != Some("ClientWrite") {
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the server does not wait for the reader");
     drop(execution);
     timeout(Duration::from_secs(5), async {
         while value(&session, state).await.as_deref() != Some("gone") {
