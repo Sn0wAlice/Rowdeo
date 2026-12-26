@@ -2,7 +2,7 @@
 
 Rope in your data. Browse and query PostgreSQL, MySQL, MariaDB, ClickHouse, SQLite and more without leaving VS Code.
 
-Rowdeo is in preview.
+Rowdeo is in beta.
 
 ## Get started
 

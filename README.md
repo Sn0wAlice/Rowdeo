@@ -40,6 +40,9 @@
   <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/DuckDB"><img src="extension/media/drivers/arrow.svg" height="28" alt="Arrow" title="Arrow"></a>
 </p>
 
+> [!WARNING]
+> **Rowdeo is in beta.** It is not available yet on the VS Code Marketplace, nor in the extension stores of other code editors such as Cursor, Windsurf or VSCodium. For now, [build it from source](https://github.com/Sn0wAlice/Rowdeo/wiki/Getting-Started#install).
+
 ## How it works
 
 Rowdeo puts your databases in the side bar of VS Code, next to your code.
@@ -111,8 +114,6 @@ SELECT created_at FROM orders
 ![The orders table as a dashboard, with a chart for each column](wiki/images/explore.webp)
 
 **Queries and charts.** Run a `.sql` file or a selection, with your own tables suggested as you type. Then draw the result, cross it in a [pivot table](https://github.com/Sn0wAlice/Rowdeo/wiki/Pivot-Tables), or [export it](https://github.com/Sn0wAlice/Rowdeo/wiki/Export-Rows) to Excel, Parquet, CSV or JSON.
-
-Rowdeo is in preview and not on the Marketplace yet: [build it from source](https://github.com/Sn0wAlice/Rowdeo/wiki/Getting-Started#install).
 
 ## Work on it
 

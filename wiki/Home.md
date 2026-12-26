@@ -6,7 +6,7 @@
 
 Connections are read-only unless you say otherwise, and the database server enforces it. There is no telemetry: Rowdeo talks to your databases and to nothing else.
 
-Rowdeo is in preview. It is not on the Marketplace yet: [build it from source](Getting-Started#install).
+Rowdeo is in beta. It is not on the Marketplace yet: [build it from source](Getting-Started#install).
 
 ## Use it
 
