@@ -1,0 +1,86 @@
+# Local test databases. Throwaway credentials, reachable from this machine only.
+name: rowdeo-mysql
+
+services:
+  mysql:
+    image: mysql:8.4.13
+    environment:
+      MYSQL_ROOT_PASSWORD: rowdeo_dev
+      MYSQL_USER: rowdeo
+      MYSQL_PASSWORD: rowdeo_dev
+    ports: ["127.0.0.1:55500:3306"]
+    volumes:
+      - ./common.sql:/docker-entrypoint-initdb.d/1.sql:ro
+      - ./mysql.sql:/docker-entrypoint-initdb.d/2.sql:ro
+    healthcheck: &ready
+      # Over TCP: the server used during initialization only listens on its unix socket. `ready` is
+      # the last table of the seed files.
+      test: ["CMD-SHELL", "$$(command -v mariadb || command -v mysql) -h127.0.0.1 -urowdeo -prowdeo_dev -e 'SELECT * FROM demo.ready'"]
+      interval: 1s
+      retries: 120
+
+  mariadb:
+    image: mariadb:12.3.4
+    # As in MySQL: a test reads a text longer than the default of 16 MB.
+    command: ["--max-allowed-packet=64M"]
+    environment:
+      MARIADB_ROOT_PASSWORD: rowdeo_dev
+      MARIADB_USER: rowdeo
+      MARIADB_PASSWORD: rowdeo_dev
+    ports: ["127.0.0.1:55501:3306"]
+    volumes:
+      - ./common.sql:/docker-entrypoint-initdb.d/1.sql:ro
+      - ./mysql.sql:/docker-entrypoint-initdb.d/2.sql:ro
+    healthcheck: *ready
+
+  tidb:
+    image: pingcap/tidb:v8.5.8
+    # It reads one file, and only when it starts for the first time.
+    entrypoint: ["sh", "-c", "cat /seed/common.sql /seed/tidb.sql > /tmp/seed.sql && exec /tidb-server -store=unistore -path=/tmp/tidb -initialize-sql-file=/tmp/seed.sql"]
+    ports: ["127.0.0.1:55502:4000"]
+    volumes:
+      - ./common.sql:/seed/common.sql:ro
+      - ./tidb.sql:/seed/tidb.sql:ro
+    healthcheck:
+      # The image has no client. This port only opens once the data is there.
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:10080/status"]
+      interval: 1s
+      retries: 120
+
+  # The three below need several GB of memory each: `docker compose up` leaves them out, and only
+  # starts one that is named.
+  singlestore:
+    image: ghcr.io/singlestore-labs/singlestoredb-dev:0.2.93
+    profiles: ["heavy"]
+    platform: linux/amd64
+    environment:
+      ROOT_PASSWORD: rowdeo_dev
+    ports: ["127.0.0.1:55503:3306"]
+    volumes: ["./singlestore.sql:/init.sql:ro"]
+
+  # The next two have nothing to load data at the start: their health check does it, once.
+  doris:
+    image: apache/doris:all-in-one-4.1.5
+    profiles: ["heavy"]
+    environment:
+      FE_HEAP: 1024m
+      BE_HEAP: 512m
+      BE_CONFIG_EXTRA: mem_limit = 3G
+    ports: ["127.0.0.1:55504:9030"]
+    volumes: ["./doris.sql:/init.sql:ro"]
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/loaded || { /opt/doris-ci/health_check.sh && mysql -h127.0.0.1 -P9030 -uroot < /init.sql && touch /tmp/loaded; }"]
+      interval: 2s
+      timeout: 60s
+      retries: 60
+
+  starrocks:
+    image: starrocks/allin1-ubuntu:4.1.9
+    profiles: ["heavy"]
+    ports: ["127.0.0.1:55505:9030"]
+    volumes: ["./starrocks.sql:/init.sql:ro"]
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/loaded || { mysql -h127.0.0.1 -P9030 -uroot -e 'SHOW BACKENDS\\G' | grep -q 'Alive: true' && mysql -h127.0.0.1 -P9030 -uroot < /init.sql && touch /tmp/loaded; }"]
+      interval: 2s
+      timeout: 60s
+      retries: 60

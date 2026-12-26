@@ -969,6 +969,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rowdeo-mysql"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "rcgen",
+ "rowdeo-core",
+ "rowdeo-testkit",
+ "rustls",
+ "serde_json",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
 name = "rowdeo-postgres"
 version = "0.1.0"
 dependencies = [
@@ -992,6 +1006,7 @@ dependencies = [
  "futures-util",
  "rowdeo-clickhouse",
  "rowdeo-core",
+ "rowdeo-mysql",
  "rowdeo-postgres",
  "serde",
  "serde_json",
