@@ -22,6 +22,10 @@ The file is opened read-only, and SQLite itself refuses to write to it. That als
 
 A database in WAL mode needs two small files next to it, ending in `-wal` and `-shm`, even to be read. SQLite may create them. If the folder does not allow it, Rowdeo says so: copy the database and those files to a folder of yours.
 
+## Exploring
+
+[Explore](Explore-Tables) reads the whole table up to 1 million rows, or 100,000 when the file is over 512 MB. Beyond, and for views, it reads the first 100,000 rows. Dates written as text, such as `2024-02-29 12:00:00`, are shown as dates.
+
 ## Editing
 
 All the changes are saved in one transaction, or none. Each row is checked first: if it is not as you loaded it, nothing is written.

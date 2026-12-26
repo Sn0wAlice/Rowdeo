@@ -19,6 +19,12 @@ This protects your data, not the whole server. **An administrator account can st
 
 TiDB, SingleStore, Doris and StarRocks accept a read-only transaction, then ignore it. Rowdeo cannot promise anything there, so their connections are always marked read-write.
 
+## Exploring
+
+[Explore](Explore-Tables) reads the whole table up to 200,000 rows and 512 MB. Beyond, and for views, it reads the first 100,000 rows, in the order of the primary key if there is one.
+
+Without a primary key, SingleStore, Doris and StarRocks return any 100,000 rows, maybe not the same ones for each column.
+
 ## Editing
 
 - **All or nothing** on MySQL, MariaDB, TiDB and SingleStore, as long as the table has transactions. With MyISAM, for example, the changes made before an error stay.

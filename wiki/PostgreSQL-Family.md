@@ -20,6 +20,12 @@ RisingWave, QuestDB and H2 cannot enforce read-only, so their connections are al
 
 "No" under **Edit rows** is about the table tab. Your own SQL can still write.
 
+## Exploring
+
+[Explore](Explore-Tables) works on TimescaleDB and Greenplum as on [PostgreSQL](PostgreSQL#exploring). A hypertable with compressed chunks cannot be sampled: its first 100,000 rows are read.
+
+On the others, it reads the whole table up to 200,000 rows, and the first 100,000 rows beyond. RisingWave cannot tell which columns move together, and draws no bars for a column with numbers of 20 digits or more. QuestDB shows the most frequent values of a `DECIMAL` column, not bars.
+
 ## TimescaleDB
 
 Hypertables are listed as tables, and edited like them. Their chunks and the schemas of the extension are hidden. No size is shown for a hypertable: that of the parent alone means nothing.
