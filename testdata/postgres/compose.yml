@@ -15,3 +15,113 @@ services:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "rowdeo"]
       interval: 1s
       retries: 60
+
+  # The others speak the same protocol. Each has a profile, so that only PostgreSQL starts by
+  # default, and starts when it is named: `up -d --wait timescaledb`.
+  timescaledb:
+    image: timescale/timescaledb:2.32.3-pg17
+    profiles: [timescaledb]
+    environment:
+      POSTGRES_USER: rowdeo
+      POSTGRES_PASSWORD: rowdeo_dev
+      POSTGRES_DB: rowdeo
+    ports: ["127.0.0.1:55401:5432"]
+    # After the scripts of the image, which create the extension.
+    volumes: ["./timescaledb.sql:/docker-entrypoint-initdb.d/zz-init.sql:ro"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "rowdeo"]
+      interval: 1s
+      retries: 60
+
+  cockroachdb:
+    image: cockroachdb/cockroach:v26.4.3
+    profiles: [cockroachdb]
+    # Without this option, it refuses passwords on a connection in plaintext.
+    command: start-single-node --accept-sql-without-tls
+    environment:
+      COCKROACH_USER: rowdeo
+      COCKROACH_PASSWORD: rowdeo_dev
+      COCKROACH_DATABASE: rowdeo
+    ports: ["127.0.0.1:55402:26257"]
+    volumes: ["./cockroachdb.sql:/docker-entrypoint-initdb.d/init.sql:ro"]
+    healthcheck: &loaded
+      # The last table of the test data.
+      test: ["CMD", "cockroach", "sql", "--url=postgresql://rowdeo:rowdeo_dev@localhost:26257/rowdeo?sslmode=disable", "-e", "SELECT id FROM contract"]
+      interval: 2s
+      timeout: 60s
+      retries: 90
+
+  greenplum:
+    image: woblerr/greenplum:7.1.0-v0.15
+    profiles: [greenplum]
+    environment:
+      GREENPLUM_PASSWORD: rowdeo_dev
+      GREENPLUM_DATABASE_NAME: rowdeo
+    shm_size: 512m
+    ports: ["127.0.0.1:55404:5432"]
+    volumes: ["./greenplum.sql:/docker-entrypoint-initdb.d/init.sql:ro"]
+    healthcheck:
+      <<: *loaded
+      test: ["CMD", "/usr/local/greenplum-db/bin/psql", "postgresql://gpadmin:rowdeo_dev@127.0.0.1/rowdeo", "-c", "SELECT id FROM contract"]
+
+  # From here on, the image runs no script at startup: the first health check loads the test data.
+  yugabytedb:
+    image: yugabytedb/yugabyte:2025.2.9.1-b3
+    profiles: [yugabytedb]
+    hostname: yugabytedb
+    command: bin/yugabyted start --background=false --ui=false --advertise_address=yugabytedb
+    environment:
+      YSQL_USER: rowdeo
+      YSQL_PASSWORD: rowdeo_dev
+      YSQL_DB: rowdeo
+    ports: ["127.0.0.1:55403:5433"]
+    volumes: ["./yugabytedb.sql:/init.sql:ro", "./load.sh:/load.sh:ro"]
+    healthcheck:
+      <<: *loaded
+      test: ["CMD", "sh", "/load.sh", "bin/ysqlsh", "postgresql://rowdeo:rowdeo_dev@yugabytedb:5433/rowdeo"]
+
+  risingwave:
+    build:
+      dockerfile_inline: |
+        FROM risingwavelabs/risingwave:v3.0.6
+        RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client
+    profiles: [risingwave]
+    environment:
+      ENABLE_TELEMETRY: "false"
+    ports: ["127.0.0.1:55405:4566"]
+    volumes: ["./risingwave.sql:/init.sql:ro", "./load.sh:/load.sh:ro"]
+    healthcheck:
+      <<: *loaded
+      test: ["CMD", "sh", "/load.sh", "psql", "postgresql://root@127.0.0.1:4566/dev"]
+
+  questdb:
+    build:
+      dockerfile_inline: |
+        FROM questdb/questdb:10.4.0
+        RUN dnf install -y --setopt=install_weak_deps=False postgresql
+    profiles: [questdb]
+    environment:
+      QDB_TELEMETRY_ENABLED: "false"
+      QDB_PG_USER: rowdeo
+      QDB_PG_PASSWORD: rowdeo_dev
+    ports: ["127.0.0.1:55406:8812"]
+    volumes: ["./questdb.sql:/init.sql:ro", "./load.sh:/load.sh:ro"]
+    healthcheck:
+      <<: *loaded
+      test: ["CMD", "sh", "/load.sh", "psql", "postgresql://rowdeo:rowdeo_dev@127.0.0.1:8812/qdb"]
+
+  h2:
+    build:
+      dockerfile_inline: |
+        FROM eclipse-temurin:21-jre-alpine-3.24
+        RUN apk add --no-cache postgresql-client
+        ADD --checksum=sha256:f56d88d44918981255857ae400f0df7f81cc4b085dd93b0aedccd76f76b9dbc7 --chmod=644 \
+            https://repo1.maven.org/maven2/com/h2database/h2/2.6.260/h2-2.6.260.jar /h2.jar
+    profiles: [h2]
+    # The first connection creates the database, and its user.
+    command: java -cp /h2.jar org.h2.tools.Server -pg -pgAllowOthers -pgPort 5435 -baseDir /data -ifNotExists
+    ports: ["127.0.0.1:55407:5435"]
+    volumes: ["./h2.sql:/init.sql:ro", "./load.sh:/load.sh:ro"]
+    healthcheck:
+      <<: *loaded
+      test: ["CMD", "sh", "/load.sh", "psql", "postgresql://rowdeo:rowdeo_dev@127.0.0.1:5435/rowdeo"]

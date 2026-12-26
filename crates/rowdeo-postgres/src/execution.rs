@@ -32,6 +32,7 @@ impl Execution for PostgresExecution {
     fn canceller(&self) -> Arc<dyn Canceller> {
         Arc::new(PostgresCanceller {
             token: self.connection.client.cancel_token(),
+            kill: self.connection.kill.clone(),
             connector: self.connector.clone(),
         })
     }
@@ -39,12 +40,8 @@ impl Execution for PostgresExecution {
     async fn start(&mut self, statement: &str) -> Result<Vec<Column>> {
         let client = &self.connection.client;
         if self.connector.read_only {
-            // `default_transaction_read_only` alone can be turned off by a simple SET. A
-            // read-only transaction cannot be made read-write once it has read something.
-            client
-                .batch_execute("BEGIN READ ONLY; SELECT 1")
-                .await
-                .map_err(error)?;
+            let begin = client.batch_execute(self.connector.flavor.begin_read_only);
+            begin.await.map_err(error)?;
         }
         // Gives the column types. It is also what keeps the user from leaving the transaction:
         // the server refuses to prepare several statements at once (`COMMIT; DELETE ...`).
@@ -105,12 +102,14 @@ fn type_name(type_: &Type) -> String {
 
 struct PostgresCanceller {
     token: CancelToken,
+    kill: Option<String>,
     connector: Connector,
 }
 
 #[async_trait]
 impl Canceller for PostgresCanceller {
     async fn cancel(&self) -> Result<()> {
-        self.connector.cancel(&self.token).await
+        let kill = self.kill.as_deref();
+        self.connector.cancel(&self.token, kill).await
     }
 }
