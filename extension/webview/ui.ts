@@ -8,6 +8,7 @@ import close from "@vscode/codicons/src/icons/close.svg";
 import copy from "@vscode/codicons/src/icons/copy.svg";
 import undo from "@vscode/codicons/src/icons/discard.svg";
 import error from "@vscode/codicons/src/icons/error.svg";
+import exported from "@vscode/codicons/src/icons/export.svg";
 import busy from "@vscode/codicons/src/icons/loading.svg";
 import ok from "@vscode/codicons/src/icons/pass.svg";
 import redo from "@vscode/codicons/src/icons/redo.svg";
@@ -25,6 +26,7 @@ const ICONS = {
   copy,
   down,
   error,
+  export: exported,
   ok,
   redo,
   refresh,

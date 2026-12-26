@@ -126,6 +126,9 @@ export type ToResults =
   | { type: "opened" }
   /** From the menu and the shortcut: the answer is a `CopyRequest`. */
   | { type: "copyAs" }
+  /** The next rows of an export, please: the answer is `exportRows`. */
+  | { type: "exportNext" }
+  | { type: "exportEnd" }
   | { type: "error"; message: string }
   | { type: "cancelled" };
 
@@ -139,6 +142,10 @@ export type FromResults =
   | { type: "newQuery" }
   | { type: "fetch" }
   | { type: "cancel" }
+  /** Starts an export of the rows on screen, `count` of them. */
+  | { type: "export"; columns: Column[]; count: number }
+  /** JSON of a batch, or null after the last one. */
+  | { type: "exportRows"; rows: string | null }
   | Focus
   | CopyRequest;
 
@@ -216,5 +223,7 @@ export type FromTable =
   | { type: "review"; changes: Change[] }
   /** The changes of the last review. */
   | { type: "save" }
+  /** The whole table, as it is filtered and sorted. */
+  | { type: "export"; filter: string; sort: TableRequest["sort"] }
   | Focus
   | CopyRequest;

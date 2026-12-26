@@ -60,6 +60,7 @@ document.body.innerHTML = `
 <footer>
   <span class="status" role="status"></span>
   <button class="copy-as quiet" title="Copy the selected cells in another format (${keys("⇧⌘C", "Ctrl+Shift+C")})">${icon("copy")} Copy As…</button>
+  <button class="export quiet" title="Write the whole table to a file, filtered and sorted as it is here">${icon("export")} Export…</button>
   <button class="more quiet" hidden>Load More</button>
   <button class="stop quiet" hidden>Cancel</button>
 </footer>
@@ -380,6 +381,7 @@ function showStatus(): void {
   document.body.classList.toggle("working", loading);
   stop.hidden = !loading;
   button("copy-as").hidden = view === "explore" || source.count === 0;
+  button("export").hidden = view === "explore" || rows.count === 0;
   button("copy-as").disabled = !viewer.area();
   if (view === "explore") {
     more.hidden = true;
@@ -633,6 +635,12 @@ button("show-explore").addEventListener("click", () => {
   show("explore");
 });
 button("copy-as").addEventListener("click", copyAs);
+button("export").addEventListener("click", () => {
+  // They are not in the table yet.
+  if (!hasUnsaved()) {
+    vscode.postMessage({ type: "export", filter: applied, sort });
+  }
+});
 more.addEventListener("click", loadMore);
 stop.addEventListener("click", () => {
   vscode.postMessage({ type: "cancel" });

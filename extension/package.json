@@ -88,6 +88,11 @@
         "icon": "$(play)"
       },
       {
+        "command": "rowdeo.exportQuery",
+        "title": "Export Query to File…",
+        "category": "Rowdeo"
+      },
+      {
         "command": "rowdeo.cancelQuery",
         "title": "Cancel Query",
         "category": "Rowdeo"
@@ -135,6 +140,11 @@
         "title": "Explore",
         "category": "Rowdeo",
         "icon": "$(graph)"
+      },
+      {
+        "command": "rowdeo.exportTable",
+        "title": "Export…",
+        "category": "Rowdeo"
       },
       {
         "command": "rowdeo.refresh",
@@ -246,6 +256,11 @@
           "group": "1_query@1"
         },
         {
+          "command": "rowdeo.exportTable",
+          "when": "view == rowdeo.connections && viewItem =~ /^(table|view|materializedView)(:explore)?$/",
+          "group": "2_export@1"
+        },
+        {
           "command": "rowdeo.refresh",
           "when": "view == rowdeo.connections && viewItem =~ /^(connection:on|database|schema|(table|view|materializedView)(:explore)?)$/",
           "group": "4_refresh@1"
@@ -256,11 +271,20 @@
           "command": "rowdeo.runQuery",
           "when": "editorLangId == sql",
           "group": "navigation@1"
+        },
+        {
+          "command": "rowdeo.exportQuery",
+          "when": "editorLangId == sql",
+          "group": "navigation@2"
         }
       ],
       "commandPalette": [
         {
           "command": "rowdeo.runQuery",
+          "when": "editorLangId == sql"
+        },
+        {
+          "command": "rowdeo.exportQuery",
           "when": "editorLangId == sql"
         },
         {
@@ -293,6 +317,10 @@
         },
         {
           "command": "rowdeo.copyAs",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.exportTable",
           "when": "false"
         }
       ],
