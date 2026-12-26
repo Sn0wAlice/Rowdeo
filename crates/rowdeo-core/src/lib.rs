@@ -1,1 +1,203 @@
 //! Shared types, errors and the `Driver` trait. No database-specific code here.
+
+mod split;
+
+use std::{fmt, sync::Arc};
+
+pub use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+pub use split::{Dialect, split_statements};
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// Messages reach the UI: drivers must never put a secret in them.
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum Error {
+    /// The server could not be reached, or the connection was lost.
+    #[error("{0}")]
+    Connection(String),
+    /// The server refused or failed the request.
+    #[error("{message}")]
+    Server {
+        /// Native error code: SQLSTATE for PostgreSQL, number for ClickHouse.
+        code: Option<String>,
+        message: String,
+    },
+    /// The driver cannot do this, e.g. read a column type.
+    #[error("{0}")]
+    Unsupported(String),
+    #[error("query cancelled")]
+    Cancelled,
+}
+
+/// A password. Never printed, never serialized.
+#[derive(Clone, Default, Deserialize)]
+#[serde(transparent)]
+pub struct Secret(String);
+
+impl Secret {
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Tls {
+    /// The certificate and the host name are verified.
+    #[default]
+    Verify,
+    /// Plaintext.
+    Disable,
+}
+
+fn enabled() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConnectConfig {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    #[serde(default)]
+    pub password: Secret,
+    /// The server's default database when absent.
+    pub database: Option<String>,
+    #[serde(default)]
+    pub tls: Tls,
+    /// Enforced by the server, not by reading the SQL.
+    #[serde(default = "enabled")]
+    pub read_only: bool,
+}
+
+/// What a database can do; the UI adapts to it.
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Capabilities {
+    pub foreign_keys: bool,
+    pub explain: bool,
+    pub locks: bool,
+    pub replication: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NodeKind {
+    Database,
+    Schema,
+    Table,
+    View,
+    MaterializedView,
+    Column,
+}
+
+/// An entry of the tree view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Node {
+    pub kind: NodeKind,
+    pub name: String,
+    /// Shown next to the name, e.g. the type of a column.
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Column {
+    pub name: String,
+    pub type_name: String,
+}
+
+/// Text of a value, or `None` for NULL. Never a number: JSON would lose precision.
+pub type Cell = Option<String>;
+
+/// A batch is also closed when it reaches this size, whatever its number of rows.
+const MAX_BATCH_BYTES: usize = 1 << 20;
+
+#[derive(Debug, Default)]
+pub struct Batch {
+    pub rows: Vec<Vec<Cell>>,
+    /// The statement has no more rows.
+    pub done: bool,
+    /// Rows written, once done and when the server reports it.
+    pub affected: Option<u64>,
+    bytes: usize,
+}
+
+impl Batch {
+    pub fn push(&mut self, row: Vec<Cell>) {
+        self.bytes += row.iter().flatten().map(String::len).sum::<usize>();
+        self.rows.push(row);
+    }
+
+    pub fn is_full(&self, max_rows: usize) -> bool {
+        self.rows.len() >= max_rows || self.bytes >= MAX_BATCH_BYTES
+    }
+}
+
+#[async_trait]
+pub trait Driver: Send + Sync {
+    /// Stable identifier, saved in the user's connections.
+    fn id(&self) -> &'static str;
+    fn capabilities(&self) -> Capabilities;
+    fn dialect(&self) -> Dialect;
+    async fn connect(&self, config: ConnectConfig) -> Result<Arc<dyn Session>>;
+}
+
+/// A saved connection the user opened.
+#[async_trait]
+pub trait Session: Send + Sync {
+    fn server_version(&self) -> String;
+    /// Children of the node at `path` (names from the root); each driver has its own levels.
+    async fn introspect(&self, path: &[String]) -> Result<Vec<Node>>;
+    /// Opens a dedicated server connection to run statements on.
+    async fn open(&self) -> Result<Box<dyn Execution>>;
+}
+
+/// Statements running one after the other on one server connection, closed on drop.
+#[async_trait]
+pub trait Execution: Send {
+    /// Stops whatever this execution is running, now or later.
+    fn canceller(&self) -> Arc<dyn Canceller>;
+    /// Starts a single statement. The previous one must be done.
+    async fn start(&mut self, statement: &str) -> Result<Vec<Column>>;
+    /// Reads the next rows from the server, and no more than needed to fill a batch.
+    async fn next_batch(&mut self, max_rows: usize) -> Result<Batch>;
+}
+
+#[async_trait]
+pub trait Canceller: Send + Sync {
+    /// Returns once the server was told to stop the running statement.
+    async fn cancel(&self) -> Result<()>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn secrets_are_not_printed() {
+        assert_eq!(format!("{:?}", Secret::new("hunter2")), "<redacted>");
+    }
+
+    #[test]
+    fn a_batch_is_bounded_in_bytes() {
+        let mut batch = Batch::default();
+        batch.push(vec![None, Some("x".into())]);
+        assert!(!batch.is_full(2));
+        batch.push(vec![Some("x".repeat(MAX_BATCH_BYTES))]);
+        assert!(batch.is_full(1000));
+    }
+}
