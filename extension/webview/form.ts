@@ -1,4 +1,5 @@
 import type { Connection, FromForm, FormValues, Product, ToForm } from "../src/messages.ts";
+import { find, icon, showMessage } from "./ui.ts";
 
 declare function acquireVsCodeApi(): { postMessage(message: FromForm): void };
 const vscode = acquireVsCodeApi();
@@ -6,64 +7,62 @@ const vscode = acquireVsCodeApi();
 document.body.innerHTML = `
 <form>
   <h1></h1>
-  <label>Name <input name="name" required autofocus></label>
-  <label>Database type
-    <select name="driver" required></select>
-  </label>
-  <div class="row file">
-    <label>File <input name="file" required spellcheck="false"></label>
-    <button type="button" class="browse secondary">Browse…</button>
-  </div>
-  <div class="row server">
-    <label>Host <input name="host" required value="localhost" spellcheck="false"></label>
-    <label class="port">Port <input name="port" type="number" min="1" max="65535" required></label>
-  </div>
-  <p class="hint about"></p>
-  <div class="row server">
-    <label>User <input name="user" spellcheck="false" autocomplete="off"></label>
-    <label>Password <input name="password" type="password" autocomplete="off"></label>
-  </div>
-  <p class="hint server">The password goes to your system's secret storage, never to the settings.</p>
-  <label class="server">Database <input name="database" spellcheck="false" placeholder="server default"></label>
-  <label class="server">Encryption
-    <select name="tls">
-      <option value="verify">TLS, certificate verified</option>
-      <option value="disable">None: the password and data travel in clear</option>
-    </select>
-  </label>
-  <label class="check"><input name="readOnly" type="checkbox" checked> <span></span></label>
-  <p class="warning" role="alert" hidden></p>
+  <section>
+    <label>Name <input name="name" required autofocus></label>
+    <label>Database type
+      <span class="select"><select name="driver" required></select>${icon("chevron")}</span>
+    </label>
+  </section>
+  <section>
+    <div class="row file">
+      <label>File <input name="file" required spellcheck="false"></label>
+      <button type="button" class="browse secondary">Browse…</button>
+    </div>
+    <div class="row server">
+      <label>Host <input name="host" required value="localhost" spellcheck="false"></label>
+      <label class="port">Port <input name="port" type="number" min="1" max="65535" required></label>
+    </div>
+    <p class="hint about"></p>
+    <div class="row server">
+      <label>User <input name="user" spellcheck="false" autocomplete="off"></label>
+      <label>Password <input name="password" type="password" autocomplete="off"></label>
+    </div>
+    <p class="hint server">The password goes to your system's secret storage, never to the settings.</p>
+    <label class="server">Database <input name="database" spellcheck="false" placeholder="Server default"></label>
+    <label class="server">Encryption
+      <span class="select"><select name="tls">
+        <option value="verify">TLS, certificate verified</option>
+        <option value="disable">None: the password and data travel in clear</option>
+      </select>${icon("chevron")}</span>
+    </label>
+  </section>
+  <section>
+    <label class="check"><input name="readOnly" type="checkbox" checked> <span></span></label>
+    <div class="writable" role="alert" hidden></div>
+  </section>
   <div class="buttons">
     <button type="submit" value="save">Save</button>
     <button type="submit" value="test" class="secondary">Test Connection</button>
   </div>
-  <p class="result" role="status"></p>
+  <div class="result" role="status" hidden></div>
 </form>`;
-
-function find<T extends Element>(selector: string): T {
-  const element = document.querySelector<T>(selector);
-  if (!element) {
-    throw new Error(`no ${selector}`);
-  }
-  return element;
-}
 
 const form = find<HTMLFormElement>("form");
 const input = (name: string): HTMLInputElement => find(`[name="${name}"]`);
-const result = find<HTMLElement>(".result");
+const result = find(".result");
+const writable = find(".writable");
 const buttons = document.querySelectorAll("button");
 
 let products: Product[] = [];
 const product = (): Product | undefined => products.find(({ id }) => id === input("driver").value);
 
 function showWarning(): void {
-  const warning = find<HTMLElement>(".warning");
   const chosen = product();
-  warning.hidden = input("readOnly").checked;
-  warning.textContent =
+  const text =
     chosen?.readOnly === false
-      ? `${chosen.name} has no read-only connections: queries on this one will be able to change data. To be safe, use an account that cannot write.`
+      ? `${chosen.name} has no read-only connections: queries on this one will be able to change data.\nTo be safe, use an account that cannot write.`
       : "Queries on this connection will be able to change data.";
+  showMessage(writable, "warning", input("readOnly").checked ? "" : text);
 }
 
 /** Asks only for what the chosen database needs. */
@@ -93,7 +92,7 @@ function showFields(): void {
     }
     verify.disabled = !encrypts;
   }
-  const about = find<HTMLElement>(".about");
+  const about = find(".about");
   about.textContent = chosen.hint;
   about.hidden = chosen.hint === null;
   const readOnly = input("readOnly");
@@ -173,8 +172,7 @@ form.addEventListener("submit", (event) => {
   event.preventDefault();
   const test = event.submitter?.getAttribute("value") === "test";
   busy(true);
-  result.className = "result";
-  result.textContent = test ? "Connecting…" : "";
+  showMessage(result, "busy", test ? "Connecting…" : "");
   vscode.postMessage({ type: test ? "test" : "save", ...values() });
 });
 
@@ -202,7 +200,6 @@ window.addEventListener("message", ({ data }: MessageEvent<ToForm>) => {
     return;
   }
   busy(false);
-  result.className = `result ${data.ok ? "ok" : "failed"}`;
-  result.textContent = data.message;
+  showMessage(result, data.ok ? "ok" : "error", data.message);
 });
 vscode.postMessage({ type: "ready" });

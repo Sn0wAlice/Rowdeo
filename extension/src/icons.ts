@@ -21,7 +21,7 @@ export const writableBadge: vscode.FileDecorationProvider = {
       ? new vscode.FileDecoration(
           "RW",
           "Read-write: queries can change data",
-          new vscode.ThemeColor("charts.orange"),
+          new vscode.ThemeColor("list.warningForeground"),
         )
       : undefined,
 };

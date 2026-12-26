@@ -1,0 +1,181 @@
+/* Shared by every webview. Sizes and shapes are those of VS Code itself. */
+:root {
+  --line: var(--vscode-panel-border, var(--vscode-contrastBorder, transparent));
+  /* Light themes give descriptions the colour of the text itself. */
+  --muted: color-mix(in srgb, var(--vscode-foreground) 75%, transparent);
+  /* The one of lists is made for text; high contrast themes do not have it. */
+  --warning: var(--vscode-list-warningForeground, var(--vscode-editorWarning-foreground));
+  --control: 26px;
+  --radius: 4px;
+  --code: var(--vscode-editor-font-family), monospace;
+}
+html,
+body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+body {
+  color: var(--vscode-foreground);
+  font: var(--vscode-font-size) / 1.4 var(--vscode-font-family);
+}
+[hidden] {
+  display: none !important;
+}
+b {
+  font-weight: inherit;
+}
+:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+.icon {
+  display: inline-flex;
+  flex: none;
+}
+.icon svg {
+  display: block;
+}
+.icon-busy {
+  animation: spin 1.5s steps(30) infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+/* One filled button per screen. `secondary` stands next to it, `quiet` is for toolbars. */
+button {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: var(--control);
+  padding: 0 12px;
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  border: 1px solid var(--vscode-button-border, var(--vscode-contrastBorder, transparent));
+  border-radius: var(--radius);
+  font: inherit;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+button:enabled:hover {
+  background: var(--vscode-button-hoverBackground);
+}
+button:focus-visible {
+  outline-offset: 2px;
+}
+button.secondary {
+  color: var(--vscode-button-secondaryForeground);
+  background: var(--vscode-button-secondaryBackground);
+}
+button.secondary:enabled:hover {
+  background: var(--vscode-button-secondaryHoverBackground);
+}
+button.quiet {
+  height: 22px;
+  padding: 0 6px;
+  color: var(--vscode-icon-foreground, var(--vscode-foreground));
+  background: none;
+  border-color: transparent;
+}
+button.quiet:enabled:hover {
+  background: var(--vscode-toolbar-hoverBackground);
+  outline: 1px dashed var(--vscode-toolbar-hoverOutline, transparent);
+  outline-offset: -1px;
+}
+button.quiet:enabled:active {
+  background: var(--vscode-toolbar-activeBackground);
+}
+button.quiet:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+button.square {
+  width: 22px;
+  padding: 0;
+}
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+input,
+select {
+  box-sizing: border-box;
+  min-width: 0;
+  height: var(--control);
+  padding: 0 8px;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, var(--vscode-contrastBorder, transparent));
+  border-radius: var(--radius);
+  font: inherit;
+}
+::placeholder {
+  color: var(--vscode-input-placeholderForeground);
+  opacity: 1;
+}
+/* A list draws its own arrow, or its text would not line up with the one of the fields. */
+.select {
+  position: relative;
+  display: flex;
+}
+.select select {
+  flex: 1;
+  padding-right: 28px;
+  color: var(--vscode-dropdown-foreground);
+  background: var(--vscode-dropdown-background);
+  border-color: var(--vscode-dropdown-border, transparent);
+  appearance: none;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.select .icon {
+  position: absolute;
+  inset: 0 7px 0 auto;
+  align-items: center;
+  pointer-events: none;
+}
+
+/* An icon and words. No frame: the colour of the icon and of the first line say enough. */
+.message {
+  display: flex;
+  gap: 8px;
+  line-height: 18px;
+}
+.message .icon {
+  height: 18px;
+  align-items: center;
+}
+.message div {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.error .icon,
+.error b {
+  color: var(--vscode-errorForeground);
+}
+.warning .icon {
+  color: var(--warning);
+}
+.ok .icon {
+  color: var(--vscode-testing-iconPassed);
+}
+
+/* The setting of the system, then the one of VS Code. */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+  }
+}
+.vscode-reduce-motion * {
+  animation: none !important;
+}

@@ -86,11 +86,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       list.map((connection) => ({
         label: connection.name,
         iconPath: driverIcon(extensionUri, connection.driver),
-        description: connection.readOnly ? "read-only" : "read-write",
+        description: connection.readOnly ? "read-only" : "$(unlock) read-write",
         detail: addressOf(connection),
         connection,
       })),
-      { title: "Run this file on" },
+      { title: "Run this file on", placeHolder: "Choose a connection" },
     );
     if (picked) {
       await workspaceState.update(fileKey(uri), picked.connection.id);

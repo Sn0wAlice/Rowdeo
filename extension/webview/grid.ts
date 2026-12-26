@@ -1,30 +1,32 @@
 import type { FromResults, ToResults } from "../src/messages.ts";
 import { createEmpty, type Empty } from "./empty.ts";
 import { Rows } from "./rows.ts";
-import { createViewer, duration, find, plural } from "./viewer.ts";
+import { find, icon, showFacts, showMessage } from "./ui.ts";
+import { createViewer, duration, plural } from "./viewer.ts";
 
 declare function acquireVsCodeApi(): { postMessage(message: FromResults): void };
 const vscode = acquireVsCodeApi();
 
 document.body.innerHTML = `
 <header>
-  <span class="mode" hidden></span>
-  <select aria-label="Statement" hidden></select>
+  <span class="mode" hidden>${icon("unlock")} Read-write</span>
+  <span class="select" hidden><select aria-label="Statement"></select>${icon("chevron")}</span>
   <span class="status" role="status"></span>
   <span class="actions">
     <button class="more" hidden>Continue</button>
     <button class="stop secondary" hidden>Cancel</button>
   </span>
 </header>
-<div class="error text" role="alert" hidden></div>
+<div class="message" role="alert" hidden></div>
 <main></main>`;
 
 const mode = find(".mode");
 const picker = find<HTMLSelectElement>("select");
+const pickerBox = find(".select");
 const status = find(".status");
 const more = find(".more");
 const stop = find(".stop");
-const errorBox = find(".error");
+const errorBox = find(".message");
 const viewer = createViewer(find("main"));
 const showEmpty = createEmpty(find("main"));
 
@@ -92,31 +94,31 @@ function empty(): Empty | undefined {
 }
 
 function showStatus(): void {
+  find("header").hidden = state === "idle";
   showEmpty(empty());
   const rows = statements[shown];
-  const parts = [connection];
   const time = duration(elapsed);
+  document.body.classList.toggle("working", state === "running");
   if (state === "done" && rows?.count) {
-    status.textContent = `${connection} · ${plural(rows.count, "row")} roped in ${time}`;
+    showFacts(status, `${plural(rows.count, "row")} roped in ${time}`, connection);
     return;
   }
+  const parts: string[] = [];
   if (rows?.columns.length) {
     parts.push(plural(rows.count, "row"));
   } else if (rows && rows.affected !== null) {
     parts.push(`${plural(rows.affected, "row")} affected`);
   }
-  parts.push(time);
-  parts.push(
-    {
-      idle: "",
-      running: "Running…",
-      paused: "Paused: there may be more rows",
-      done: "",
-      failed: "Failed",
-      cancelled: "Cancelled",
-    }[state],
-  );
-  status.textContent = parts.filter((part) => part !== "").join(" · ");
+  const now = {
+    idle: "",
+    running: "Running…",
+    paused: "Paused: there may be more rows",
+    done: "",
+    failed: "Failed",
+    cancelled: "Cancelled",
+  }[state];
+  const [first = "", ...others] = [now, ...parts, time, connection].filter((part) => part !== "");
+  showFacts(status, first, ...others);
 }
 
 function measure(): void {
@@ -153,10 +155,9 @@ window.addEventListener("message", ({ data }: MessageEvent<ToResults>) => {
       elapsed = 0;
       state = "idle";
       mode.hidden = data.readOnly;
-      mode.textContent = "READ-WRITE";
-      picker.hidden = true;
+      pickerBox.hidden = true;
       picker.replaceChildren();
-      errorBox.hidden = true;
+      showMessage(errorBox, "error", "");
       viewer.show(statements[shown]);
       setState("running");
       break;
@@ -167,7 +168,7 @@ window.addEventListener("message", ({ data }: MessageEvent<ToResults>) => {
       if (data.columns) {
         statements[data.statement] = new Rows(data.columns);
         picker.add(new Option(`Statement ${String(data.statement + 1)}`));
-        picker.hidden = statements.length < 2;
+        pickerBox.hidden = statements.length < 2;
       }
       const rows = statements[data.statement];
       if (rows) {
@@ -188,8 +189,7 @@ window.addEventListener("message", ({ data }: MessageEvent<ToResults>) => {
       break;
     }
     case "error":
-      errorBox.textContent = data.message;
-      errorBox.hidden = false;
+      showMessage(errorBox, "error", data.message);
       setState("failed");
       break;
     case "cancelled":
@@ -218,5 +218,5 @@ setInterval(() => {
   }
 }, 100);
 
-showEmpty(empty());
+showStatus();
 vscode.postMessage({ type: "ready" });
