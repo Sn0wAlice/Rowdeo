@@ -26,11 +26,25 @@ The first line always says it:
 
 **Read All Rows** counts everything. It can take a while and load the server; **Cancel** stops it there too. Percentages are always those of the rows that were read.
 
-Where the limits are depends on the database: see [PostgreSQL](PostgreSQL#exploring) and [ClickHouse](ClickHouse#exploring).
+Where the limits are depends on the database:
+
+| Database | All rows are read up to | Beyond |
+| --- | --- | --- |
+| [PostgreSQL](PostgreSQL#exploring), Greenplum | 1 million rows and 512 MB | A sample |
+| TimescaleDB | 1 million rows and 512 MB | A sample. The first 100,000 rows of a hypertable with compressed chunks, whatever its size. |
+| [ClickHouse](ClickHouse#exploring) | 10 million rows and 4 GB | A sample if the table was created for it, otherwise the first million rows |
+| SQLite, PocketBase, libSQL | 1 million rows and 512 MB, or 100,000 rows in a bigger file | The first 100,000 rows |
+| MySQL, MariaDB, TiDB, SingleStore, Apache Doris, StarRocks | 200,000 rows and 512 MB | The first 100,000 rows |
+| CockroachDB, YugabyteDB, RisingWave, QuestDB, H2 | 200,000 rows | The first 100,000 rows |
+
+The first rows are those of the primary key. SingleStore, Doris and StarRocks have no first rows in a table without a key: they return any 100,000 rows, maybe not the same ones for each column. Only the first 100,000 rows of a view are read.
 
 ## Good to know
 
 - Each column is a query of its own. Rows written meanwhile can make two cards differ slightly.
 - Documents, arrays and binary data are only checked for `NULL`.
 - Columns named like identifiers (`id`, `customer_id`) are left out when looking for columns that move together, and only the first eight columns of numbers are compared.
+- In SQLite, a column is measured by what it holds: dates written as text, such as `2024-02-29 12:00:00`, are dates.
+- RisingWave cannot tell which columns move together. It draws no bars for a column with numbers of 20 digits or more.
+- QuestDB shows the most frequent values of a `DECIMAL` column, not bars.
 - Two columns that move together do not prove that one causes the other.

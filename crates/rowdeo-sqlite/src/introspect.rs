@@ -15,12 +15,16 @@ pub struct Table {
     /// Without a declared key, SQLite's own number for each row, shown as a first column. This is
     /// the name it answers to.
     pub rowid: Option<&'static str>,
+    /// SQL that sorts it by its storage. Empty for what is not an ordinary table.
+    pub order: Vec<String>,
     accepts_rows: bool,
     automatic: Vec<String>,
 }
 
 pub struct Column {
     pub name: String,
+    /// As declared: often nothing.
+    pub type_name: String,
     pub affinity: Affinity,
 }
 
@@ -128,6 +132,7 @@ pub async fn table(connection: &mut dyn Connection, relation: &str) -> Result<Ta
         }
         columns.push(Column {
             affinity: Affinity::of(&text(&row[1]), strict),
+            type_name: text(&row[1]),
             name,
         });
     }
@@ -135,11 +140,16 @@ pub async fn table(connection: &mut dyn Connection, relation: &str) -> Result<Ta
     let mut key: Vec<_> = key.into_iter().map(|(_, name)| name).collect();
 
     let mut rowid = None;
-    if is_table && !without_rowid {
+    let mut order = vec![];
+    if is_table && without_rowid {
+        order.extend(key.iter().map(|name| quote(name)));
+    } else if is_table {
+        // A column of the table may have taken the name.
+        let free = |name: &&str| !columns.iter().any(|c| c.name.eq_ignore_ascii_case(name));
+        let number = ["rowid", "_rowid_", "oid"].into_iter().find(free);
+        order.extend(number.map(str::to_owned));
         if key.is_empty() {
-            // A column of the table may have taken the name.
-            let free = |name: &&str| !columns.iter().any(|c| c.name.eq_ignore_ascii_case(name));
-            rowid = ["rowid", "_rowid_", "oid"].into_iter().find(free);
+            rowid = number;
             key.extend(rowid.map(str::to_owned));
             automatic.extend(rowid.map(str::to_owned));
         } else if let [only] = &*key {
@@ -155,6 +165,7 @@ pub async fn table(connection: &mut dyn Connection, relation: &str) -> Result<Ta
         columns,
         key,
         rowid,
+        order,
         accepts_rows: is_table,
         automatic,
     })

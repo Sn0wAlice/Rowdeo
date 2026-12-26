@@ -61,7 +61,7 @@ pub async fn columns(
 }
 
 /// Runs a query of the flavor that lists columns of a table. Nothing when it has none.
-async fn names(
+pub async fn names(
     client: &Client,
     sql: Option<&str>,
     schema: &str,

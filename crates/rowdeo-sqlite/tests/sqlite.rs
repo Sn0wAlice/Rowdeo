@@ -11,11 +11,12 @@ use std::{
 };
 
 use rowdeo_core::{
-    Batch, Cell, Change, Column, ConnectConfig, Driver, Editing, Error, Execution, NodeKind,
-    READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls,
+    Batch, Cell, Change, Column, ConnectConfig, Driver, Editing, Error, Execution, Exploration,
+    ExploreQuery, NodeKind, READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls,
+    explore::{Measure, Scope},
 };
 use rowdeo_sqlite::SqliteDriver;
-use rowdeo_testkit::Sample;
+use rowdeo_testkit::{Parts, Sample, check_filters, part, read_exploration};
 use tokio::time::timeout;
 
 /// A folder of its own for each test, with a copy of the test data.
@@ -827,4 +828,120 @@ async fn a_failed_change_undoes_the_others() {
     .unwrap();
     let journal = once(&session, "SELECT message FROM journal").await.unwrap();
     assert_eq!(journal, [row(&[Some("Customer 1 is now Ada")])]);
+}
+
+async fn explore(
+    session: &Arc<dyn Session>,
+    table: &str,
+    filter: &str,
+    whole: bool,
+) -> (Exploration, Vec<Parts>) {
+    let query = ExploreQuery {
+        path: vec![table.into()],
+        filter: filter.into(),
+        whole,
+    };
+    let read = read_exploration(session.as_ref(), &query).await;
+    read.unwrap_or_else(|error| panic!("{table}: {error}"))
+}
+
+/// One column, by its name.
+fn column<'a>((plan, parts): &'a (Exploration, Vec<Parts>), name: &str) -> &'a Parts {
+    let index = plan.columns.iter().position(|column| column.name == name);
+    &parts[index.unwrap()]
+}
+
+/// Lower bounds.
+fn bins(parts: &Parts) -> Vec<&str> {
+    let bins = part(parts, "bin").into_iter();
+    bins.map(|bin| bin[0].as_deref().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn explores_every_table_and_view() {
+    let folder = Folder::new();
+    let session = folder.connect(true).await;
+    for node in session.introspect(&[]).await.unwrap() {
+        if node.name == "million" {
+            continue;
+        }
+        let explored = explore(&session, &node.name, "", false).await;
+        for (column, parts) in explored.0.columns.iter().zip(&explored.1) {
+            assert!(!part(parts, "rows").is_empty(), "{} {column:?}", node.name);
+            check_filters(session.as_ref(), std::slice::from_ref(&node.name), parts).await;
+        }
+    }
+    let types = explore(&session, "types", "", false).await;
+    let measures: Vec<_> = types.0.columns.iter().map(|c| c.measure).collect();
+    use Measure::*;
+    // What is in a column decides, not its type.
+    assert_eq!(
+        measures,
+        [Number, Value, Number, Value, Value, Value, Value]
+    );
+    assert_eq!(
+        part(column(&types, "u"), "distinct")[0][2].as_deref(),
+        Some("2")
+    );
+    let orders = explore(&session, "orders", "", false).await;
+    assert_eq!(orders.0.columns[3].measure, Time);
+    assert_eq!(
+        bins(column(&orders, "created_at"))[..2],
+        ["2023-12-31", "2024-01-02"]
+    );
+}
+
+#[tokio::test]
+async fn explores_numbers_by_round_steps_and_dates_by_the_calendar() {
+    let folder = Folder::new();
+    folder
+        .other()
+        .execute_batch(
+            "CREATE TABLE steps (a, b, c, d, e, f);
+            WITH RECURSIVE s (i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM s WHERE i < 999)
+            INSERT INTO steps SELECT i / 10.0 - 50, i * 9007199254740993, i * 1e-20, i * 1e290 - 1e292,
+                CASE WHEN i % 2 THEN date('2020-01-15', '+' || i || ' days')
+                    ELSE strftime('%Y-%m-%dT%H:%M:%SZ', '2020-01-15', '+' || i || ' days') END,
+                CASE i WHEN 0 THEN '0001-05-05' WHEN 1 THEN '9999-12-31' ELSE '2000-01-01' END FROM s;",
+        )
+        .unwrap();
+    let session = folder.connect(true).await;
+    let steps = explore(&session, "steps", "", false).await;
+    let path = ["steps".to_owned()];
+    for parts in &steps.1[..6] {
+        let bins = bins(parts);
+        assert!((5..=31).contains(&bins.len()), "{bins:?}");
+        check_filters(session.as_ref(), &path, parts).await;
+        let counts = part(parts, "bin").into_iter();
+        let counts = counts.map(|bin| bin[2].as_deref().unwrap().parse::<u32>().unwrap());
+        assert_eq!(counts.sum::<u32>(), 1000, "{bins:?}");
+    }
+    assert_eq!(bins(column(&steps, "a"))[..3], ["-50", "-45", "-40"]);
+    assert_eq!(bins(column(&steps, "e"))[..2], ["2020-01-01", "2020-04-01"]);
+    // `a`, `b`, `c` and `d` all rise together.
+    let correlation: f64 = steps.1[6][0][3].as_deref().unwrap().parse().unwrap();
+    assert!((correlation - 1.0).abs() < 1e-9, "{correlation}");
+
+    let some = explore(&session, "steps", "a < 0 -- note", false).await;
+    assert_eq!(part(&some.1[0], "rows")[0][2].as_deref(), Some("500"));
+}
+
+#[tokio::test]
+async fn explores_the_first_rows_of_a_big_table() {
+    let folder = Folder::new();
+    folder
+        .other()
+        .execute_batch("INSERT INTO million VALUES (NULL, 'one more')")
+        .unwrap();
+    let session = folder.connect(true).await;
+    let started = Instant::now();
+    let some = explore(&session, "million", "", false).await;
+    assert_eq!(some.0.scope, Scope::First { rows: 100_000 });
+    assert_eq!(part(&some.1[0], "max")[0][0].as_deref(), Some("100000"));
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let all = explore(&session, "million", "", true).await;
+    assert_eq!(all.0.scope, Scope::Whole);
+    assert_eq!(part(&all.1[0], "rows")[0][2].as_deref(), Some("1000001"));
+    let view = explore(&session, "customer_totals", "", false).await;
+    assert_eq!(view.0.scope, Scope::First { rows: 100_000 });
 }

@@ -2,9 +2,12 @@
 
 use std::{sync::Arc, time::Duration};
 
-use rowdeo_core::{Cell, Change, ConnectConfig, Error, Secret, Session, TableQuery, Tls, Values};
+use rowdeo_core::{
+    Cell, Change, ConnectConfig, Error, ExploreQuery, Secret, Session, TableQuery, Tls, Values,
+    explore::Scope,
+};
 use rowdeo_sqlite::SqliteDriver;
-use rowdeo_testkit::{Sample, run};
+use rowdeo_testkit::{Sample, part, read_exploration, run};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -256,5 +259,20 @@ async fn sends_the_token_to_the_chosen_address_only() {
             request.contains(&format!("host: 127.0.0.1:{port}\r\n")),
             "{request}"
         );
+    }
+}
+
+#[tokio::test]
+async fn explores_a_million_rows() {
+    let session = connect(config()).await.unwrap();
+    let query = ExploreQuery {
+        path: vec!["million".into()],
+        filter: String::new(),
+        whole: false,
+    };
+    let (plan, parts) = read_exploration(session.as_ref(), &query).await.unwrap();
+    assert_eq!(plan.scope, Scope::Whole);
+    for parts in &parts {
+        assert_eq!(part(parts, "distinct")[0][2].as_deref(), Some("1000000"));
     }
 }

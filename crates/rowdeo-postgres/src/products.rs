@@ -3,6 +3,11 @@
 
 use rowdeo_core::{Address, Capabilities, Product};
 
+use crate::{
+    explore::{self, Column},
+    questdb,
+};
+
 const PORT: u16 = 5432;
 
 const fn server(port: u16, tls: bool) -> Address {
@@ -39,7 +44,7 @@ pub const PRODUCTS: &[Product] = &[
             explain: true,
             locks: true,
             replication: true,
-            explore: false,
+            explore: true,
         },
     },
     Product {
@@ -54,7 +59,7 @@ pub const PRODUCTS: &[Product] = &[
             // `pg_locks` is there, and always empty.
             locks: false,
             replication: false,
-            explore: false,
+            explore: true,
         },
     },
     Product {
@@ -68,7 +73,7 @@ pub const PRODUCTS: &[Product] = &[
             explain: true,
             locks: true,
             replication: true,
-            explore: false,
+            explore: true,
         },
     },
     Product {
@@ -83,7 +88,7 @@ pub const PRODUCTS: &[Product] = &[
             explain: true,
             locks: true,
             replication: true,
-            explore: false,
+            explore: true,
         },
     },
     Product {
@@ -98,7 +103,7 @@ pub const PRODUCTS: &[Product] = &[
             explain: true,
             locks: false,
             replication: false,
-            explore: false,
+            explore: true,
         },
     },
     Product {
@@ -115,7 +120,7 @@ pub const PRODUCTS: &[Product] = &[
             explain: true,
             locks: false,
             replication: false,
-            explore: false,
+            explore: true,
         },
     },
     Product {
@@ -130,7 +135,7 @@ pub const PRODUCTS: &[Product] = &[
             explain: true,
             locks: true,
             replication: false,
-            explore: false,
+            explore: true,
         },
     },
 ];
@@ -160,6 +165,27 @@ pub struct Flavor {
     pub edits: bool,
     /// Knows `LIMIT 100 OFFSET 200`, rather than `LIMIT 200,300`.
     pub offset: bool,
+    /// Reads whether a table can be sampled, and about how many rows and bytes it has. Without it,
+    /// Explore counts the rows as far as it would read them, and never samples.
+    pub size: Option<&'static str>,
+    /// Explore reads all the rows of a table that has no more than this.
+    pub whole_rows: i64,
+    /// Reads the name of each column, that of its type (the one it is made of, for a domain) and its
+    /// category. It is given the name of the table, as a literal. Without it, the type that `columns` shows is all there is to know.
+    pub types: Option<fn(&str) -> String>,
+    /// The decimal type to compute with.
+    pub exact: &'static str,
+    /// The highest number it can take, if there are values above it.
+    pub highest: Option<&'static str>,
+    /// SQL that writes the result of another, a text, as a literal.
+    pub literal: fn(&str) -> String,
+    /// Writes the SQL that measures a column.
+    pub statement: fn(&Flavor, &Column, &str, &str) -> String,
+    /// Has `corr`.
+    pub correlates: bool,
+    /// Reads the names of the columns whose order costs nothing, for Explore to read the first
+    /// rows of a table. Without it, they are those of the storage.
+    pub first: Option<&'static str>,
 }
 
 macro_rules! databases {
@@ -207,6 +233,33 @@ macro_rules! relations {
     };
 }
 
+/// As the planner does: the rows per page of the last ANALYZE, times the pages of today. Before the
+/// first ANALYZE, rows of 100 bytes. Partitions count for their parent.
+macro_rules! size {
+    ($sampled:literal) => {
+        concat!(
+            "WITH RECURSIVE parts AS (
+                SELECT c.oid FROM pg_catalog.pg_class c
+                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = $1 AND c.relname = $2
+                UNION
+                SELECT i.inhrelid FROM pg_catalog.pg_inherits i JOIN parts ON i.inhparent = parts.oid
+            )
+            SELECT bool_and(c.relkind IN ('r', 'p', 'm')) AND ",
+            $sampled,
+            ", sum(CASE WHEN c.relpages > 0 AND c.reltuples > 0
+                    THEN c.reltuples / c.relpages * size / current_setting('block_size')::int
+                    ELSE size / 100 END)::int8,
+                sum(size)::int8
+            FROM parts JOIN pg_catalog.pg_class c ON c.oid = parts.oid
+            CROSS JOIN LATERAL (
+                SELECT CASE WHEN c.relkind IN ('r', 'm')
+                    THEN COALESCE(pg_catalog.pg_relation_size(c.oid), 0) ELSE 0 END AS size
+            ) s"
+        )
+    };
+}
+
 /// Names of the columns of the primary key, in order.
 pub const PRIMARY_KEY: &str = "SELECT a.attname::text
     FROM pg_catalog.pg_index i
@@ -248,6 +301,24 @@ const POSTGRES: Flavor = Flavor {
     kill: false,
     edits: true,
     offset: true,
+    size: Some(size!("true")),
+    whole_rows: 1_000_000,
+    exact: "numeric",
+    highest: None,
+    literal: |sql| format!("quote_literal({sql})"),
+    statement: explore::statement,
+    correlates: true,
+    types: Some(|_| {
+        "SELECT a.attname::text, COALESCE(b.typname, t.typname)::text, t.typcategory::text
+        FROM pg_catalog.pg_attribute a
+        JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
+        LEFT JOIN pg_catalog.pg_type b ON b.oid = t.typbasetype
+        WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped"
+            .into()
+    }),
+    first: None,
 };
 
 const TIMESCALEDB: Flavor = Flavor {
@@ -257,6 +328,15 @@ const TIMESCALEDB: Flavor = Flavor {
         ) || 'PostgreSQL ' || current_setting('server_version')",
     // Those of the extension, with the chunks of the hypertables.
     schemas: schemas!("|_?timescaledb_"),
+    // A compressed chunk says that it is empty, and TABLESAMPLE returns all of its rows. The views
+    // of the extension are only there when it is, hence a query inside of the query.
+    size: Some(size!(
+        "CASE WHEN to_regclass('timescaledb_information.chunks') IS NULL THEN true
+            ELSE pg_catalog.query_to_xml(format(
+                'SELECT 1 FROM timescaledb_information.chunks
+                WHERE is_compressed AND hypertable_schema = %L AND hypertable_name = %L LIMIT 1',
+                $1::text, $2::text), true, false, '')::text NOT LIKE '%<row%' END"
+    )),
     ..POSTGRES
 };
 
@@ -276,6 +356,9 @@ const COCKROACHDB: Flavor = Flavor {
     ),
     order: Some(PRIMARY_KEY),
     storage_order: None,
+    size: None,
+    whole_rows: 200_000,
+    first: Some(PRIMARY_KEY),
     ..POSTGRES
 };
 
@@ -287,6 +370,9 @@ const YUGABYTEDB: Flavor = Flavor {
         "CASE WHEN c.relkind IN ('r', 'm')
             THEN nullif(pg_catalog.pg_total_relation_size(c.oid), 0) END"
     ),
+    // No TABLESAMPLE, and a key is sorted by its hash: the first rows are any rows.
+    size: None,
+    whole_rows: 200_000,
     ..POSTGRES
 };
 
@@ -310,6 +396,13 @@ const GREENPLUM: Flavor = Flavor {
     ..POSTGRES
 };
 
+/// The key of a table or of a materialized view, hidden or not.
+const ROW_ID: &str = "SELECT a.name FROM rw_catalog.rw_columns a
+        JOIN pg_catalog.pg_class c ON c.oid = a.relation_id
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = $1 AND c.relname = $2 AND a.is_primary_key
+        ORDER BY a.position";
+
 /// A row inserted with a known key silently replaces the other one, and there are no read-write
 /// transactions: writing is left to the user's own SQL.
 const RISINGWAVE: Flavor = Flavor {
@@ -317,16 +410,17 @@ const RISINGWAVE: Flavor = Flavor {
     databases: databases!("''", "NULL::int8"),
     schemas: schemas!("|rw_catalog$"),
     relations: relations!("NULL::int8", "NULL::int8"),
-    order: Some(
-        "SELECT a.name FROM rw_catalog.rw_columns a
-        JOIN pg_catalog.pg_class c ON c.oid = a.relation_id
-        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = $1 AND c.relname = $2 AND a.is_primary_key
-        ORDER BY a.position",
-    ),
+    order: Some(ROW_ID),
     storage_order: None,
     kill: true,
     edits: false,
+    size: None,
+    whole_rows: 200_000,
+    first: Some(ROW_ID),
+    // Its `numeric` has 28 digits: enough for any bigint, and for the sum of many.
+    highest: Some("1e19"),
+    correlates: false,
+    types: None,
     ..POSTGRES
 };
 
@@ -344,6 +438,16 @@ const QUESTDB: Flavor = Flavor {
     storage_order: None,
     edits: false,
     offset: false,
+    size: None,
+    whole_rows: 200_000,
+    // The catalog only has the types of PostgreSQL that look like its own.
+    types: Some(|table| {
+        format!(
+            "SELECT \"column\", lower(type), NULL::text FROM table_columns({table})
+            WHERE $1 = 'public' AND $2 <> ''"
+        )
+    }),
+    statement: |_, column, from, narrow| questdb::statement(column, from, narrow),
     ..POSTGRES
 };
 
@@ -370,6 +474,13 @@ const H2: Flavor = Flavor {
     // A scan follows the storage.
     storage_order: None,
     edits: false,
+    size: None,
+    whole_rows: 200_000,
+    // Its `numeric` divides with thousands of digits.
+    exact: "decfloat(40)",
+    // A backslash is an ordinary character there.
+    literal: |sql| format!("'''' || replace({sql}, '''', '''''') || ''''"),
+    types: None,
     ..POSTGRES
 };
 

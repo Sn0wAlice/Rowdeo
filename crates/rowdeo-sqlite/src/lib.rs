@@ -1,6 +1,7 @@
 //! SQLite driver: files, and the libSQL server.
 
 mod edit;
+mod explore;
 mod file;
 mod introspect;
 mod server;
@@ -10,8 +11,8 @@ mod value;
 use std::{sync::Arc, time::Duration};
 
 use rowdeo_core::{
-    Address, Applied, Capabilities, Change, ConnectConfig, Driver, Editing, Error, Execution, Node,
-    Product, Result, Session, TableQuery, async_trait,
+    Address, Applied, Capabilities, Change, ConnectConfig, Driver, Editing, Error, Execution,
+    Exploration, ExploreQuery, Node, Product, Result, Session, TableQuery, async_trait,
 };
 use rusqlite::types::Value;
 use tokio::time::timeout;
@@ -23,7 +24,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     explain: true,
     locks: false,
     replication: false,
-    explore: false,
+    explore: true,
 };
 
 const POCKETBASE: &str = "pocketbase";
@@ -174,6 +175,13 @@ impl Session for SqliteSession {
             statement = statement.replacen('*', &format!("{rowid}, *"), 1);
         }
         Ok((connection, statement))
+    }
+
+    async fn explore(&self, query: &ExploreQuery) -> Result<(Box<dyn Execution>, Exploration)> {
+        let mut connection = self.connector.connect().await?;
+        let table = table_name(&query.path)?;
+        let exploration = explore::plan(&mut *connection, table, query).await?;
+        Ok((connection, exploration))
     }
 
     async fn editing(&self, path: &[String]) -> Result<Editing> {
