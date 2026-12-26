@@ -686,3 +686,15 @@ async fn copies_every_type_as_sql() {
     let refused = rowdeo_core::script::list(&ClickHouseDriver, &[column], &raw);
     assert!(refused.unwrap_err().to_string().contains("raw bytes"));
 }
+
+/// Nothing is declared here: only names suggest links.
+#[tokio::test]
+async fn follows_relations() {
+    let adapt = |sql: &str| match sql.starts_with("CREATE") {
+        true => format!("{sql} ENGINE = MergeTree"),
+        false => sql.to_owned(),
+    };
+    let config = config(false);
+    rowdeo_testkit::check_relations(&ClickHouseDriver, "clickhouse", config, &["default"], adapt)
+        .await;
+}

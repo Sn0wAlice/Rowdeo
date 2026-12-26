@@ -963,3 +963,32 @@ async fn explores_the_first_rows_of_a_big_table() {
     let view = explore(&session, "customer_totals", "", false).await;
     assert_eq!(view.0.scope, Scope::First { rows: 100_000 });
 }
+
+#[tokio::test]
+async fn follows_relations() {
+    let folder = Folder::new();
+    let config = config(&folder.path("test.db"), false);
+    let create = str::to_owned;
+    rowdeo_testkit::check_relations(&SqliteDriver, "sqlite", config, &[], create).await;
+}
+
+/// SQLite takes keys that name no column, that use another case, and that lead nowhere.
+#[tokio::test]
+async fn reads_loose_foreign_keys() {
+    let folder = Folder::new();
+    let sql = "CREATE TABLE Pairs (a, b, PRIMARY KEY (b, a));
+        CREATE TABLE users_x (ID INTEGER PRIMARY KEY);
+        CREATE TABLE loose (x REFERENCES USERS_X (id), y, z, w REFERENCES nowhere, v,
+            FOREIGN KEY (y, z) REFERENCES pairs, FOREIGN KEY (v) REFERENCES pairs (nope));";
+    folder.other().execute_batch(sql).unwrap();
+    let session = folder.connect(true).await;
+    let found = session.relations(&["loose".into()]).await.unwrap();
+    let mut found: Vec<_> = found
+        .into_iter()
+        .map(|r| (r.path.concat(), r.columns.join(","), r.others.join(",")))
+        .collect();
+    found.sort();
+    let owned = |(a, b, c): (&str, &str, &str)| (a.to_owned(), b.to_owned(), c.to_owned());
+    let expected = [("Pairs", "y,z", "b,a"), ("users_x", "x", "ID")].map(owned);
+    assert_eq!(found, expected);
+}

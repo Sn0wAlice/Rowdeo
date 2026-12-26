@@ -5,8 +5,8 @@ use std::{sync::Arc, time::Duration};
 
 use rowdeo_core::{
     Address, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, Exploration,
-    ExploreQuery, NodeKind, Product, READ_ONLY_REFUSAL, Result, Secret, Session, Sort, TableQuery,
-    Values, explore::Scope, script,
+    ExploreQuery, NodeKind, Product, READ_ONLY_REFUSAL, Relation, Result, Secret, Session, Sort,
+    TableQuery, Values, explore::Scope, relations, script,
 };
 use tokio::time::timeout;
 
@@ -456,4 +456,232 @@ pub async fn copy_types(
         expected.sort();
         assert_eq!(found, expected, "{sql}");
     }
+}
+
+/// The links between tables, both ways, and the rows they lead to. Where the product has
+/// `Capabilities::foreign_keys`, they are declared; anywhere, names suggest the others.
+///
+/// It makes its tables in `parent`, which must accept them, and drops them at the end. `adapt`
+/// changes what writes (CREATE TABLE, INSERT, DROP TABLE) for the servers that differ from the
+/// standard, and may add statements.
+pub async fn check_relations(
+    driver: &dyn Driver,
+    product: &str,
+    config: ConnectConfig,
+    parent: &[&str],
+    adapt: impl Fn(&str) -> String,
+) {
+    let product = find(driver, product);
+    let declared = product.capabilities.foreign_keys;
+    let session = connect(driver, product.id, config).await.unwrap();
+    let mut execution = session.open().await.unwrap();
+    let path = |table: &str| -> Vec<String> {
+        let names = parent.iter().chain([&table]);
+        names.map(ToString::to_string).collect()
+    };
+    let mut tables = vec![];
+    for table in [
+        "nav_shipments",
+        "nav_orders",
+        "nav_customers",
+        "nav_batches",
+    ] {
+        tables.push((table, session.target(&path(table)).await.map(|t| t.name)));
+    }
+    let write = async |execution: &mut Box<dyn Execution>, sql: &str| {
+        for statement in driver.split(&adapt(sql)) {
+            let done = run(execution, statement).await;
+            done.unwrap_or_else(|error| panic!("{error}: {statement}"));
+        }
+    };
+    let drop = async |execution: &mut Box<dyn Execution>| {
+        for (table, name) in &tables {
+            // SQLite only names the tables that exist.
+            let name = name.clone().unwrap_or_else(|_| driver.quote(table));
+            write(execution, &format!("DROP TABLE IF EXISTS {name}")).await;
+        }
+    };
+    // Left by a run that failed halfway.
+    drop(&mut execution).await;
+
+    let name = |table: &str| {
+        let names: Vec<_> = path(table).iter().map(|name| driver.quote(name)).collect();
+        // PostgreSQL cannot name a table with its database.
+        names[names.len().saturating_sub(2)..].join(".")
+    };
+    let key = |columns: &str, table: &str, others: &str| {
+        if declared {
+            let table = name(table);
+            format!(", FOREIGN KEY ({columns}) REFERENCES {table} ({others})")
+        } else {
+            String::new()
+        }
+    };
+    for (table, columns, foreign_keys) in [
+        (
+            "nav_customers",
+            "id bigint NOT NULL, sponsor_id bigint NULL, PRIMARY KEY (id)",
+            key("sponsor_id", "nav_customers", "id"),
+        ),
+        (
+            "nav_orders",
+            "id bigint NOT NULL, nav_customer_id bigint NULL, PRIMARY KEY (id)",
+            key("nav_customer_id", "nav_customers", "id"),
+        ),
+        (
+            "nav_batches",
+            "region bigint NOT NULL, code varchar(20) NOT NULL, PRIMARY KEY (region, code)",
+            String::new(),
+        ),
+        // Its customer is never declared.
+        (
+            "nav_shipments",
+            "id bigint NOT NULL, batch_region bigint NULL, batch_code varchar(20) NULL,
+                nav_customer_id bigint NULL, PRIMARY KEY (id)",
+            key("batch_region, batch_code", "nav_batches", "region, code"),
+        ),
+    ] {
+        let sql = format!("CREATE TABLE {} ({columns}{foreign_keys})", name(table));
+        write(&mut execution, &sql).await;
+    }
+    // Above 2^53, where a number that lost digits would find the other customer.
+    for (table, rows) in [
+        (
+            "nav_customers",
+            vec![
+                "9007199254740992, NULL",
+                "9007199254740993, 9007199254740992",
+            ],
+        ),
+        (
+            "nav_orders",
+            vec![
+                "1, 9007199254740993",
+                "2, 9007199254740993",
+                "3, 9007199254740992",
+                "4, NULL",
+            ],
+        ),
+        ("nav_batches", vec!["1, 'a''b'", "2, 'a''b'", "1, 'c'"]),
+        (
+            "nav_shipments",
+            vec![
+                "1, 1, 'a''b', 9007199254740993",
+                "2, 1, 'a''b', NULL",
+                "3, 2, 'a''b', NULL",
+            ],
+        ),
+    ] {
+        for row in rows {
+            let sql = format!("INSERT INTO {} VALUES ({row})", name(table));
+            write(&mut execution, &sql).await;
+        }
+    }
+
+    let (out, into) = (false, true);
+    let link = |table: &str, incoming, guessed, columns: &[&str], others: &[&str]| {
+        let owned = |names: &[&str]| names.iter().map(ToString::to_string).collect();
+        Relation {
+            path: path(table),
+            incoming,
+            guessed,
+            columns: owned(columns),
+            others: owned(others),
+        }
+    };
+    let customer = ["nav_customer_id"];
+    let batch = ["batch_region", "batch_code"];
+    let guessed = !declared;
+    // Each with the row it is followed from, and how many it finds.
+    let mut expected = vec![
+        (
+            "nav_orders",
+            link("nav_customers", out, guessed, &customer, &["id"]),
+            ("id = 1", 1),
+        ),
+        (
+            "nav_customers",
+            link("nav_orders", into, guessed, &["id"], &customer),
+            ("id = 9007199254740993", 2),
+        ),
+        (
+            "nav_shipments",
+            link("nav_customers", out, true, &customer, &["id"]),
+            ("id = 1", 1),
+        ),
+        (
+            "nav_customers",
+            link("nav_shipments", into, true, &["id"], &customer),
+            ("id = 9007199254740993", 1),
+        ),
+    ];
+    if declared {
+        expected.extend([
+            (
+                "nav_customers",
+                link("nav_customers", out, false, &["sponsor_id"], &["id"]),
+                ("id = 9007199254740993", 1),
+            ),
+            (
+                "nav_customers",
+                link("nav_customers", into, false, &["id"], &["sponsor_id"]),
+                ("id = 9007199254740992", 1),
+            ),
+            (
+                "nav_shipments",
+                link("nav_batches", out, false, &batch, &["region", "code"]),
+                ("id = 1", 1),
+            ),
+            (
+                "nav_batches",
+                link("nav_shipments", into, false, &["region", "code"], &batch),
+                ("region = 1 AND code = 'a''b'", 2),
+            ),
+        ]);
+    }
+    for (table, _) in &tables {
+        let found = session.relations(&path(table)).await.unwrap();
+        let wanted = expected.iter().filter(|(from, ..)| from == table);
+        let wanted: Vec<_> = wanted.map(|(_, relation, _)| relation).collect();
+        assert_eq!(found.len(), wanted.len(), "{table}: {found:?}");
+        for relation in wanted {
+            assert!(found.contains(relation), "{relation:?} not in {found:?}");
+        }
+        let first_guess = found.iter().position(|relation| relation.guessed);
+        let guesses = &found[first_guess.unwrap_or(found.len())..];
+        assert!(guesses.iter().all(|relation| relation.guessed), "{found:?}");
+    }
+    for (table, relation, (row, count)) in &expected {
+        let rows = |table: Vec<String>, filter: &str| TableQuery {
+            path: table,
+            filter: filter.into(),
+            sort: None,
+            limit: 100,
+            offset: 0,
+        };
+        let (mut reading, sql) = session.open_table(&rows(path(table), row)).await.unwrap();
+        let (columns, values) = run(&mut reading, &sql).await.unwrap();
+        let mut values = values.into_iter();
+        let (Some(row), None) = (values.next(), values.next()) else {
+            panic!("{sql} must find one row");
+        };
+        let (named, values): (Vec<_>, Vec<_>) = relation
+            .columns
+            .iter()
+            .zip(&relation.others)
+            .map(|(column, other)| {
+                let at = columns.iter().position(|c| c.name == *column).unwrap();
+                let column = Column {
+                    name: other.clone(),
+                    type_name: columns[at].type_name.clone(),
+                };
+                (column, row[at].clone())
+            })
+            .unzip();
+        let filter = relations::condition(driver, &named, &values).unwrap();
+        let found = read(session.as_ref(), rows(relation.path.clone(), &filter)).await;
+        let found = found.unwrap_or_else(|error| panic!("{error}: {filter}"));
+        assert_eq!(found.len(), *count, "{table}: {filter}");
+    }
+    drop(&mut execution).await;
 }

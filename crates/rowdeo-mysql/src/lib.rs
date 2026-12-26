@@ -15,8 +15,8 @@ use std::{sync::Arc, time::Duration};
 use client::{Client, Protocol};
 use rowdeo_core::{
     Address, Applied, Capabilities, Cell, Change, ConnectConfig, Driver, Editing, Error, Execution,
-    Exploration, ExploreQuery, Kind, Node, Product, READ_ONLY_REFUSAL, Result, Session, Syntax,
-    TableQuery, Target, Tls, async_trait, tls_config,
+    Exploration, ExploreQuery, Kind, Node, Product, READ_ONLY_REFUSAL, Relation, Result, Session,
+    Syntax, TableQuery, Target, Tls, async_trait, tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{
@@ -158,6 +158,7 @@ impl Driver for MysqlDriver {
         Ok(Arc::new(MysqlSession {
             connector,
             product: product.id,
+            foreign_keys: product.capabilities.foreign_keys,
             location: location.into_iter().flatten().flatten().collect(),
             version: format!("{} {}", product.name, version.unwrap_or_default()),
             browsing: Mutex::new(client),
@@ -168,6 +169,7 @@ impl Driver for MysqlDriver {
 struct MysqlSession {
     connector: Arc<Connector>,
     product: &'static str,
+    foreign_keys: bool,
     version: String,
     /// The database, if one was chosen.
     location: Vec<String>,
@@ -242,6 +244,14 @@ impl Session for MysqlSession {
         let mut client = self.connector.connect(Some(database)).await?;
         self.expect_one(&mut client, &statement)?;
         Ok((self.execution(client), statement))
+    }
+
+    async fn relations(&self, path: &[String]) -> Result<Vec<Relation>> {
+        // Not checked on these servers yet. Remove a name once its `follows_relations` passes.
+        if matches!(self.product, "singlestore" | "doris" | "starrocks") {
+            return Ok(vec![]);
+        }
+        introspect::relations(&mut *self.browse().await?, self.foreign_keys, path).await
     }
 
     async fn target(&self, path: &[String]) -> Result<Target> {

@@ -158,13 +158,20 @@ header[hidden] ~ main {
   font-size: 11px;
   text-overflow: ellipsis;
 }
-.arrow {
+.arrow,
+.link {
+  flex: none;
   display: flex;
   margin: 0 -3px;
 }
-.arrow:empty {
+.link {
+  color: var(--muted);
+}
+.arrow:empty,
+.link:empty {
   display: none;
 }
+.link svg,
 .arrow svg {
   width: 14px;
   height: 14px;
@@ -208,6 +215,24 @@ header[hidden] ~ main {
 .row > .number,
 .editor.number {
   text-align: right;
+}
+/* Over the start of a number and the end of a text, in the row at hand only. */
+.row > :has(> .go) {
+  position: relative;
+}
+.row .go {
+  visibility: hidden;
+  position: absolute;
+  inset: 2px 2px 2px auto;
+  height: auto;
+  background: linear-gradient(var(--tint) 0 0) var(--surface);
+}
+.row > .number > .go {
+  inset: 2px auto 2px 2px;
+}
+.row:hover .go,
+.row.current .go {
+  visibility: visible;
 }
 .odd {
   --tint: color-mix(in srgb, var(--vscode-foreground) 2.5%, transparent);

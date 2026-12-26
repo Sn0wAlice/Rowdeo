@@ -30,6 +30,10 @@ Click a column header to sort by it, again for the other direction, and a third 
 
 **Search loaded rows** looks for a text in the rows already loaded, in every column and without minding capitals. It is instant but does not ask the server: the bottom of the tab says how many rows were searched. For the whole table, use `WHERE`.
 
+### Related rows
+
+From a row, [follow its foreign keys](Follow-Relations) to the rows of other tables, in both directions.
+
 ## The grid
 
 - Drag the edge of a header to resize a column.

@@ -66,6 +66,18 @@ export interface Target {
   beforeValues: string | null;
 }
 
+/** A link of a table with another one (`Relation` in rowdeo-core). */
+export interface Relation {
+  path: string[];
+  /** The other table refers to this one. */
+  incoming: boolean;
+  /** Nothing declares it: the user always sees that. */
+  guessed: boolean;
+  /** Of this table, then of the other one, in the same order. */
+  columns: string[];
+  others: string[];
+}
+
 export interface CopiedRows {
   columns: Column[];
   rows: (string | null)[][];
@@ -212,7 +224,7 @@ export type TableView = "rows" | "explore";
 
 export type ToTable =
   /** First message, and again when the user asks for another view from the tree. */
-  | { type: "open"; canExplore: boolean; view: TableView }
+  | { type: "open"; canExplore: boolean; view: TableView; filter: string | null }
   | { type: "exploring"; id: number; exploration: Exploration }
   /** What was found in the column at `index`, or in the whole table after the last one. */
   | { type: "explored"; id: number; index: number; parts: Part[] }
@@ -224,6 +236,8 @@ export type ToTable =
   | { type: "editing"; id: number; readOnly: boolean; editing: Editing; key: string[] }
   | { type: "copyAs" }
   | RowsJson
+  /** The links of the table at `path`, the one of the tab. */
+  | { type: "relations"; path: string[]; relations: Relation[] }
   | { type: "review"; sql: string }
   /** The first `applied` changes are written; `error` says why the others are not. */
   | { type: "saved"; applied: number; error: string | null }
@@ -236,6 +250,8 @@ export type FromTable =
   | ({ type: "load" } & TableRequest)
   | { type: "cancel" }
   | { type: "pending"; count: number }
+  /** To the rows of another table, from a cell or from the whole row. */
+  | { type: "follow"; columns: Column[]; row: (string | null)[]; column: string | null }
   | { type: "review"; changes: Change[] }
   /** The changes of the last review. */
   | { type: "save" }

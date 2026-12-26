@@ -1,6 +1,10 @@
 //! Catalog queries behind the tree view: database > tables and views > columns.
 
-use rowdeo_core::{Cell, Editing, Node, NodeKind, Result, size_text};
+use rowdeo_core::{
+    Cell, Editing, Node, NodeKind, Relation, Result,
+    relations::{self, ForeignKey, Identifier},
+    size_text,
+};
 
 use crate::client::Client;
 
@@ -201,4 +205,50 @@ pub async fn editing(client: &mut Client, database: &str, table: &str) -> Result
         key,
         automatic,
     })
+}
+
+/// The links of the table at `path`: database and name. `declared`: the server has foreign keys.
+pub async fn relations(
+    client: &mut Client,
+    declared: bool,
+    path: &[String],
+) -> Result<Vec<Relation>> {
+    let (database, table) = crate::table_path(path)?;
+    let database = || Some(database.to_owned());
+    let mut keys = vec![];
+    if declared {
+        let sql = "SELECT CONSTRAINT_NAME, TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME,
+                REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME
+            FROM information_schema.KEY_COLUMN_USAGE
+            WHERE REFERENCED_TABLE_NAME IS NOT NULL
+                AND (TABLE_SCHEMA = ? OR REFERENCED_TABLE_SCHEMA = ?)
+            ORDER BY TABLE_SCHEMA, TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION";
+        let (rows, _) = client.run(sql, &[database(), database()]).await?;
+        keys = relations::foreign_keys(rows.into_iter().map(|mut row| {
+            let mut next = |i| text(row.get_mut(i));
+            let name = next(0);
+            let key = ForeignKey {
+                from: vec![next(1), next(2)],
+                columns: vec![next(3)],
+                to: vec![next(4), next(5)],
+                others: vec![next(6)],
+            };
+            (name, key)
+        }));
+    }
+    let sql = "SELECT c.TABLE_NAME, c.COLUMN_NAME, c.COLUMN_TYPE
+        FROM information_schema.COLUMNS c
+        JOIN information_schema.TABLES t
+        ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
+        WHERE c.TABLE_SCHEMA = ? AND LOWER(c.COLUMN_NAME) LIKE '%id'
+            AND (t.TABLE_TYPE LIKE '%TABLE' OR c.TABLE_NAME = ?)
+        ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION";
+    let (rows, _) = client.run(sql, &[database(), Some(table.into())]).await?;
+    let identifiers = rows.into_iter().map(|mut row| Identifier {
+        table: text(row.get_mut(0)),
+        column: text(row.get_mut(1)),
+        type_name: text(row.get_mut(2)),
+    });
+    let identifiers: Vec<_> = identifiers.collect();
+    Ok(relations::relations(path, &keys, &identifiers))
 }

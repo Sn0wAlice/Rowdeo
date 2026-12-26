@@ -1,6 +1,7 @@
 // What every webview is made of. The styles are in `base.css`.
 
 import add from "@vscode/codicons/src/icons/add.svg";
+import go from "@vscode/codicons/src/icons/arrow-right.svg";
 import down from "@vscode/codicons/src/icons/arrow-down.svg";
 import up from "@vscode/codicons/src/icons/arrow-up.svg";
 import chevron from "@vscode/codicons/src/icons/chevron-down.svg";
@@ -13,6 +14,8 @@ import graph from "@vscode/codicons/src/icons/graph.svg";
 import busy from "@vscode/codicons/src/icons/loading.svg";
 import panel from "@vscode/codicons/src/icons/layout-sidebar-right.svg";
 import ok from "@vscode/codicons/src/icons/pass.svg";
+import references from "@vscode/codicons/src/icons/references.svg";
+import guess from "@vscode/codicons/src/icons/question.svg";
 import redo from "@vscode/codicons/src/icons/redo.svg";
 import refresh from "@vscode/codicons/src/icons/refresh.svg";
 import search from "@vscode/codicons/src/icons/search.svg";
@@ -29,10 +32,13 @@ const ICONS = {
   down,
   error,
   export: exported,
+  go,
+  guess,
   graph,
   ok,
   panel,
   redo,
+  references,
   refresh,
   search,
   trash,

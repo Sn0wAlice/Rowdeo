@@ -1138,6 +1138,28 @@ async fn explores_a_big_table_by_its_first_rows(server: Server) {
     assert_eq!(plan.scope, Scope::First { rows: 100_000 });
 }
 
+async fn follows_relations(server: Server) {
+    let model = match server.product {
+        "doris" => "UNIQUE KEY",
+        "starrocks" => "PRIMARY KEY",
+        _ => "",
+    };
+    let create = |sql: &str| match sql.split_once(", PRIMARY KEY (") {
+        // Their key comes after the columns.
+        Some((columns, key)) if !model.is_empty() => {
+            let key = key.trim_end_matches(')');
+            format!(
+                "{columns}) {model} ({key}) DISTRIBUTED BY HASH ({key}) BUCKETS 1
+                PROPERTIES ('replication_num' = '1')"
+            )
+        }
+        _ => sql.to_owned(),
+    };
+    let config = server.config(false);
+    let parent = ["scratch"];
+    rowdeo_testkit::check_relations(&MysqlDriver, server.product, config, &parent, create).await;
+}
+
 macro_rules! server {
     ($name:ident, $port:literal, heavy: $heavy:meta, $($test:ident($($argument:expr),*))*) => {
         mod $name {
@@ -1155,6 +1177,7 @@ macro_rules! server {
 
 server! { mysql, 55500, heavy: any(),
     keeps_the_common_contract()
+    follows_relations()
     copies_every_type_as_sql()
     explores_every_table_and_view()
     explores_a_big_table_by_its_first_rows()
@@ -1181,6 +1204,7 @@ server! { mysql, 55500, heavy: any(),
 
 server! { mariadb, 55501, heavy: any(),
     keeps_the_common_contract()
+    follows_relations()
     copies_every_type_as_sql()
     explores_every_table_and_view()
     explores_a_big_table_by_its_first_rows()
@@ -1208,6 +1232,7 @@ server! { mariadb, 55501, heavy: any(),
 
 server! { tidb, 55502, heavy: any(),
     keeps_the_common_contract()
+    follows_relations()
     copies_every_type_as_sql()
     explores_every_table_and_view()
     explores_a_big_table_by_its_first_rows()
@@ -1232,6 +1257,7 @@ server! { tidb, 55502, heavy: any(),
 
 server! { singlestore, 55503, heavy: all(),
     keeps_the_common_contract()
+    follows_relations()
     copies_every_type_as_sql()
     explores_every_table_and_view()
     explores_a_big_table_by_its_first_rows()
@@ -1344,6 +1370,7 @@ mod any {
 
 server! { doris, 55504, heavy: all(),
     keeps_the_common_contract()
+    follows_relations()
     copies_every_type_as_sql()
     explores_every_table_and_view()
     explores_a_big_table_by_its_first_rows()
@@ -1368,6 +1395,7 @@ server! { doris, 55504, heavy: all(),
 
 server! { starrocks, 55505, heavy: all(),
     keeps_the_common_contract()
+    follows_relations()
     copies_every_type_as_sql()
     explores_every_table_and_view()
     explores_a_big_table_by_its_first_rows()

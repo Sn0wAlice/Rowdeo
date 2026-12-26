@@ -14,6 +14,12 @@ const MAC = navigator.platform.startsWith("Mac");
 /** Longer texts are cut in the cells; the side panel shows them whole. */
 const CELL_CHARS = 300;
 
+/** Where a column or a cell leads. `guessed`: nothing declares it, and it must show. */
+export interface Link {
+  text: string;
+  guessed: boolean;
+}
+
 /** What the grid shows. */
 export interface Source {
   readonly columns: Column[];
@@ -24,6 +30,8 @@ export interface Source {
   /** Classes of a row and of a cell with unsaved changes. */
   rowMark?(index: number): string | undefined;
   cellMark?(index: number, column: number): string | undefined;
+  /** Its text is the name of the button that follows it. */
+  link?(index: number, column: number): Link | undefined;
 }
 
 interface Options {
@@ -32,6 +40,7 @@ interface Options {
   /** The last rows are on screen. */
   onEnd?: () => void;
   onSelect?: () => void;
+  onFollow?: (row: number, column: number) => void;
   onRefuse?: (reason: CopyRefusal) => void;
   canEdit?: (row: number) => boolean;
   onEdit?: (row: number, column: number, value: string) => void;
@@ -46,6 +55,8 @@ export interface Viewer {
   replace(source: Source): void;
   /** Arrow next to the sorted column. */
   sorted(column: string | undefined, descending: boolean): void;
+  /** Says in the headers what the columns are linked to. */
+  linked(linkOf: (column: string) => Link | undefined): void;
   /** The cell that the keyboard moves. */
   selected(): Cell | undefined;
   area(): Area | undefined;
@@ -143,13 +154,15 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
       header.dataset["column"] = String(column);
       const type = document.createElement("small");
       type.textContent = typeName;
+      const link = document.createElement("span");
+      link.className = "link";
       const arrow = document.createElement("span");
       arrow.className = "arrow";
       const grip = document.createElement("i");
       grip.addEventListener("pointerdown", (event) => {
         resize(event, column);
       });
-      header.append(label, arrow, type, grip);
+      header.append(label, link, arrow, type, grip);
       head.append(header);
     });
     scroller.setAttribute("aria-colcount", String(rows.columns.length));
@@ -222,6 +235,16 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
         element.classList.toggle("in", inside && several);
         if (focus?.row === index && focus.column === column) {
           element.id = "selected";
+        }
+        const link = rows?.link?.(index, column);
+        if (link) {
+          // F12 does the same from the keyboard.
+          const go = document.createElement("button");
+          go.className = "go quiet square";
+          go.tabIndex = -1;
+          go.title = go.ariaLabel = link.text;
+          go.innerHTML = icon(link.guessed ? "guess" : "go");
+          element.append(go);
         }
         line.append(element);
       });
@@ -403,7 +426,20 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
       select(at.row, column, true, dragging === "rows" ? "rows" : undefined);
     }
   });
+  body.addEventListener("click", (event) => {
+    const link = (event.target as HTMLElement).closest(".go")?.parentElement;
+    if (link) {
+      const [row, column] = [Number(link.dataset["row"]), Number(link.dataset["column"])];
+      select(row, column);
+      options.onFollow?.(row, column);
+    }
+  });
   body.addEventListener("mousedown", (event) => {
+    if ((event.target as HTMLElement).closest(".go")) {
+      // The keyboard stays in the grid.
+      event.preventDefault();
+      return;
+    }
     const at = cellAt(event);
     if (!at) {
       return;
@@ -536,6 +572,17 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
       options.onSelect?.();
       scroller.scrollTop = 0;
       draw();
+    },
+    linked(linkOf) {
+      rows?.columns.forEach(({ name, typeName }, index) => {
+        const header = head.children[index + 1] as HTMLElement | undefined;
+        const mark = header?.querySelector(".link");
+        const link = linkOf(name);
+        if (header && mark) {
+          header.title = `${name} (${typeName})${link ? `\n${link.text}` : ""}`;
+          mark.innerHTML = link ? icon(link.guessed ? "guess" : "references") : "";
+        }
+      });
     },
     sorted(column, descending) {
       rows?.columns.forEach(({ name }, index) => {

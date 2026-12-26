@@ -15,6 +15,7 @@ Rowdeo is in preview.
 - **Connect.** PostgreSQL, TimescaleDB, CockroachDB, YugabyteDB, Greenplum, RisingWave, QuestDB, H2, MySQL, MariaDB, TiDB, SingleStore, Apache Doris, StarRocks, SQL Server, ClickHouse, SQLite, PocketBase, libSQL and DuckDB. CSV, Parquet, Excel, Avro and Arrow files too.
 - **Browse.** Databases, schemas, tables, views and columns, in a tree.
 - **Look.** Click a table to see its rows. Filter with your own `WHERE`, sort by a column, search what is loaded; more rows load as you scroll.
+- **Follow.** Go from a row to the ones it is linked to, in both directions. Links that no foreign key declares are guessed from the names, and shown as guesses.
 - **Explore.** See a table as a dashboard: totals, a chart per column and what stands out. Click a value to filter by it.
 - **Edit.** On a read-write connection, double-click a cell to change it. Add, duplicate or delete rows, undo what you regret, then review the SQL before anything is written. Most databases save all the changes or none, and need a primary key to update and delete. [What each one allows](https://github.com/Sn0wAlice/Rowdeo/wiki/Edit-Rows#what-each-database-allows) is in the documentation.
 - **Read one row.** Open it on the side of the grid as a form or as JSON, and go from row to row with the keyboard. Where you can edit, change it there, or give several rows the same value at once.

@@ -1,6 +1,10 @@
 //! Catalog queries behind the tree view: database > schema > tables and views > columns.
 
-use rowdeo_core::{Editing, Node, NodeKind, Result, size_text};
+use rowdeo_core::{
+    Editing, Node, NodeKind, Relation, Result,
+    relations::{self, ForeignKey, Identifier},
+    size_text,
+};
 use tokio_postgres::{Client, Row, types::ToSql};
 
 use crate::{
@@ -43,7 +47,7 @@ pub async fn schemas(client: &Client, flavor: &Flavor) -> Result<Vec<Node>> {
     nodes(client, NodeKind::Schema, flavor.schemas, &[]).await
 }
 
-pub async fn relations(client: &Client, flavor: &Flavor, schema: &str) -> Result<Vec<Node>> {
+pub async fn tables(client: &Client, flavor: &Flavor, schema: &str) -> Result<Vec<Node>> {
     nodes(client, NodeKind::Table, flavor.relations, &[&schema]).await
 }
 
@@ -134,4 +138,38 @@ pub async fn editing(
             .map(|row| row.get(0))
             .collect(),
     })
+}
+
+/// The links of the table at `path`: database, schema and name.
+pub async fn relations(
+    client: &Client,
+    flavor: &Flavor,
+    path: &[String; 3],
+) -> Result<Vec<Relation>> {
+    let [database, schema, relation] = path;
+    let mut keys = vec![];
+    if let Some(sql) = flavor.foreign_keys {
+        // The name of the key, then the schema, the table and the column on each side.
+        let rows = client.query(sql, &[&schema]).await.map_err(error)?;
+        keys = relations::foreign_keys(rows.iter().map(|row| {
+            let table = |i| vec![database.clone(), row.get(i), row.get(i + 1)];
+            let key = ForeignKey {
+                from: table(1),
+                columns: vec![row.get(3)],
+                to: table(4),
+                others: vec![row.get(6)],
+            };
+            (row.get(0), key)
+        }));
+    }
+    let params: &[&(dyn ToSql + Sync)] = &[&schema, &relation];
+    let rows = client.query(flavor.identifiers, params).await;
+    let rows = rows.map_err(error)?;
+    let identifiers = rows.iter().map(|row| Identifier {
+        table: row.get(0),
+        column: row.get(1),
+        type_name: row.get(2),
+    });
+    let identifiers: Vec<_> = identifiers.collect();
+    Ok(relations::relations(path, &keys, &identifiers))
 }

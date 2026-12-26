@@ -3,6 +3,7 @@ import * as vscode from "vscode";
 import type { Connections } from "./connections.ts";
 import { copyAs, rowsJson, setFocus } from "./copy.ts";
 import { exportTable } from "./export.ts";
+import { follow } from "./follow.ts";
 import { errorMessage, showError } from "./form.ts";
 import type {
   Batch,
@@ -13,6 +14,7 @@ import type {
   ExploreRequest,
   FromTable,
   Part,
+  Relation,
   TableRequest,
   TableView,
   Target,
@@ -30,7 +32,7 @@ export class TableTabs {
   readonly #sidecar: Sidecar;
   readonly #connections: Connections;
   /** How to show another view in the tabs that are open. */
-  readonly #open = new Map<string, (view: TableView) => void>();
+  readonly #open = new Map<string, (view: TableView, filter: string | null) => void>();
 
   constructor(extensionUri: vscode.Uri, sidecar: Sidecar, connections: Connections) {
     this.#extensionUri = extensionUri;
@@ -38,31 +40,43 @@ export class TableTabs {
     this.#connections = connections;
   }
 
-  show(connection: Connection, path: string[], icon: string, view: TableView = "rows"): void {
-    const key = JSON.stringify([connection.id, ...path]);
+  /**
+   * A `filter` is for rows related to those of another tab. They have a tab of their own, one per
+   * table: the user may be working in the other.
+   */
+  show(
+    connection: Connection,
+    path: string[],
+    icon: string,
+    view: TableView = "rows",
+    filter: string | null = null,
+  ): void {
+    const key = JSON.stringify([connection.id, path, filter !== null]);
     const again = this.#open.get(key);
     if (again) {
-      again(view);
+      again(view, filter);
       return;
     }
+    const title = `${path.at(-1) ?? ""}${filter === null ? "" : " (related)"}`;
     const root = webviewRoot(this.#extensionUri);
     const panel = vscode.window.createWebviewPanel(
       "rowdeo.table",
-      path.at(-1) ?? "",
+      title,
       vscode.ViewColumn.Active,
       { enableScripts: true, localResourceRoots: [root], retainContextWhenHidden: true },
     );
     panel.iconPath = new vscode.ThemeIcon(icon);
     const post = (message: ToTable): void => void panel.webview.postMessage(message);
-    const open = async (view: TableView): Promise<void> => {
+    const open = async (): Promise<void> => {
       const products = await this.#sidecar.products();
       const product = products.find(({ id }) => id === connection.driver);
-      post({ type: "open", canExplore: product?.capabilities.explore ?? false, view });
+      post({ type: "open", canExplore: product?.capabilities.explore ?? false, view, filter });
     };
 
     const askSelection = (): void => {
       post({ type: "copyAs" });
     };
+    let relations: Relation[] | undefined;
     let target: Target | undefined;
     const readTarget = async (): Promise<Target> => {
       const sessionId = await this.#connections.session(connection.id);
@@ -146,6 +160,12 @@ export class TableTabs {
         const readOnly = this.#connections.get(connection.id)?.readOnly ?? true;
         target = await readTarget();
         post({ type: "editing", id, readOnly, editing, key: target.key });
+        if (!relations) {
+          const params = { sessionId, path };
+          type Found = { relations: Relation[] };
+          ({ relations } = await this.#sidecar.request<Found>("relations", params));
+          post({ type: "relations", path, relations });
+        }
       } catch (error) {
         // The webview ignores the errors of an older request.
         if (running === undefined) {
@@ -200,7 +220,11 @@ export class TableTabs {
       };
       switch (message.type) {
         case "ready":
-          await open(view).catch(refused);
+          // VS Code may drop the focus of a page that was still loading, and nothing has it then.
+          if (filter !== null && panel.active) {
+            panel.reveal();
+          }
+          await open().catch(refused);
           break;
         case "explore":
           await explore(message);
@@ -244,7 +268,22 @@ export class TableTabs {
           );
           break;
         case "pending":
-          panel.title = `${message.count > 0 ? "● " : ""}${path.at(-1) ?? ""}`;
+          panel.title = `${message.count > 0 ? "● " : ""}${title}`;
+          break;
+        case "follow":
+          try {
+            const sessionId = await this.#connections.session(connection.id);
+            const refocus = (): void => {
+              panel.reveal();
+            };
+            const known = relations ?? [];
+            const other = await follow(this.#sidecar, sessionId, path, known, message, refocus);
+            if (other) {
+              this.show(connection, other.path, "table", "rows", other.filter);
+            }
+          } catch (error) {
+            showError(error);
+          }
           break;
         case "review":
           await review(message.changes).catch(refused);
@@ -254,9 +293,11 @@ export class TableTabs {
           break;
       }
     });
-    this.#open.set(key, (next) => {
+    this.#open.set(key, (nextView, nextFilter) => {
+      // Also for a tab that is not ready yet, which asks for them when it is.
+      [view, filter] = [nextView, nextFilter];
       panel.reveal();
-      void open(next);
+      void open();
     });
     panel.onDidDispose(() => {
       setFocus(askSelection, false);
