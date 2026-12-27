@@ -2,6 +2,8 @@
 
 The query builder writes a `SELECT` for you: pick tables, join them, tick columns. The SQL stays in sight and follows each choice, so it is also a way to learn it.
 
+![Three joined tables in the query builder, with the SQL on the right](images/builder.webp)
+
 ## Start
 
 - Right-click a table, a view or a connection in the tree, then **Build Query…**

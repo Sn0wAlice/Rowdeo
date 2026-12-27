@@ -25,6 +25,8 @@ Changes wait in the tab, which gets a dot next to its name. While there are any,
 
 If something fails where changes are not all or nothing, Rowdeo says what was written. New rows that were not stay in the tab. The other rows are read again, so changes to them that were not written must be made again.
 
+![Three changes to a table, and the SQL to review before saving them](images/edit.webp)
+
 ## What each database allows
 
 | Database | Add rows | Change and delete rows | If something fails |

@@ -4,6 +4,8 @@ A plan is the way the server chose to run a statement: which tables it reads, wi
 
 It repeats what the server says, and gives no advice: a big step is not always a problem.
 
+![A query, and its measured plan with the step that takes the most time](images/plan.webp)
+
 ## Open a plan
 
 In a SQL file, right-click the play button of the editor, or open the arrow next to it:

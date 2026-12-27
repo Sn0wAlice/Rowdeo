@@ -1,56 +1,135 @@
 # Rowdeo
 
-Rope in your data. Browse and query PostgreSQL, MySQL, MariaDB, ClickHouse, SQLite and more without leaving VS Code.
+**Rope in your data.** Browse, query, edit and chart your databases without leaving VS Code.
 
-Rowdeo is in beta.
+PostgreSQL, MySQL, MariaDB, SQL Server, ClickHouse, MongoDB, SQLite, DuckDB and [more](#databases). CSV, Parquet and Excel files too. Read-only until you say otherwise, and no telemetry.
+
+[Get started](https://github.com/Sn0wAlice/Rowdeo/wiki/Getting-Started) · [Documentation](https://github.com/Sn0wAlice/Rowdeo/wiki) · [Security](https://github.com/Sn0wAlice/Rowdeo/wiki/Security) · [Report a problem](https://github.com/Sn0wAlice/Rowdeo/issues)
+
+![Several databases in the side bar, with the columns of a table, and its rows on the right](https://raw.githubusercontent.com/Sn0wAlice/Rowdeo/main/wiki/images/table.webp)
+
+> Rowdeo is in beta. It runs on Windows, Linux and Macs with Apple silicon. On an Intel Mac, [build it from source](https://github.com/Sn0wAlice/Rowdeo/wiki/Getting-Started#build-it-yourself).
 
 ## Get started
 
 1. Open the Rowdeo view in the activity bar and choose **Add Connection**.
 2. Fill in the form, then **Test Connection** and **Save**.
-3. Open a `.sql` file and press `Cmd+Alt+Enter` on macOS, or `Ctrl+Alt+Enter` elsewhere. Rowdeo asks which connection to use the first time.
+3. Click a table to see its rows. Or open a `.sql` file and press `Cmd+Alt+Enter` on macOS, `Ctrl+Alt+Enter` elsewhere: Rowdeo asks which connection to use the first time.
 
-## What it does
+## Reports that query your database
 
-- **Documents.** Write Markdown in a `.rdeo` file, with blocks that hold a query: they become bars, lines, donuts, activity calendars and more when you run them. The last results stay on your computer, never in the file.
-- **Connect.** PostgreSQL, TimescaleDB, CockroachDB, YugabyteDB, Greenplum, RisingWave, QuestDB, H2, MySQL, MariaDB, TiDB, SingleStore, Apache Doris, StarRocks, SQL Server, ClickHouse, MongoDB, SQLite, PocketBase, libSQL and DuckDB. CSV, Parquet, Excel, Avro and Arrow files too.
-- **Browse.** Databases, schemas, tables, views and columns, in a tree.
-- **Look.** Click a table to see its rows. Filter a column by value or by period, write your own `WHERE`, save the filters you use often, sort by a column, search what is loaded; more rows load as you scroll.
-- **History and library.** Find and rerun what you ran, keep your queries in folders and your tables at hand. All of it stays on your computer.
-- **Search.** Find a value, or the name of a table or column, in a whole connection. Each table has 10 seconds, and you see what was not read.
-- **Follow.** Go from a row to the ones it is linked to, in both directions. Links that no foreign key declares are guessed from the names, and shown as guesses.
-- **Explore.** See a table as a dashboard: totals, a chart per column and what stands out. Click a value to filter by it.
-- **Edit.** On a read-write connection, double-click a cell to change it. Add, duplicate or delete rows, undo what you regret, then review the SQL before anything is written. Most databases save all the changes or none, and need a primary key to update and delete. [What each one allows](https://github.com/Sn0wAlice/Rowdeo/wiki/Edit-Rows#what-each-database-allows) is in the documentation.
-- **Read one row.** Open it on the side of the grid as a form or as JSON, and go from row to row with the keyboard. Where you can edit, change it there, or give several rows the same value at once. Points and shapes are drawn on a grid of latitudes and longitudes, without anything from the Internet.
-- **Format.** Show a column as amounts, percentages, links, indented JSON, UUID or hexadecimal. Only the display changes: copies, edits and exports keep the exact values.
-- **Query.** Run a whole `.sql` file or just the selection. Several statements give several results.
-- **Execution plans.** See how the server runs a statement as a tree, with the heaviest step in words. The estimate does not run the statement; measuring it does, and Rowdeo asks first where it could write. PostgreSQL, MySQL, MariaDB, DuckDB, and estimates only for ClickHouse, SQLite and TiDB.
-- **Complete.** Tables, columns, keywords and enum values are suggested as you type.
-- **Read SQL.** Format a file or a selection: only spaces and line breaks change. `F12` goes to an alias, or to the statements that make a table or a view.
-- **Make the grid yours.** Go to a column by its name, show rows as columns to compare them, and hide the buttons you never use. A click on a table opens a preview, and the next one takes its place.
-- **Handle big results.** Rows load in batches and the grid only draws what you see. Loading pauses after a million rows; change that with `rowdeo.results.maxRows`.
-- **Copy.** Select cells, rows or columns and copy them as CSV, JSON, Markdown, HTML, XML, `INSERT`, `UPDATE` or an `IN` list, in the SQL of your database.
-- **Charts.** Draw bars, lines, areas, pies or points from any table, any result or the cells you selected. The chart always says which rows it shows, and the values you read keep every digit.
-- **Pivot tables.** Group, cross and add up the rows of any table or result, by drag and drop or with the keyboard, then draw them. Sums of decimals and big integers are exact.
-- **Listen.** Watch the messages that `NOTIFY` sends in PostgreSQL and TimescaleDB, as they come.
-- **Export.** Write a table, results or a query straight to CSV, Excel, JSON, Parquet, Markdown, `INSERT` or a web page to search and sort offline. Millions of rows are fine, and a cancelled export leaves no half file.
-- **Import.** Read a CSV, Excel, Parquet, Avro or Arrow file, or a table of another server, into a table that exists or a new one. Types are guessed, you review the SQL, and a refused row leaves nothing behind where the database can undo.
-- **Compare.** See what differs between two tables or two queries, even on two different databases, then review the SQL that makes one like the other.
-- **Build a query.** Join tables with the mouse or the keyboard, pick columns, conditions and totals, and watch the SQL write itself. Run it, or open it in the editor.
-- **Join or stack.** Put the rows of tables, queries and files together without writing SQL, even when they come from different databases, then chart or export the result.
-- **Back up.** Copy a SQLite, PocketBase, DuckDB or PostgreSQL database into a new file and restore it later. You see what the backup holds and leaves out, and no existing file or database is ever written over. PostgreSQL needs its official tools, `pg_dump` and `pg_restore`. MySQL and MariaDB can be backed up with theirs, but not restored.
-- **Stop for real.** Cancelling a query stops it on the server too.
-- **Keep every digit.** Big integers, decimals and dates are shown without losing precision.
+A `.rdeo` file is Markdown with live charts. Write your text, add a `rowdeo` block with a query, press **Run**: the chart appears next to what you wrote.
+
+![A .rdeo file on the left, and its preview on the right with a donut and an area chart](https://raw.githubusercontent.com/Sn0wAlice/Rowdeo/main/wiki/images/document.webp)
+
+The donut is just this:
+
+````markdown
+```rowdeo
+connection: Shop
+chart: donut
+title: Sales by category
+
+SELECT category, sum(amount) AS sales
+FROM orders JOIN products ON products.id = product_id
+GROUP BY category
+```
+````
+
+Bars, lines, areas, pies, donuts, points, one big number, a table, or a calendar of activity:
+
+![A year of orders as a calendar, with a square for each day](https://raw.githubusercontent.com/Sn0wAlice/Rowdeo/main/wiki/images/calendar.webp)
+
+Opening a file never queries anything: you decide when it runs. The file holds no data and no password, so it goes in Git like any other. [All the settings of a block](https://github.com/Sn0wAlice/Rowdeo/wiki/Documents)
+
+## Explore a table in one click
+
+**Explore** turns a table into a dashboard: totals, a chart for each column, and what stands out. Click a value to filter by it.
+
+![The orders table as a dashboard, with a chart for each column](https://raw.githubusercontent.com/Sn0wAlice/Rowdeo/main/wiki/images/explore.webp)
+
+In the table itself:
+
+- [Filter](https://github.com/Sn0wAlice/Rowdeo/wiki/Filters) a column by value or by period, write your own `WHERE`, and save the filters you use often.
+- [Follow a row](https://github.com/Sn0wAlice/Rowdeo/wiki/Follow-Relations) to the ones it is linked to, in both directions. Links that no foreign key declares are guessed from the names, and shown as guesses.
+- [Open a row](https://github.com/Sn0wAlice/Rowdeo/wiki/Row-Panel) on the side, as a form or as JSON.
+- [Format](https://github.com/Sn0wAlice/Rowdeo/wiki/Display-Formats) a column as amounts, percentages, links or indented JSON. Only the display changes.
+- [Search](https://github.com/Sn0wAlice/Rowdeo/wiki/Search) a value, or the name of a table or column, in a whole connection.
+
+## Edit, and read the SQL before it runs
+
+On a read-write connection, double-click a cell to change it. Add, duplicate or delete rows, undo what you regret. Nothing is written until you have seen the SQL and confirmed it.
+
+![Three changes to a table, and the SQL to review before saving them](https://raw.githubusercontent.com/Sn0wAlice/Rowdeo/main/wiki/images/edit.webp)
+
+Most databases save all the changes or none, and need a primary key to update and delete. [What each one allows](https://github.com/Sn0wAlice/Rowdeo/wiki/Edit-Rows#what-each-database-allows)
+
+## Query, then draw the result
+
+Run a whole `.sql` file or just the selection. Tables, columns, keywords and enum values are suggested as you type, and any result becomes a [chart](https://github.com/Sn0wAlice/Rowdeo/wiki/Charts).
+
+![A query, and its result as a bar chart](https://raw.githubusercontent.com/Sn0wAlice/Rowdeo/main/wiki/images/chart.webp)
+
+- **Big results are fine.** Rows load in batches, and no number is rounded on the way.
+- **Cancel for real.** Stopping a query stops it on the server too.
+- **Find it again.** [History and library](https://github.com/Sn0wAlice/Rowdeo/wiki/History-and-Library) keep what you ran and the queries you save, on your computer only.
+- **Read SQL faster.** Format a file without changing anything but spaces, and press `F12` to go to an alias or to the definition of a table.
+
+### No SQL at hand? Build it
+
+Join tables with the mouse or the keyboard, pick columns, conditions and totals, and watch the [SQL write itself](https://github.com/Sn0wAlice/Rowdeo/wiki/Build-Queries).
+
+![Three joined tables in the query builder, with the SQL on the right](https://raw.githubusercontent.com/Sn0wAlice/Rowdeo/main/wiki/images/builder.webp)
+
+### Slow query? See why
+
+The [execution plan](https://github.com/Sn0wAlice/Rowdeo/wiki/Execution-Plans) shows how the server runs a statement, with the heaviest step in words. An estimate does not run the statement. Measuring it does, so Rowdeo asks first where it could write.
+
+![A query, and its measured plan with the step that takes the most time](https://raw.githubusercontent.com/Sn0wAlice/Rowdeo/main/wiki/images/plan.webp)
+
+## Cross it in a pivot table
+
+Group, cross and add up the rows of any table or result, by drag and drop or with the keyboard, then draw them. Sums of decimals and big integers are exact.
+
+![Sales by country and by category in a pivot table](https://raw.githubusercontent.com/Sn0wAlice/Rowdeo/main/wiki/images/pivot.webp)
+
+## Move data around
+
+|                                                                             |                                                                                                                                                                       |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [**Export**](https://github.com/Sn0wAlice/Rowdeo/wiki/Export-Rows)          | A table, results or a query to CSV, Excel, JSON, Parquet, Markdown, `INSERT` or a web page that works offline. Millions of rows are fine.                             |
+| [**Import**](https://github.com/Sn0wAlice/Rowdeo/wiki/Import-Rows)          | A CSV, Excel, Parquet, Avro or Arrow file, or a table of another server, into a new table or one that exists.                                                         |
+| [**Copy**](https://github.com/Sn0wAlice/Rowdeo/wiki/Copy-Rows)              | Cells, rows or columns as CSV, JSON, Markdown, HTML, XML, `INSERT`, `UPDATE` or an `IN` list.                                                                         |
+| [**Compare**](https://github.com/Sn0wAlice/Rowdeo/wiki/Compare-Tables)      | Two tables or two queries, even on two different databases, then review the SQL that makes one like the other.                                                        |
+| [**Join or stack**](https://github.com/Sn0wAlice/Rowdeo/wiki/Join-or-Stack) | Tables, queries and files together without writing SQL, even from different databases.                                                                                |
+| [**Back up**](https://github.com/Sn0wAlice/Rowdeo/wiki/Backups)             | SQLite, PocketBase, DuckDB and PostgreSQL, and restore into a new database. MySQL and MariaDB: back up only. PostgreSQL, MySQL and MariaDB need their official tools. |
+| [**Listen**](https://github.com/Sn0wAlice/Rowdeo/wiki/Live-Messages)        | To the messages that `NOTIFY` sends in PostgreSQL and TimescaleDB, as they come.                                                                                      |
+
+## Databases
+
+| Family                                                            | Works with                                                                                                                                         |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [PostgreSQL](https://github.com/Sn0wAlice/Rowdeo/wiki/PostgreSQL) | PostgreSQL, [TimescaleDB, CockroachDB, YugabyteDB, Greenplum, RisingWave, QuestDB, H2](https://github.com/Sn0wAlice/Rowdeo/wiki/PostgreSQL-Family) |
+| [MySQL](https://github.com/Sn0wAlice/Rowdeo/wiki/MySQL)           | MySQL, MariaDB, TiDB, SingleStore, Apache Doris, StarRocks                                                                                         |
+| [SQL Server](https://github.com/Sn0wAlice/Rowdeo/wiki/SQL-Server) | SQL Server                                                                                                                                         |
+| [ClickHouse](https://github.com/Sn0wAlice/Rowdeo/wiki/ClickHouse) | ClickHouse                                                                                                                                         |
+| [MongoDB](https://github.com/Sn0wAlice/Rowdeo/wiki/MongoDB)       | MongoDB, Percona Server for MongoDB                                                                                                                |
+| [SQLite](https://github.com/Sn0wAlice/Rowdeo/wiki/SQLite)         | SQLite, PocketBase, libSQL                                                                                                                         |
+| [DuckDB](https://github.com/Sn0wAlice/Rowdeo/wiki/DuckDB)         | DuckDB, and CSV, Parquet, Excel, Avro and Arrow files                                                                                              |
+
+Each one only shows what it can really do, so a feature above may be missing on some of them. [What each database allows](https://github.com/Sn0wAlice/Rowdeo/wiki#databases)
 
 ## Safe by default
 
-- Connections are read-only unless you say otherwise. The database enforces it. Some cannot (libSQL, TiDB, SingleStore, Doris, StarRocks, RisingWave, QuestDB, H2, and CSV or Parquet files), so their connections are always marked read-write.
-- Connections that can write are marked `RW`, and their tables and results say **Read-write**.
-- Passwords are kept in your system's secret storage, never in the settings.
-- TLS certificates are checked. Turning encryption off is a choice you make for each connection.
-- No telemetry.
-- Rowdeo stays off in workspaces you have not trusted.
+- **Read-only unless you say otherwise.** The database enforces it. Some cannot (libSQL, TiDB, SingleStore, Doris, StarRocks, RisingWave, QuestDB, H2, and CSV or Parquet files), so their connections are always marked read-write.
+- **Writing is always visible.** Connections that can write are marked `RW`, and their tables and results say **Read-write**.
+- **Passwords stay secret.** They are kept in your system's secret storage, never in the settings.
+- **TLS certificates are checked.** Turning encryption off is a choice you make for each connection.
+- **No telemetry.** Rowdeo talks to your databases and to nothing else.
+- **Off in workspaces you have not trusted.**
+
+[What Rowdeo guarantees, and what it cannot](https://github.com/Sn0wAlice/Rowdeo/wiki/Security)
 
 ## Credits
 
-Interface icons: [Codicons](https://github.com/microsoft/vscode-codicons) by Microsoft, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Markdown is read by [marked](https://github.com/markedjs/marked), under the MIT license, which is in the `licenses` folder with those of DuckDB and of the Rust libraries.
+Interface icons: [Codicons](https://github.com/microsoft/vscode-codicons) by Microsoft, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Markdown is read by [marked](https://github.com/markedjs/marked), under the MIT license, which is in the `licenses` folder with those of DuckDB and of the Rust libraries. The names of the databases are trademarks of their owners.

@@ -2,6 +2,8 @@
 
 **Pivot** groups the rows of a grid and crosses them, in the [table tab](Browse-Tables#the-table-tab) and in the [results](Run-Queries). It reads the selected cells if you selected more than one row, and every loaded row otherwise.
 
+![Sales by country and by category in a pivot table](images/pivot.webp)
+
 ## Which rows are counted
 
 The table is computed in VS Code, from the rows of the grid. It asks the server for nothing, so it works on any result, on every database, and on just the cells you select. The line above it always says which rows were read, for example *Only the 1,000 loaded rows: there may be more*.
