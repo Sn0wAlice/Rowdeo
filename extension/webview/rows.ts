@@ -1,24 +1,27 @@
-import type { Column } from "../src/messages.ts";
+import type { Batch, Column } from "../src/messages.ts";
 
-export type Row = (string | null)[];
+/** `undefined`: the document does not have this field. */
+export type Row = (string | null | undefined)[];
 
 const PARSED_BATCHES = 4;
 
 /** Rows of one statement. Batches stay in JSON; only those on screen are parsed. */
 export class Rows {
   readonly columns: Column[];
-  readonly #batches: { start: number; json: string }[] = [];
+  readonly #batches: { start: number; json: string; missing: Batch["missing"] }[] = [];
   readonly #parsed = new Map<number, Row[]>();
   count = 0;
+  /** What `undefined` stands for here. */
+  readonly absent = "missing";
   affected: number | null = null;
 
   constructor(columns: Column[]) {
     this.columns = columns;
   }
 
-  add(json: string, count: number): void {
+  add(json: string, count: number, missing: Batch["missing"] = []): void {
     if (count > 0) {
-      this.#batches.push({ start: this.count, json });
+      this.#batches.push({ start: this.count, json, missing });
       this.count += count;
     }
   }
@@ -42,7 +45,13 @@ export class Rows {
     if (!batch) {
       return [];
     }
-    const rows = this.#parsed.get(low) ?? (JSON.parse(batch.json) as Row[]);
+    let rows = this.#parsed.get(low);
+    if (!rows) {
+      rows = JSON.parse(batch.json) as Row[];
+      for (const [row, column] of batch.missing) {
+        rows[row]?.splice(column, 1, undefined);
+      }
+    }
     // Last in, last out.
     this.#parsed.delete(low);
     this.#parsed.set(low, rows);

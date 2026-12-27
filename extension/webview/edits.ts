@@ -109,12 +109,17 @@ export class Edits {
     this.#move(this.#future, this.#past);
   }
 
-  /** The first new rows are written, or everything is. The rest cannot be undone any more. */
-  saved(rows?: number): void {
-    const added = rows === undefined ? [] : this.#state.added.slice(rows);
+  /**
+   * The first changes are written, or they all are. New rows that are not stay here; the page reads
+   * the others again, so their changes are lost: returns how many. Nothing can be undone any more.
+   */
+  saved(written = this.count): number {
+    const others = this.count - this.added;
+    const added = this.#state.added.slice(Math.max(0, written - others));
     this.#state = { ...NOTHING, added };
     this.#past = [];
     this.#future = [];
+    return Math.max(0, others - written);
   }
 
   /** Deletions first: a new row may take the key of a deleted one. */

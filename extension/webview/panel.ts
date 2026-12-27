@@ -22,7 +22,7 @@ interface Options {
   /** Rows are known here by an id that a new row does not change. */
   edit?: {
     idOf: (row: number) => number;
-    canEdit: (id: number) => boolean;
+    canEdit: (id: number, column: number) => boolean;
     set: (ids: number[], column: number, value: Value) => void;
   };
 }
@@ -228,7 +228,11 @@ export function createPanel(host: HTMLElement, options: Options): Panel {
       const setNull = action("NULL", `Set ${name} to NULL`, () => {
         set(column, null);
       });
-      const setDefault = action("DEFAULT", `Leave ${name} to the server`, () => {
+      const absent = options.source()?.absent !== undefined;
+      const [leave, what] = absent
+        ? ["Leave Out", `Leave ${name} out of the new document`]
+        : ["DEFAULT", `Leave ${name} to the server`];
+      const setDefault = action(leave, what, () => {
         set(column, undefined);
       });
       const showAll = action("Show All", `Show the whole text of ${name}`, () => {
@@ -273,7 +277,12 @@ export function createPanel(host: HTMLElement, options: Options): Panel {
     const { input } = entry;
     entry.field = field;
     input.readOnly = !editable || cut;
-    const nothing = value === null ? "NULL" : value === undefined ? "DEFAULT" : "Empty text";
+    const nothing =
+      value === null
+        ? "NULL"
+        : value === undefined
+          ? (options.source()?.absent ?? "DEFAULT")
+          : "Empty text";
     input.placeholder = mixed ? "Different values" : nothing;
     entry.showAll.hidden = !cut;
     entry.setNull.hidden = !editable || value === null;
@@ -324,7 +333,9 @@ export function createPanel(host: HTMLElement, options: Options): Panel {
     title.textContent =
       count > 1 ? plural(count, "row") : label === "new" ? "New row" : `Row ${label}`;
     showMoves(count > 1 || top === 0, count > 1 || top === source.count - 1);
-    const editable = edit !== undefined && ids.every((id) => edit.canEdit(id));
+    const canEdit = (column: number): boolean =>
+      edit !== undefined && ids.every((id) => edit.canEdit(id, column));
+    const editable = source.columns.some((_, column) => canEdit(column));
     const deleted = indexes.some((index) => source.rowMark?.(index) === "deleted");
     about.textContent = deleted
       ? `${count > 1 ? "Some of these rows" : "This row"} will be deleted when you save.`
@@ -351,7 +362,7 @@ export function createPanel(host: HTMLElement, options: Options): Panel {
     fieldsOf(rows, entries.length).forEach((field, column) => {
       const entry = entries[column];
       if (entry) {
-        fill(entry, column, field, editable);
+        fill(entry, column, field, canEdit(column));
         const updated = indexes.some((index) => source.cellMark?.(index, column) !== undefined);
         entry.input.classList.toggle("updated", updated);
         const current = column === at.column && count === 1;
@@ -403,7 +414,17 @@ export function createPanel(host: HTMLElement, options: Options): Panel {
           : "Some values are left to the server. Save the new row to see them.";
       return;
     }
-    const { columns, rows } = copied;
+    let { columns, rows } = copied;
+    if (source.absent !== undefined) {
+      const all = Array.from({ length: bottom - top + 1 }, (_, i) => source.get(top + i));
+      const isThere = (_: unknown, column: number): boolean =>
+        all.some((row) => row[column] !== undefined);
+      if (all.some((row) => row.some((value, i) => value === undefined && isThere(value, i)))) {
+        about.textContent = "Here, null also stands for the fields that a document does not have.";
+      }
+      columns = columns.filter(isThere);
+      rows = rows.map((row) => row.filter(isThere));
+    }
     const wanted = JSON.stringify([columns, rows]);
     if (asked !== wanted) {
       asked = wanted;

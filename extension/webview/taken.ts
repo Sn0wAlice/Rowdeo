@@ -1,13 +1,23 @@
 import { covers, describe, type Column } from "./chart.ts";
+import { orNull } from "./copy.ts";
 import type { Value } from "./edits.ts";
-import type { Source, Viewer } from "./viewer.ts";
+import type { Area } from "./selection.ts";
 
 const MAX_ROWS = 100_000;
 
+/** What is read of a `Source` and of a `Viewer`. Without their page, this is tested alone. */
+interface Loaded {
+  readonly columns: readonly { name: string }[];
+  readonly count: number;
+  readonly absent?: string | undefined;
+  get(index: number): readonly Value[];
+  rowMark?(index: number): string | undefined;
+}
+
 /** Where charts and pivot tables take their rows. */
 export interface Grid {
-  source: () => Source | undefined;
-  viewer: Viewer;
+  source: () => Loaded | undefined;
+  viewer: { area(): Area | undefined };
   /** `which`: what the loaded rows have in common. */
   scope: () => { complete: boolean; which: string };
 }
@@ -40,7 +50,7 @@ export function take({ source, viewer, scope }: Grid): Taken | undefined {
     if (from.rowMark?.(index) === "deleted") {
       gone++;
     } else {
-      rows.push(from.get(index).slice(left, right + 1));
+      rows.push(orNull(from, from.get(index).slice(left, right + 1)));
     }
   }
   const names = from.columns.slice(left, right + 1).map(({ name }) => name);

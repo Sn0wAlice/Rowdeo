@@ -161,3 +161,24 @@ test("where a collection is named", async () => {
     assert.equal(await path(text), undefined, text);
   }
 });
+
+test("statements that write", async () => {
+  await has("db.orders.|", ["db.orders.insertOne(", "db.orders.deleteMany("]);
+  await has("db.orders.explain().|", [], ["db.orders.explain().deleteOne("]);
+  assert.deepEqual(await accepted("db.orders.deleteOne({}).|"), []);
+  await has("db.orders.insertOne({ |", ["db.orders.insertOne({ _id"]);
+  await has("db.orders.insertMany([{ |", ["db.orders.insertMany([{ _id"]);
+  await has("db.orders.deleteMany({ |", [
+    "db.orders.deleteMany({ _id",
+    "db.orders.deleteMany({ $or",
+  ]);
+  await has(
+    "db.orders.updateOne({ |",
+    ["db.orders.updateOne({ _id"],
+    ["db.orders.updateOne({ $set"],
+  );
+  await has("db.orders.updateOne({}, { |", ["db.orders.updateOne({}, { $set"]);
+  await has("db.orders.updateOne({}, { $set: { |", ["db.orders.updateOne({}, { $set: { _id"]);
+  await has("db.orders.replaceOne({}, { |", ["db.orders.replaceOne({}, { _id"]);
+  await has("db.orders.find({}).sort({ |", ["db.orders.find({}).sort({ _id"]);
+});

@@ -6,8 +6,8 @@
 use std::{sync::Arc, time::Duration};
 
 use rowdeo_core::{
-    ALL_ROWS, Cell, Column, ConnectConfig, Driver, Editing, Error, Node, NodeKind,
-    READ_ONLY_REFUSAL, Result, Secret, Session, Sort, TableQuery, Tls,
+    ALL_ROWS, Applied, Cell, Change, Column, ConnectConfig, Driver, Editing, Error, Node, NodeKind,
+    READ_ONLY_REFUSAL, Result, Secret, Session, Sort, TableQuery, Tls, Values,
     filter::{self, Test},
     relations,
 };
@@ -172,7 +172,10 @@ async fn tables(session: &Arc<dyn Session>) {
     let mut query = page("contract");
     assert_eq!(table(session, &query).await.unwrap(), contract());
     (query.sort, query.limit, query.offset) = (sort("_id", true), 1, 1);
-    assert_eq!(table(session, &query).await.unwrap(), contract()[1..2]);
+    // A full page has a last column for the fields that come after it.
+    let mut second = contract()[1].clone();
+    second.push(None);
+    assert_eq!(table(session, &query).await.unwrap(), [second]);
     let mut query = page("contract");
     query.filter = "{ name: /^ada/i } // note".into();
     assert_eq!(table(session, &query).await.unwrap(), contract()[..1]);
@@ -234,6 +237,7 @@ async fn read_only(port: u16) {
     // Hidden in another stage.
     let nested = "db.orders.aggregate([{ $facet: { a: [{ $out: 'contract' }] } }])";
     assert!(read(&session, nested).await.is_err());
+    refuses_every_write(&session).await;
     assert_eq!(read(&session, CONTRACT_QUERY).await.unwrap().1, contract());
     assert!(names(&session, &["other"]).await.is_empty());
     assert_eq!(
@@ -242,6 +246,45 @@ async fn read_only(port: u16) {
     );
     browse(&session).await;
     tables(&session).await;
+}
+
+/// Each one is sent, and refused by the server.
+async fn refuses_every_write(session: &Arc<dyn Session>) {
+    let set = "{ $set: { name: 'x' } }";
+    for text in [
+        "db.contract.insertOne({ name: 'x' })".to_owned(),
+        "db.contract.insertMany([{ name: 'x' }], { ordered: false })".into(),
+        "db.new_one.insertOne({})".into(),
+        "db.metrics.insertOne({ at: ISODate(), host: 'x' })".into(),
+        "db.metrics.deleteMany({ host: 'a' })".into(),
+        "db.getSiblingDB('other').written.insertOne({})".into(),
+        format!("db.contract.updateOne({{}}, {set})"),
+        format!("db.contract.updateMany({{}}, {set})"),
+        format!("db.contract.updateOne({{ _id: 77 }}, {set}, {{ upsert: true }})"),
+        "db.contract.updateMany({}, [{ $set: { name: 'x' } }])".into(),
+        "db.contract.replaceOne({}, { name: 'x' })".into(),
+        "db.contract.deleteOne({})".into(),
+        "db.contract.deleteMany({})".into(),
+    ] {
+        match read(session, &text).await {
+            Err(Error::Server { message, .. }) => {
+                assert!(message.starts_with(READ_ONLY_REFUSAL), "{text}: {message}");
+            }
+            other => panic!("a read-only connection could write: {text}: {other:?}"),
+        }
+    }
+    let metrics = table(session, &page("metrics")).await.unwrap();
+    assert_eq!(metrics.len(), 2);
+    let columns = [Column {
+        name: "name".into(),
+        type_name: "string".into(),
+    }];
+    let insert = Change::Insert {
+        values: vec![("name".into(), some("x"))],
+    };
+    let (path, changes) = (path("contract"), [insert]);
+    let refused = session.apply_shown(&path, &columns, &changes).await;
+    assert!(matches!(refused, Err(Error::Unsupported(_))));
 }
 
 /// The connections that the server still works for.
@@ -385,14 +428,6 @@ async fn shows_the_fields_that_come_later() {
     assert_eq!(
         rows[1504],
         [some("2001"), None, None, some(r#"{"n":"text"}"#)]
-    );
-    // A page has them all.
-    let (mut execution, statement) = session.open_table(&page("mixed")).await.unwrap();
-    let (columns, _) = run(&mut execution, &statement).await.unwrap();
-    assert_eq!(
-        headings(&columns),
-        ["_id int", "v mixed", "n int"]
-            .map(|name| { if name == "n int" { "n number" } else { name } })
     );
 }
 
@@ -600,7 +635,7 @@ async fn filters(session: &Arc<dyn Session>) {
         for (index, column) in columns.iter().enumerate() {
             let Some(subject) = subjects.iter().find(|one| one.name == column.name) else {
                 assert!(
-                    ["dot.ted", "$dollar"].contains(&&*column.name),
+                    ["dot.ted", "$dollar", "(other fields)"].contains(&&*column.name),
                     "{}",
                     column.name
                 );
@@ -783,4 +818,426 @@ async fn finds_in_mongodb_7() {
 #[tokio::test]
 async fn finds_in_percona_9() {
     check_finding(PERCONA).await;
+}
+
+/// What a page shows: its columns, and each row without the fields that are not there.
+async fn shown(session: &Arc<dyn Session>, collection: &str) -> (Vec<Column>, Vec<Values>) {
+    let query = page(collection);
+    let (mut execution, statement) = session.open_table(&query).await.unwrap();
+    let columns = execution.start(&statement).await.unwrap();
+    let mut all = vec![];
+    loop {
+        let batch = execution.next_batch(100).await.unwrap();
+        for (index, cells) in batch.rows.into_iter().enumerate() {
+            let there = cells.into_iter().enumerate();
+            let there = there.filter(|(column, _)| !batch.missing.contains(&(index, *column)));
+            let named = there.map(|(column, cell)| (columns[column].name.clone(), cell));
+            all.push(named.collect());
+        }
+        if batch.done {
+            return (columns, all);
+        }
+    }
+}
+
+struct Page {
+    session: Arc<dyn Session>,
+    collection: String,
+    columns: Vec<Column>,
+    rows: Vec<Values>,
+}
+
+impl Page {
+    async fn of(session: &Arc<dyn Session>, collection: &str) -> Self {
+        let (columns, rows) = shown(session, collection).await;
+        Self {
+            session: session.clone(),
+            collection: collection.into(),
+            columns,
+            rows,
+        }
+    }
+
+    fn update(&self, row: usize, name: &str, cell: Option<&str>) -> Change {
+        Change::Update {
+            row: self.rows[row].clone(),
+            values: vec![(name.into(), cell.map(Into::into))],
+        }
+    }
+
+    fn delete(&self, row: usize) -> Change {
+        Change::Delete {
+            row: self.rows[row].clone(),
+        }
+    }
+
+    async fn preview(&self, changes: &[Change]) -> Result<String> {
+        let path = path(&self.collection);
+        let session = &self.session;
+        session.preview_shown(&path, &self.columns, changes).await
+    }
+
+    async fn apply(&self, changes: &[Change]) -> Result<Applied> {
+        let path = path(&self.collection);
+        let session = &self.session;
+        session.apply_shown(&path, &self.columns, changes).await
+    }
+
+    async fn saves(&self, changes: &[Change]) {
+        let applied = self.apply(changes).await.unwrap();
+        assert!(applied.error.is_none(), "{:?}", applied.error);
+        assert_eq!(applied.count, changes.len());
+    }
+}
+
+fn insert(values: &[(&str, Option<&str>)]) -> Change {
+    let values = values.iter();
+    let values = values.map(|(name, cell)| ((*name).into(), cell.map(Into::into)));
+    Change::Insert {
+        values: values.collect(),
+    }
+}
+
+/// The whole collection as JSON, which says the type of each value.
+async fn json_of(session: &Arc<dyn Session>, collection: &str) -> String {
+    let text = format!(
+        "db.{collection}.aggregate([{{ $sort: {{ _id: 1 }} }}, {{ $group: {{ _id: 0, all: {{ $push: '$$ROOT' }} }} }}])"
+    );
+    let (_, rows) = read(session, &text).await.unwrap();
+    rows.first()
+        .and_then(|row| row[1].clone())
+        .unwrap_or_default()
+}
+
+/// Runs a statement that writes, and says how many documents it wrote.
+async fn write(session: &Arc<dyn Session>, text: &str) -> Result<u64> {
+    let mut execution = session.open().await?;
+    let columns = execution.start(text).await?;
+    assert!(columns.is_empty());
+    let batch = execution.next_batch(10).await?;
+    assert!(batch.done && batch.rows.is_empty());
+    Ok(batch.affected.expect("no count"))
+}
+
+fn message(error: Error) -> String {
+    error.to_string()
+}
+
+/// Each server has its own collections, which `write_*` empties first: nothing here can drop one.
+async fn check_writing(port: u16) {
+    let session = session(port, false).await;
+    let is_replica = port == REPLICA_SET;
+    write_statements(&session).await;
+    edit_documents(&session, is_replica).await;
+    edit_several(&session, is_replica).await;
+    edit_odd_collections(&session).await;
+    load_the_next_page(&session).await;
+}
+
+async fn write_statements(session: &Arc<dyn Session>) {
+    let count = async |text: &str| write(session, text).await.unwrap();
+    count("db.w1.deleteMany({})").await;
+    assert_eq!(count("db.w1.insertOne({ _id: 1, x: 1 })").await, 1);
+    let many =
+        "db.w1.insertMany([{ _id: 2, x: NumberLong(2) }, { _id: 3, x: 't' }, { _id: 4, x: 4 }])";
+    assert_eq!(count(many).await, 3);
+    assert_eq!(count("db.w1.updateOne({}, { $set: { y: 1 } })").await, 1);
+    assert_eq!(
+        count("db.w1.updateOne({ _id: 1 }, { $set: { y: 1 } })").await,
+        0
+    );
+    let filtered =
+        "db.w1.updateMany({ 'x': { $type: 'number' } }, [{ $set: { x: { $add: ['$x', 1] } } }])";
+    assert_eq!(count(filtered).await, 3);
+    let upsert = "db.w1.updateOne({ _id: 5 }, { $set: { x: 5 } }, { upsert: true })";
+    assert_eq!(count(upsert).await, 1);
+    assert_eq!(count("db.w1.replaceOne({ _id: 4 }, { z: null })").await, 1);
+    assert_eq!(count("db.w1.deleteOne({ x: 5 })").await, 1);
+    assert_eq!(
+        json_of(session, "w1").await,
+        r#"[{"_id":1,"x":2,"y":1},{"_id":2,"x":{"$numberLong":"3"}},{"_id":3,"x":"t"},{"_id":4,"z":null}]"#
+    );
+    let error = async |text: &str| message(write(session, text).await.unwrap_err());
+    let twice = error("db.w1.insertMany([{ _id: 8 }, { _id: 1 }, { _id: 9 }])").await;
+    assert!(twice.contains("E11000") && twice.ends_with("1 document was inserted, and stays."));
+    // The first ones are changed, and the server does not say it.
+    let half = error("db.w1.updateMany({}, { $inc: { x: 1 } })").await;
+    assert!(
+        half.contains("Some documents may already be written"),
+        "{half}"
+    );
+    let unknown = error("db.w1.updateMany({}, { $nope: { x: 1 } })").await;
+    assert!(!unknown.contains("may already"), "{unknown}");
+    let invalid = error("db.checked.insertOne({ name: 7 })").await;
+    assert!(
+        invalid.contains("failed validation") && invalid.contains("bsonType"),
+        "{invalid}"
+    );
+    assert!(error("db.paid.insertOne({})").await.contains("is a view"));
+    assert_eq!(count("db.w1.deleteMany({})").await, 5);
+    // On a connection that can write, they do.
+    let out = "db.contract.aggregate([{ $match: { _id: 1 } }, { $out: 'w1' }])";
+    read(session, out).await.unwrap();
+    assert_eq!(count("db.w1.deleteMany({})").await, 1);
+}
+
+const DOCUMENTS: &str = "db.w2.insertMany([
+  { _id: 1, i: 5, l: NumberLong(5), d: 5.0, m: NumberDecimal('5.10'), s: 'a', b: true, n: 5,
+    o: { a: [1, NumberLong(1), 1.0], 'x.y': null }, at: ISODate('2025-01-01T00:00:00.123Z'), v: 1 },
+  { _id: 2, s: null, n: NumberLong(5), v: '1' },
+  { _id: 3, s: '', n: 5.5 },
+  { _id: 4, n: NumberDecimal('5.50') }])";
+
+async fn edit_documents(session: &Arc<dyn Session>, is_replica: bool) {
+    write(session, "db.w2.deleteMany({})").await.unwrap();
+    write(session, DOCUMENTS).await.unwrap();
+    let editing = session.editing(&path("w2")).await.unwrap();
+    assert!(editing.insert);
+    assert_eq!(
+        (editing.key, editing.automatic),
+        (vec!["_id".into()], vec!["_id".into()])
+    );
+    assert_eq!(editing.all_or_nothing, is_replica);
+    assert!(!editing.types.contains(&"mixed") && editing.types.contains(&"decimal"));
+
+    let page = Page::of(session, "w2").await;
+    // Null, empty and not there are three things.
+    let s = |row: usize| page.rows[row].iter().find(|(name, _)| name == "s");
+    assert_eq!(s(1).unwrap().1, None);
+    assert_eq!(s(2).unwrap().1, some(""));
+    assert_eq!(s(3), None);
+
+    let changes = [
+        page.update(0, "l", Some("6")),
+        page.update(1, "n", Some("6")),
+        page.update(2, "s", None),
+        page.update(3, "s", Some("")),
+    ];
+    let text = page.preview(&changes).await.unwrap();
+    let first = if is_replica {
+        "// In one transaction"
+    } else {
+        "// Not all or nothing here"
+    };
+    assert!(text.starts_with(first), "{text}");
+    for line in [
+        r#".updateOne({ _id: 1 }, { $set: { l: NumberLong("6") } });"#,
+        r#".updateOne({ _id: 2 }, { $set: { n: NumberLong("6") } });"#,
+        ".updateOne({ _id: 3 }, { $set: { s: null } });",
+        r#".updateOne({ _id: 4 }, { $set: { s: "" } });"#,
+    ] {
+        assert!(text.contains(line), "{line} is not in {text}");
+    }
+    // Nothing is written yet.
+    assert_eq!(shown(session, "w2").await.1, page.rows);
+    page.saves(&changes).await;
+    let page = Page::of(session, "w2").await;
+    let all = Change::Update {
+        row: page.rows[0].clone(),
+        values: [
+            ("i", "-7"),
+            ("d", "8"),
+            ("m", "8.100"),
+            ("b", "false"),
+            ("n", "7"),
+            ("o", r#"{"a":[2,{"$numberLong":"1"},1.0],"x.y":null}"#),
+            ("at", "2025-01-02 00:00:00.5+00"),
+        ]
+        .map(|(name, text)| (name.to_owned(), some(text)))
+        .into(),
+    };
+    page.saves(&[all]).await;
+    assert_eq!(
+        json_of(session, "w2").await,
+        concat!(
+            r#"[{"_id":1,"i":-7,"l":{"$numberLong":"6"},"d":8.0,"m":{"$numberDecimal":"8.100"},"s":"a","b":false,"n":7,"#,
+            r#""o":{"a":[2,{"$numberLong":"1"},1.0],"x.y":null},"at":{"$date":"2025-01-02T00:00:00.500Z"},"v":1},"#,
+            r#"{"_id":2,"s":null,"n":{"$numberLong":"6"},"v":"1"},{"_id":3,"s":null,"n":5.5},"#,
+            r#"{"_id":4,"n":{"$numberDecimal":"5.50"},"s":""}]"#
+        )
+    );
+
+    // What was read before is stale now, whatever changed: a value, its type, null or nothing.
+    for (row, meanwhile) in [
+        (0, "db.w2.updateOne({ _id: 1 }, { $set: { b: true } })"),
+        (1, "db.w2.updateOne({ _id: 2 }, { $unset: { s: 1 } })"),
+        (1, "db.w2.updateOne({ _id: 2 }, { $set: { unseen: 1 } })"),
+        (2, "db.w2.deleteOne({ _id: 3 })"),
+    ] {
+        let page = Page::of(session, "w2").await;
+        write(session, meanwhile).await.unwrap();
+        let before = json_of(session, "w2").await;
+        for change in [page.update(row, "n", Some("1")), page.delete(row)] {
+            let refused = message(page.apply(&[change]).await.unwrap_err());
+            assert!(refused.contains("changed or deleted"), "{refused}");
+        }
+        assert_eq!(json_of(session, "w2").await, before, "{meanwhile}");
+    }
+
+    let page = Page::of(session, "w2").await;
+    for (name, cell) in [("v", "2"), ("_id", "9"), ("n", "1.5"), ("i", "x")] {
+        let refused = page.preview(&[page.update(0, name, Some(cell))]).await;
+        let refused = message(refused.unwrap_err());
+        assert!(refused.contains(&format!("Field \"{name}\"")), "{refused}");
+    }
+    // The grid cannot see that only the type of a number changed. It is kept as it is now.
+    let retyped = "db.w2.updateOne({ _id: 1 }, { $set: { i: NumberLong(-7) } })";
+    write(session, retyped).await.unwrap();
+    let change = page.update(0, "i", Some("-8"));
+    let text = page.preview(std::slice::from_ref(&change)).await.unwrap();
+    assert!(text.contains(r#"{ i: NumberLong("-8") }"#), "{text}");
+    page.saves(&[change]).await;
+    let page = Page::of(session, "w2").await;
+    // A copy without its `_id` gives the same document, down to the types.
+    let copied = |row: usize| {
+        let values = page.rows[row].iter();
+        let values = values.filter(|(name, _)| name != "_id" && name != "n");
+        Change::Insert {
+            values: values.cloned().collect(),
+        }
+    };
+    page.saves(&[copied(0)]).await;
+    let same = "db.w2.aggregate([{ $unset: ['_id', 'n'] }, { $group: { _id: '$$ROOT', n: { $sum: 1 } } }, { $match: { n: 2 } }])";
+    assert_eq!(read(session, same).await.unwrap().1.len(), 1);
+}
+
+async fn edit_several(session: &Arc<dyn Session>, is_replica: bool) {
+    write(session, "db.w3.deleteMany({})").await.unwrap();
+    let start = "db.w3.insertMany([{ _id: 1, x: 1 }, { _id: 2, x: 2 }, { _id: 3, x: 3 }])";
+    write(session, start).await.unwrap();
+    let before = json_of(session, "w3").await;
+    let page = Page::of(session, "w3").await;
+    // The third one takes an `_id` that is already there.
+    let changes = [
+        page.delete(0),
+        page.update(1, "x", Some("20")),
+        insert(&[("_id", Some("3")), ("x", Some("4"))]),
+        insert(&[("x", Some("5"))]),
+    ];
+    let applied = page.apply(&changes).await;
+    if is_replica {
+        let error = message(applied.unwrap_err());
+        assert!(
+            error.contains("Change 3 of 4") && error.contains("E11000"),
+            "{error}"
+        );
+        assert_eq!(json_of(session, "w3").await, before);
+    } else {
+        let applied = applied.unwrap();
+        assert_eq!(applied.count, 2);
+        let error = message(applied.error.unwrap());
+        assert!(error.contains("Change 3 of 4"), "{error}");
+        assert!(
+            error.ends_with(
+                "Already written, and not undone: 1 deleted, 1 changed. Not written: 2."
+            ),
+            "{error}"
+        );
+        assert_eq!(
+            json_of(session, "w3").await,
+            r#"[{"_id":2,"x":20},{"_id":3,"x":3}]"#
+        );
+    }
+    let page = Page::of(session, "w3").await;
+    let last = page.rows.len() - 1;
+    page.saves(&[
+        page.delete(last),
+        insert(&[("_id", Some("3")), ("x", None)]),
+    ])
+    .await;
+    assert!(
+        json_of(session, "w3")
+            .await
+            .ends_with(r#"{"_id":3,"x":null}]"#)
+    );
+}
+
+async fn edit_odd_collections(session: &Arc<dyn Session>) {
+    let editing = async |name: &str| session.editing(&path(name)).await.unwrap();
+    assert_eq!(editing("paid").await, Editing::default());
+    assert_eq!(editing("nowhere").await, Editing::default());
+    let view = Page::of(session, "paid").await;
+    assert!(view.apply(&[view.delete(0)]).await.is_err());
+
+    let series = editing("series").await;
+    assert!(series.insert && series.key.is_empty() && !series.all_or_nothing);
+    write(session, "db.series.deleteMany({ host: 'a' })")
+        .await
+        .unwrap();
+    let add = "db.series.insertOne({ at: ISODate('2025-01-01T00:00:00Z'), host: 'a', load: 0.5 })";
+    write(session, add).await.unwrap();
+    let page = Page::of(session, "series").await;
+    let add = insert(&[("at", Some("2025-01-01 00:01:00+00")), ("host", Some("a"))]);
+    page.saves(&[add.clone(), add]).await;
+    assert_eq!(shown(session, "series").await.1.len(), 3);
+    for change in [page.delete(0), page.update(0, "load", Some("1"))] {
+        let refused = message(page.apply(&[change]).await.unwrap_err());
+        assert!(refused.contains("time series"), "{refused}");
+    }
+
+    let capped = editing("capped").await;
+    assert!(capped.insert && !capped.key.is_empty() && !capped.all_or_nothing);
+    let page = Page::of(session, "capped").await;
+    page.saves(
+        &[
+            page.update(0, "x", Some("2")),
+            page.update(0, "x", Some("2")),
+        ][..1],
+    )
+    .await;
+    let page = Page::of(session, "capped").await;
+    page.saves(&[page.update(0, "x", Some("1"))]).await;
+
+    // `a` and `A` are the same there, but not for a document that somebody changed.
+    write(session, "db.folded.deleteMany({})").await.unwrap();
+    write(session, "db.folded.insertOne({ _id: 'k', x: 'v' })")
+        .await
+        .unwrap();
+    let page = Page::of(session, "folded").await;
+    page.saves(&[page.update(0, "x", Some("V"))]).await;
+    let refused = page.apply(&[page.update(0, "x", Some("w"))]).await;
+    assert!(refused.is_err());
+}
+
+/// The second page of `mixed` has a field that the first one does not know.
+async fn load_the_next_page(session: &Arc<dyn Session>) {
+    let mut query = page("mixed");
+    let (mut execution, statement) = session.open_table(&query).await.unwrap();
+    let (columns, first) = run(&mut execution, &statement).await.unwrap();
+    assert_eq!(first.len(), 1000);
+    assert_eq!(
+        headings(&columns),
+        ["_id int", "v mixed", "n number", "(other fields) object"]
+    );
+    query.offset = 1000;
+    let (mut execution, statement) = session.open_next(&query, &columns).await.unwrap();
+    let (again, rows) = run(&mut execution, &statement).await.unwrap();
+    assert_eq!(again, columns);
+    assert_eq!(
+        rows[rows.len() - 2..],
+        [
+            vec![some("2000"), None, some("5"), some(r#"{"late":"é"}"#)],
+            vec![some("2001"), None, None, some(r#"{"n":"text"}"#)],
+        ]
+    );
+}
+
+#[tokio::test]
+async fn writes_in_a_replica_set() {
+    check_writing(REPLICA_SET).await;
+}
+
+#[tokio::test]
+async fn writes_on_mongodb_8() {
+    check_writing(MONGODB_8).await;
+}
+
+#[tokio::test]
+async fn writes_on_mongodb_7() {
+    check_writing(MONGODB_7).await;
+}
+
+#[tokio::test]
+async fn writes_on_percona() {
+    check_writing(PERCONA).await;
 }

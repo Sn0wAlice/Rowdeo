@@ -203,6 +203,7 @@ pub async fn editing(client: &mut Client, database: &str, table: &str) -> Result
         key,
         automatic,
         all_or_nothing: engine == Some(Engine::Transactional),
+        types: vec![],
     })
 }
 

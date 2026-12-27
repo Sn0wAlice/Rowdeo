@@ -134,6 +134,8 @@ SELECT * FROM orders WHERE customer_id = :customer AND created_at > :since
 
 On a read-write connection, Rowdeo asks before it runs an `UPDATE` or a `DELETE` that has no `WHERE`, and shows the line of each one. Nothing of the script runs until you answer.
 
+On MongoDB, it asks for an `updateMany` or a `deleteMany` with an empty filter, and for `$out` and `$merge`.
+
 This is a help, not a protection. It reads the text of the query: it does not see what a function, a procedure or a `WHERE true` does. To be sure that nothing changes, use a [read-only connection](Security).
 
 ## Why it is slow

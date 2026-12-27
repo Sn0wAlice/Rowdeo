@@ -26,7 +26,7 @@ Rowdeo leaves out a statement when:
 - it calls or creates something that reads elsewhere with a value, such as `s3(…)`, `dblink(…)`, `OPENROWSET(…)` or `ENGINE = Kafka`;
 - it holds an address with a password or parameters, or a known kind of key.
 
-On MongoDB, only the queries that Rowdeo reads are kept. Names such as `password` are looked for at every level of the objects, in the names of collections and in comments.
+On MongoDB, only the statements that Rowdeo reads are kept, those that write included. Names such as `password` are looked for at every level of the objects, in the names of collections and in comments.
 
 **This lowers the risk, and protects nothing.** It reads words, so it misses secrets that nothing announces: `INSERT INTO users VALUES ('ada', 'hunter2')` is kept, and so is `SELECT login('ada', 'hunter2')`. All the personal data that you write in a query is kept too. [Turn the history off](#turn-it-off-or-clear-it) if that matters on your computer.
 

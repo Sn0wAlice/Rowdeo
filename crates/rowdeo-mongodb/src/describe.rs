@@ -150,7 +150,7 @@ fn and_options(options: Document) -> String {
 }
 
 /// What the shell reads as this very value. It takes extended JSON for ordinary objects.
-fn code(value: &Bson) -> String {
+pub fn code(value: &Bson) -> String {
     match value {
         Bson::Document(document) => {
             let fields = document

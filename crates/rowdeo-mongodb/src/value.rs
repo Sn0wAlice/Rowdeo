@@ -198,6 +198,17 @@ pub struct Table {
     open: bool,
 }
 
+/// A document as the grid shows it.
+#[derive(Debug, PartialEq)]
+pub struct Row {
+    pub cells: Vec<Cell>,
+    /// The columns where the document has nothing, not even null. A value of another type than its
+    /// column is not there either, but with the other fields.
+    pub missing: Vec<usize>,
+    /// Nothing of the document is left out.
+    pub is_whole: bool,
+}
+
 impl Table {
     pub fn new(documents: &[Document], open: bool) -> Self {
         // ponytail: a search in a list for each field; use a map if documents with thousands of
@@ -233,25 +244,45 @@ impl Table {
         Self { columns, open }
     }
 
-    pub fn row(&self, mut document: Document) -> Vec<Cell> {
-        let fields = &self.columns[..self.columns.len() - usize::from(self.open)];
-        let mut row: Vec<Cell> = Vec::with_capacity(self.columns.len());
+    /// The columns that a grid already has, for other documents.
+    pub fn of(columns: &[Column]) -> Self {
+        Self {
+            columns: columns.to_vec(),
+            open: columns.last().is_some_and(|column| column.name == OTHERS),
+        }
+    }
+
+    pub fn row(&self, mut document: Document) -> Row {
+        let is_open = self.open && !self.columns.is_empty();
+        let fields = &self.columns[..self.columns.len() - usize::from(is_open)];
+        let mut cells: Vec<Cell> = Vec::with_capacity(self.columns.len());
+        let mut missing = vec![];
         for column in fields {
             let fits = document
                 .get(&column.name)
                 .is_some_and(|value| fits(value, &column.type_name));
-            row.push(
-                match fits.then(|| document.remove(&column.name)).flatten() {
-                    None | Some(Bson::Null) => None,
-                    Some(value) if column.type_name == MIXED => Some(json(&value)),
-                    Some(value) => Some(text(&value)),
-                },
-            );
+            let value = fits.then(|| document.remove(&column.name)).flatten();
+            if value.is_none() {
+                missing.push(cells.len());
+            }
+            cells.push(match value {
+                None | Some(Bson::Null) => None,
+                Some(value) if column.type_name == MIXED => Some(json(&value)),
+                Some(value) => Some(text(&value)),
+            });
         }
-        if self.open {
-            row.push((!document.is_empty()).then(|| object(&document)));
+        let is_whole = is_open || document.is_empty();
+        if is_open {
+            if document.is_empty() {
+                missing.push(cells.len());
+            }
+            cells.push((!document.is_empty()).then(|| object(&document)));
         }
-        row
+        Row {
+            cells,
+            missing,
+            is_whole,
+        }
     }
 }
 
@@ -265,7 +296,7 @@ fn common(known: &'static str, new: &'static str) -> &'static str {
     }
 }
 
-fn fits(value: &Bson, column: &str) -> bool {
+pub fn fits(value: &Bson, column: &str) -> bool {
     let type_name = type_name(value);
     type_name == column
         || matches!(value, Bson::Null)
@@ -297,13 +328,16 @@ mod tests {
             columns,
             ["_id int", "b number", "n null", "m mixed", "c bool"]
         );
-        let cells = |row: usize| table.row(documents[row].clone());
+        let cells = |row: usize| table.row(documents[row].clone()).cells;
         let some = |text: &str| Some(text.to_owned());
         assert_eq!(cells(0), [some("1"), some("1"), None, some("\"1\""), None]);
         assert_eq!(
             cells(1),
             [some("2"), some("2.0"), None, some("1"), some("true")]
         );
+        // `n` is null in the first one, and `c` is not there. The second one has no `n`.
+        assert_eq!(table.row(documents[0].clone()).missing, [4]);
+        assert_eq!(table.row(documents[1].clone()).missing, [2]);
     }
 
     #[test]
@@ -317,7 +351,7 @@ mod tests {
         // A number stays in its column, a text would look like one.
         let later = doc! { "_id": 2, "a": 1.5, "n": "x", "z": { "y": 2_i64 } };
         assert_eq!(
-            table.row(later),
+            table.row(later).cells,
             [
                 some("2"),
                 some("1.5"),
@@ -326,10 +360,11 @@ mod tests {
             ]
         );
         let changed = doc! { "_id": 3, "a": "1" };
-        assert_eq!(
-            table.row(changed),
-            [some("3"), None, None, some(r#"{"a":"1"}"#)]
-        );
+        let row = table.row(changed);
+        assert_eq!(row.cells, [some("3"), None, None, some(r#"{"a":"1"}"#)]);
+        assert_eq!((row.missing, row.is_whole), (vec![1, 2], true));
+        let closed = Table::of(&table.columns[..3]);
+        assert!(!closed.row(doc! { "_id": 2, "z": 1 }).is_whole);
         assert!(Table::new(&[], false).columns.is_empty());
     }
 }

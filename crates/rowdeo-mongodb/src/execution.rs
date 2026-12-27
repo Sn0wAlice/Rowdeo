@@ -11,27 +11,42 @@ use crate::{
     client::{Client, Cursor, number_of, opened},
     command::{self, Answer, BATCH},
     value::Table,
+    write,
 };
 
 pub struct MongoExecution {
     client: Client,
     /// The one that `db` stands for.
     database: String,
+    shape: Shape,
     running: Option<Running>,
+}
+
+/// Where the columns come from.
+pub enum Shape {
+    /// The first documents of each statement.
+    Free,
+    /// The same, for a page of this many: when it is full, others may follow with other fields.
+    Page(u32),
+    /// The pages before this one.
+    Next(Vec<Column>),
 }
 
 struct Running {
     table: Table,
+    /// Of a statement that writes.
+    affected: Option<u64>,
     cursor: Option<Cursor>,
     /// Already here, still to be read.
     documents: VecDeque<Document>,
 }
 
 impl MongoExecution {
-    pub fn new(client: Client, database: String) -> Self {
+    pub fn new(client: Client, database: String, shape: Shape) -> Self {
         Self {
             client,
             database,
+            shape,
             running: None,
         }
     }
@@ -47,6 +62,27 @@ impl Execution for MongoExecution {
         self.running = None;
         let command = command::read(statement)?;
         let database = command.database.as_ref().unwrap_or(&self.database);
+        if command.answer == Answer::Written {
+            let answer = self.client.run(database, command.body.clone()).await;
+            let answer = answer.map_err(|error| match write::may_have_started(&error) {
+                true => write::told(&command.body, 0, error),
+                false => error,
+            })?;
+            let outcome = write::outcome(&answer);
+            if let Some(error) = outcome.error {
+                return Err(match outcome.is_written {
+                    true => error,
+                    false => write::told(&command.body, outcome.count, error),
+                });
+            }
+            self.running = Some(Running {
+                table: Table::default(),
+                affected: Some(outcome.count),
+                cursor: None,
+                documents: VecDeque::new(),
+            });
+            return Ok(vec![]);
+        }
         let mut answer = self.client.run(database, command.body).await?;
         let (cursor, documents) = match command.answer {
             Answer::Documents => {
@@ -72,11 +108,20 @@ impl Execution for MongoExecution {
                 }
                 (None, vec![answer])
             }
+            // Dealt with above.
+            Answer::Written => (None, vec![]),
         };
-        let table = Table::new(&documents, cursor.is_some());
+        let table = match &self.shape {
+            Shape::Next(columns) => Table::of(columns),
+            Shape::Page(limit) if documents.len() >= *limit as usize => {
+                Table::new(&documents, true)
+            }
+            _ => Table::new(&documents, cursor.is_some()),
+        };
         let columns = table.columns.clone();
         self.running = Some(Running {
             table,
+            affected: None,
             cursor,
             documents: documents.into(),
         });
@@ -90,10 +135,15 @@ impl Execution for MongoExecution {
         };
         while !batch.is_full(max_rows) {
             if let Some(document) = running.documents.pop_front() {
-                batch.push(running.table.row(document));
+                let row = running.table.row(document);
+                let at = batch.rows.len();
+                let missing = row.missing.into_iter().map(|column| (at, column));
+                batch.missing.extend(missing);
+                batch.push(row.cells);
                 continue;
             }
             let Some(cursor) = &mut running.cursor else {
+                batch.affected = running.affected;
                 self.running = None;
                 batch.done = true;
                 break;

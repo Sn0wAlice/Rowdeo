@@ -107,4 +107,9 @@ demo.metrics.insertMany([
   { at: ISODate("2025-01-01T00:01:00Z"), host: "b", load: 1 },
 ]);
 demo.getCollection('odd "name".x').insertOne({ _id: 1, "Été": true });
+// What the tests write in, besides the collections that they make.
+demo.createCollection("series", { timeseries: { timeField: "at", metaField: "host" } });
+demo.createCollection("capped", { capped: true, size: 4096 });
+demo.capped.insertOne({ _id: 1, x: 1 });
+demo.createCollection("folded", { collation: { locale: "en", strength: 2 } });
 demo.ready.insertOne({ _id: 1 });

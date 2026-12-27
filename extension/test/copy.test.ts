@@ -65,3 +65,10 @@ test("asks for a format only with values that the table really has", () => {
   ].map((request) => request.type === "copyRefused" && request.reason);
   assert.deepEqual(refused, ["nothing", "default", "size"]);
 });
+
+test("copies null for a field that a document does not have", () => {
+  const whole = { top: 2, bottom: 2, left: 0, right: 2 };
+  assert.deepEqual(copyRequest(source, whole), { type: "copyRefused", reason: "default" });
+  const copied = copyRequest({ ...source, absent: "missing" }, whole);
+  assert.deepEqual(copied.type === "copyAs" && copied.rows, [["3", null, "z"]]);
+});

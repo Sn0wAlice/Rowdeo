@@ -23,7 +23,7 @@ pub mod tool;
 use std::{fmt, sync::Arc};
 
 pub use async_trait::async_trait;
-pub use edit::{Applied, Change, Editing, Values, value_of};
+pub use edit::{Applied, Change, Editing, Effect, Values, value_of};
 pub use explore::{Exploration, ExploreQuery};
 pub use filter::Filters;
 pub use import::{Container, Import, ImportPlan, ImportTable, Shape};
@@ -205,6 +205,9 @@ const MAX_BATCH_BYTES: usize = 1 << 20;
 #[derive(Debug, Default)]
 pub struct Batch {
     pub rows: Vec<Vec<Cell>>,
+    /// The cells, by row and column, that stand for nothing at all rather than for NULL: the
+    /// document does not have this field.
+    pub missing: Vec<(usize, usize)>,
     /// The statement has no more rows.
     pub done: bool,
     /// Rows written, once done and when the server reports it.
@@ -302,6 +305,14 @@ pub trait Driver: Send + Sync {
     fn commits(&self, _statement: &str) -> bool {
         false
     }
+    /// What a statement is about to do.
+    fn effect(&self, statement: &str) -> Effect {
+        let verb = lex::verb(statement, self.dialect());
+        Effect {
+            warning: lex::unfiltered(statement, self.dialect()),
+            counts: matches!(&*verb, "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "REPLACE"),
+        }
+    }
     /// What a type of a result holds.
     fn kind(&self, type_name: &str) -> Kind;
     /// A value in SQL text that the user copies: it means the same for a column of this type.
@@ -366,6 +377,15 @@ pub trait Session: Send + Sync {
     async fn open(&self) -> Result<Box<dyn Execution>>;
     /// Opens a connection where the table is, with the statement that reads it.
     async fn open_table(&self, query: &TableQuery) -> Result<(Box<dyn Execution>, String)>;
+    /// The same for what comes after a first page, which had these columns. Only a database whose
+    /// columns come from its rows needs them.
+    async fn open_next(
+        &self,
+        query: &TableQuery,
+        _columns: &[Column],
+    ) -> Result<(Box<dyn Execution>, String)> {
+        self.open_table(query).await
+    }
     /// Opens a connection where the table is, with the statements of its dashboard. Only for the
     /// products that have `Capabilities::explore`.
     async fn explore(&self, _query: &ExploreQuery) -> Result<(Box<dyn Execution>, Exploration)> {
@@ -402,6 +422,24 @@ pub trait Session: Send + Sync {
     async fn preview(&self, path: &[String], changes: &[Change]) -> Result<String>;
     /// An error means that nothing was written.
     async fn apply(&self, path: &[String], changes: &[Change]) -> Result<Applied>;
+    /// `preview` and `apply` for changes made in a grid that had these columns. Only a database whose
+    /// types come from its rows needs them.
+    async fn preview_shown(
+        &self,
+        path: &[String],
+        _columns: &[Column],
+        changes: &[Change],
+    ) -> Result<String> {
+        self.preview(path, changes).await
+    }
+    async fn apply_shown(
+        &self,
+        path: &[String],
+        _columns: &[Column],
+        changes: &[Change],
+    ) -> Result<Applied> {
+        self.apply(path, changes).await
+    }
     /// The SQL type of a column in a new table. NULL must fit in it.
     fn column_type(&self, _shape: Shape) -> String {
         "text".into()

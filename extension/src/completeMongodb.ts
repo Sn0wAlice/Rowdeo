@@ -20,6 +20,10 @@ const ON_DATABASE = words("getCollection getSiblingDB aggregate");
 const ON_COLLECTION = words(
   "find findOne aggregate countDocuments estimatedDocumentCount distinct explain",
 );
+const WRITES = words("insertOne insertMany updateOne updateMany replaceOne deleteOne deleteMany");
+const OPERATORS = words(
+  "$set $unset $inc $mul $min $max $rename $currentDate $setOnInsert $push $addToSet $pull $pop",
+);
 const AFTER_FIND = words(
   "sort limit skip projection hint collation min max maxTimeMS comment allowDiskUse count explain",
 );
@@ -258,7 +262,9 @@ export async function completeMongodb(
           ? AFTER_AGGREGATE
           : call === "explain"
             ? ON_COLLECTION.filter((name) => name !== "explain")
-            : ["explain"];
+            : WRITES.includes(call)
+              ? []
+              : ["explain"];
       return reply(named("function", next, "("));
     }
     if (chain.collection !== undefined) {
@@ -270,7 +276,7 @@ export async function completeMongodb(
         return { ...one, label, insert: label };
       });
       return reply([
-        ...named("function", ON_COLLECTION, "("),
+        ...named("function", [...ON_COLLECTION, ...WRITES], "("),
         ...names.filter(({ label }) => label.split(".").every(isPlain)),
       ]);
     }
@@ -297,7 +303,8 @@ export async function completeMongodb(
       : (call === "find" ||
           call === "findOne" ||
           call === "countDocuments" ||
-          call === "distinct") &&
+          call === "distinct" ||
+          /^(update|replace|delete)/.test(call)) &&
         outer.commas === (call === "distinct" ? 1 : 0);
     if (inPipeline && around.owner === "" && open.at(-2)?.bracket === "[") {
       const list = open.at(-2)?.owner ?? "";
@@ -327,7 +334,16 @@ export async function completeMongodb(
       }
       return reply([...(await fields()), ...named("function", EXPRESSIONS)]);
     }
-    return reply(open.length === 2 ? await fields() : []);
+    if (call.startsWith("update") && outer.commas === 1) {
+      const isOperator = open.length === 3 && around.owner.startsWith("$");
+      return reply(
+        open.length === 2 ? named("keyword", OPERATORS) : isOperator ? await fields() : [],
+      );
+    }
+    const inList = call === "insertMany" && open.length === 3 && open[1]?.bracket === "[";
+    const place = WRITES.includes(call) ? (call === "insertOne" ? 0 : 1) : outer.commas;
+    const isDocument = open.length === 2 && outer.commas === place;
+    return reply(isDocument || inList ? await fields() : []);
   }
 
   const owner = last === ":" ? inside(before.at(-2) ?? { ...nowhere }) : "";

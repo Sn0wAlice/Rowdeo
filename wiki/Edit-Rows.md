@@ -9,7 +9,7 @@ Editing works in the [table tab](Browse-Tables#the-table-tab) of a [read-write c
 | Change a value | Double-click the cell, or press `Enter`. `Enter` keeps the change, `Escape` drops it, `Shift+Enter` adds a line break. |
 | Change a row in a form | **Row**, or `Shift+Enter`: see [the row panel](Row-Panel#edit). |
 | Set a value on several rows | Select them, open **Row** and fill in the column. |
-| Write `NULL` | **Set NULL**. An empty cell is an empty text, not `NULL`. |
+| Write `NULL` | **Set NULL**. An empty cell is an empty text, not `NULL`. On MongoDB, *missing* is a field that the document does not have. |
 | Add a row | **Add Row**. The cells you leave on `DEFAULT` are filled by the server. |
 | Copy a row | **Duplicate Row**. Identity and generated columns, and keys with a default, get new values. |
 | Delete a row | **Delete Row**. The same button restores it. |
@@ -23,6 +23,8 @@ Changes wait in the tab, which gets a dot next to its name. While there are any,
 
 **Review Changes** shows the SQL. **Save Changes** runs those same changes, with your values sent as parameters rather than pasted in the text.
 
+If something fails where changes are not all or nothing, Rowdeo says what was written. New rows that were not stay in the tab. The other rows are read again, so changes to them that were not written must be made again.
+
 ## What each database allows
 
 | Database | Add rows | Change and delete rows | If something fails |
@@ -34,7 +36,8 @@ Changes wait in the tab, which gets a dot next to its name. While there are any,
 | SQLite, PocketBase, libSQL | yes | yes | nothing is written |
 | DuckDB | yes | yes | nothing is written |
 | ClickHouse | yes | no | rows written before the failure stay |
-| RisingWave, QuestDB, H2, StarRocks, MongoDB | no | no | |
+| MongoDB, Percona Server for MongoDB | yes, except in views | [most values](MongoDB#editing), except in time series | nothing is written on a replica set. On a server alone, what was written before the failure stays |
+| RisingWave, QuestDB, H2, StarRocks | no | no | |
 
 On the last line, the table tab only reads. [PostgreSQL's cousins](PostgreSQL-Family) and [MySQL's](MySQL#editing) have the reasons.
 

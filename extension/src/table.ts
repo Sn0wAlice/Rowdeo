@@ -12,6 +12,7 @@ import { chooseButtons, chooseColumn, gridButtons, onButtons } from "./gridTools
 import type {
   Batch,
   Change,
+  Column,
   Connection,
   Editing,
   Exploration,
@@ -157,6 +158,7 @@ export class TableTabs {
       id: number,
       method: "table" | "explore",
       table: object,
+      more: object,
       opened: (reply: unknown) => void,
       receive: (batch: Batch) => void,
     ): Promise<string | undefined> => {
@@ -168,7 +170,7 @@ export class TableTabs {
         if (!current()) {
           return undefined;
         }
-        const reply = await this.#sidecar.request(method, { sessionId, queryId, table });
+        const reply = await this.#sidecar.request(method, { sessionId, queryId, table, ...more });
         if (current()) {
           opened(reply);
         }
@@ -195,17 +197,19 @@ export class TableTabs {
         return undefined;
       }
     };
-    const load = async ({ id, filter, sort, offset }: TableRequest): Promise<void> => {
+    const load = async ({ id, filter, sort, offset, columns }: TableRequest): Promise<void> => {
       const table = { path, filter, sort, limit: PAGE_ROWS, offset };
       let count = 0;
       const sessionId = await read(
         id,
         "table",
         table,
+        { columns },
         () => undefined,
-        ({ columns, rows }) => {
+        ({ columns, rows, missing }) => {
           count += rows.length;
-          post({ type: "rows", id, columns, rows: JSON.stringify(rows), count: rows.length });
+          const json = JSON.stringify(rows);
+          post({ type: "rows", id, columns, rows: json, missing, count: rows.length });
         },
       );
       if (sessionId === undefined) {
@@ -240,6 +244,7 @@ export class TableTabs {
         id,
         "explore",
         { path, filter, whole },
+        {},
         (reply) => {
           post({ type: "exploring", id, exploration: reply as Exploration });
         },
@@ -258,11 +263,12 @@ export class TableTabs {
     };
 
     // What runs is what was reviewed, on the server it was reviewed for.
-    let reviewed: { sessionId: string; path: string[]; changes: Change[] } | undefined;
-    const review = async (changes: Change[]): Promise<void> => {
+    let reviewed:
+      { sessionId: string; path: string[]; columns: Column[]; changes: Change[] } | undefined;
+    const review = async (columns: Column[], changes: Change[]): Promise<void> => {
       reviewed = undefined;
       const sessionId = await this.#connections.session(connection.id);
-      const params = { sessionId, path, changes };
+      const params = { sessionId, path, columns, changes };
       const { sql } = await this.#sidecar.request<{ sql: string }>("preview", params);
       reviewed = params;
       post({ type: "review", sql });
@@ -426,7 +432,7 @@ export class TableTabs {
           panel.reveal();
           break;
         case "review":
-          await review(message.changes).catch(refused);
+          await review(message.columns, message.changes).catch(refused);
           break;
         case "save":
           await save().catch(refused);

@@ -48,4 +48,13 @@ test("names the statements that touch every row", () => {
   assert.equal(one?.detail, "Line 7: DELETE FROM t\n\nConnection: prod");
   const many = Array.from({ length: 7 }, () => statement({ text: "x", warning: "UPDATE" }));
   assert.match(warningOf(many, "prod")?.detail ?? "", /And 2 more\./);
+  const asked = (...warnings: Statement["warning"][]): string =>
+    warningOf(
+      warnings.map((warning) => statement({ warning })),
+      "prod",
+    )?.message ?? "";
+  assert.match(asked("deleteMany"), /empty filter: it deletes every document/);
+  assert.match(asked("$out"), /replaces a whole collection/);
+  assert.match(asked("$out", "updateMany"), /^2 statements write in a whole collection/);
+  assert.match(asked("UPDATE", "DELETE"), /^2 statements have no WHERE/);
 });

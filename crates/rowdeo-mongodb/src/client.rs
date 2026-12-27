@@ -56,6 +56,8 @@ pub struct Client {
     guarded: bool,
     /// Its server only answers to those who accept data that may be a little old.
     secondary: bool,
+    /// Its server is not alone: several writes can be all or nothing.
+    pub transactions: bool,
 }
 
 /// What Rowdeo asks for itself, with nothing that the user wrote. These commands only read, and
@@ -140,6 +142,7 @@ impl Connector {
             asking: false,
             guarded: self.config.read_only,
             secondary: false,
+            transactions: false,
         };
         let hello = client
             .ask(
@@ -154,6 +157,9 @@ impl Connector {
             )
             .await?;
         client.secondary = matches!(hello.get_bool("isWritablePrimary"), Ok(false));
+        // A replica set, or the router of a sharded cluster.
+        client.transactions =
+            hello.contains_key("setName") || matches!(hello.get_str("msg"), Ok("isdbgrid"));
         Ok(client)
     }
 
@@ -189,7 +195,7 @@ impl Client {
     /// miss the guard.
     pub async fn run(&mut self, database: &str, mut command: Document) -> Result<Document> {
         if self.guarded {
-            guard(&mut command);
+            guard(&mut command)?;
         }
         if self.secondary {
             command.insert("$readPreference", doc! { "mode": "primaryPreferred" });
@@ -338,7 +344,14 @@ impl Drop for Client {
 ///
 /// - It accepts this read concern on commands that only read, and on `aggregate`.
 /// - It accepts `$out` and `$merge` at the end of a pipeline only, and nowhere below.
-fn guard(command: &mut Document) {
+/// - In a transaction, the read concern is the one of the transaction, and it accepts it on a
+///   command that writes too: none goes through here.
+fn guard(command: &mut Document) -> Result<()> {
+    if command.contains_key("txnNumber") {
+        return Err(Error::Unsupported(
+            "a read-only connection has no transactions".into(),
+        ));
+    }
     let explained = command.get_document_mut("explain").is_ok();
     let inner = match command.get_document_mut("explain") {
         Ok(inner) if explained => inner,
@@ -350,6 +363,7 @@ fn guard(command: &mut Document) {
         pipeline.push(Bson::Document(doc! { "$match": {} }));
     }
     command.insert("readConcern", doc! { "level": "majority" });
+    Ok(())
 }
 
 /// Says why the server refused what the guard is for.
@@ -412,7 +426,7 @@ pub fn number_of(value: Option<&Bson>) -> Option<i64> {
     }
 }
 
-fn refusal(answer: &Document) -> Error {
+pub fn refusal(answer: &Document) -> Error {
     Error::Server {
         code: number_of(answer.get("code")).map(|code| code.to_string()),
         message: answer
@@ -453,7 +467,7 @@ mod tests {
     fn guards_every_command() {
         let concern = doc! { "level": "majority" };
         let mut find = doc! { "find": "t", "filter": { "pipeline": [] } };
-        guard(&mut find);
+        guard(&mut find).unwrap();
         assert_eq!(
             find,
             doc! { "find": "t", "filter": { "pipeline": [] }, "readConcern": concern.clone() }
@@ -466,12 +480,13 @@ mod tests {
             "readConcern": concern.clone(),
         };
         let mut guarded = out.clone();
-        guard(&mut guarded);
+        guard(&mut guarded).unwrap();
         assert_eq!(guarded, kept);
         let mut explained = doc! { "explain": out };
-        guard(&mut explained);
+        guard(&mut explained).unwrap();
         let inner = explained.get_document("explain").unwrap();
         assert_eq!(inner.get_array("pipeline").unwrap().len(), 2);
         assert_eq!(explained.get_document("readConcern").unwrap(), &concern);
+        assert!(guard(&mut doc! { "insert": "t", "txnNumber": 1_i64 }).is_err());
     }
 }
