@@ -1,12 +1,19 @@
-name: Publish to Open VSX
+name: Publish
 
 # Manual only. Builds one package per platform and starts each one on its own system. They are
-# published only from main and with "publish" ticked: a version can never be published twice.
+# published only from main and on the stores that are ticked: a version can never be published twice.
+#
+# No token is stored: each store trusts this repository, this file name and the environment of its
+# job. Renaming any of them breaks publishing until the store is told.
 on:
   workflow_dispatch:
     inputs:
-      publish:
-        description: Publish on open-vsx.org (otherwise only build and test)
+      open-vsx:
+        description: Publish on Open VSX
+        type: boolean
+        default: false
+      vs-marketplace:
+        description: Publish on the VS Code Marketplace
         type: boolean
         default: false
 
@@ -14,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: publish-ovsx
+  group: publish
 
 jobs:
   package:
@@ -78,11 +85,10 @@ jobs:
           path: extension/*.vsix
           if-no-files-found: error
 
-  publish:
+  open-vsx:
     needs: package
-    if: inputs.publish && github.ref == 'refs/heads/main'
+    if: inputs.open-vsx && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    # Open VSX trusts this file and this environment (trusted publishing): no token is stored.
     environment: open-vsx
     permissions:
       id-token: write
@@ -99,3 +105,24 @@ jobs:
       - run: npm install --global --ignore-scripts ovsx@1.5.0
       # Skipping what is already there lets a run that failed halfway be started again.
       - run: ovsx publish --trusted-publishing --skip-duplicate --packagePath packages/*.vsix
+
+  vs-marketplace:
+    needs: package
+    if: inputs.vs-marketplace && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: vs-marketplace
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: packages
+          merge-multiple: true
+      # Without the scripts of its dependencies: this job may publish.
+      - run: npm install --global --ignore-scripts @vscode/vsce@4.1.1
+      # Skipping what is already there lets a run that failed halfway be started again.
+      - run: vsce publish --oidc --skip-duplicate --packagePath packages/*.vsix
