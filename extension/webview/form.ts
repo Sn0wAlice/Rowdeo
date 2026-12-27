@@ -1,4 +1,4 @@
-import type { Connection, FromForm, FormValues, Product, ToForm } from "../src/messages.ts";
+import type { Connection, FromForm, FormValues, Pasted, Product, ToForm } from "../src/messages.ts";
 import { find, icon, showMessage } from "./ui.ts";
 
 declare function acquireVsCodeApi(): { postMessage(message: FromForm): void };
@@ -14,20 +14,32 @@ document.body.innerHTML = `
     </label>
   </section>
   <section>
-    <div class="row file">
+    <div class="row browsed file">
       <label>File <input name="file" required spellcheck="false"></label>
-      <button type="button" class="browse secondary">Browse…</button>
+      <button type="button" class="browse secondary" value="file">Browse…</button>
     </div>
     <div class="row server">
-      <label>Host <input name="host" required value="localhost" spellcheck="false"></label>
+      <label>Host <input name="host" required value="localhost" spellcheck="false"
+        pattern="(?!.*:\\/\\/)[^@]*" title="Only the name of the server, without a user or a password"></label>
       <label class="port">Port <input name="port" type="number" min="1" max="65535" required></label>
     </div>
     <p class="hint about"></p>
+    <label class="check cluster"><input name="srv" type="checkbox">
+      <span>The DNS lists the servers of this host, as for a mongodb+srv address</span></label>
     <div class="row server">
       <label>User <input name="user" spellcheck="false" autocomplete="off"></label>
       <label>Password <input name="password" type="password" autocomplete="off"></label>
     </div>
     <p class="hint server">The password goes to your system's secret storage, never to the settings.</p>
+    <div class="row cluster">
+      <label>Replica set <input name="replicaSet" spellcheck="false" placeholder="None, or given by the DNS"></label>
+      <label>Database of the account <input name="authDatabase" spellcheck="false" placeholder="admin"></label>
+    </div>
+    <div class="row browsed cluster">
+      <label>Client certificate <input name="certificate" spellcheck="false" placeholder="None"></label>
+      <button type="button" class="browse secondary" value="certificate">Browse…</button>
+    </div>
+    <p class="hint cluster">A PEM file with the certificate and its key. Rowdeo keeps its path, not the key. To sign in with it, leave the user empty: the password is then the passphrase of the key.</p>
     <label class="server">Database <input name="database" spellcheck="false" placeholder="Server default"></label>
     <label class="server">Encryption
       <span class="select"><select name="tls">
@@ -37,7 +49,7 @@ document.body.innerHTML = `
     </label>
   </section>
   <section>
-    <label class="check"><input name="readOnly" type="checkbox" checked> <span></span></label>
+    <label class="check mode"><input name="readOnly" type="checkbox" checked> <span></span></label>
     <div class="writable" role="alert" hidden></div>
   </section>
   <div class="buttons">
@@ -46,6 +58,8 @@ document.body.innerHTML = `
   </div>
   <div class="result" role="status" hidden></div>
 </form>`;
+
+const CLUSTER = ["replicaSet", "authDatabase", "certificate"] as const;
 
 const form = find<HTMLFormElement>("form");
 const input = (name: string): HTMLInputElement => find(`[name="${name}"]`);
@@ -73,8 +87,10 @@ function showFields(): void {
   }
   const { address } = chosen;
   const isFile = address.type === "file";
-  for (const element of document.querySelectorAll<HTMLElement>(".file, .server")) {
-    element.hidden = isFile === element.classList.contains("server");
+  for (const element of document.querySelectorAll<HTMLElement>(".file, .server, .cluster")) {
+    element.hidden = element.classList.contains("cluster")
+      ? chosen.service === null
+      : isFile === element.classList.contains("server");
     // A hidden field must not stop the form.
     for (const field of element.querySelectorAll("input, select")) {
       (field as HTMLInputElement).disabled = element.hidden;
@@ -91,6 +107,7 @@ function showFields(): void {
       input("tls").value = "verify";
     }
     verify.disabled = !encrypts;
+    showServers();
   }
   const about = find(".about");
   about.textContent = chosen.hint;
@@ -98,8 +115,46 @@ function showFields(): void {
   const readOnly = input("readOnly");
   readOnly.disabled = !chosen.readOnly;
   readOnly.checked &&= chosen.readOnly;
-  find(".check span").textContent = `Read-only, enforced by the ${isFile ? "database" : "server"}`;
+  find(".mode span").textContent = `Read-only, enforced by the ${isFile ? "database" : "server"}`;
   showWarning();
+}
+
+const isSrv = (): boolean => input("srv").checked && !input("srv").disabled;
+
+/** The DNS gives the ports, and nobody checks what it says without TLS. */
+function showServers(): void {
+  find(".port").hidden = isSrv();
+  input("port").disabled = isSrv();
+  find<HTMLOptionElement>('[value="disable"]').disabled = isSrv();
+  if (isSrv()) {
+    input("tls").value = "verify";
+  }
+}
+
+/** An address goes to the driver, and leaves the field at once: it may hold a password. */
+function takeAddress(text: string): boolean {
+  if (product()?.service == null || !text.includes("://")) {
+    return false;
+  }
+  input("host").value = "";
+  busy(true);
+  showMessage(result, "busy", "Reading the address…");
+  vscode.postMessage({ type: "address", driver: input("driver").value, text });
+  return true;
+}
+
+/** What the address does not say is emptied: it was about another one. */
+function fillAddress(address: Pasted): void {
+  for (const name of ["user", "password", "host", "database", ...CLUSTER] as const) {
+    input(name).value = address[name];
+  }
+  input("srv").checked = address.srv;
+  input("port").value = address.port === null ? "" : String(address.port);
+  input("tls").value = "verify";
+  showServers();
+  const text = ["The address filled in the fields.", ...address.notes].join("\n");
+  showMessage(result, address.notes.length > 0 ? "warning" : "ok", text);
+  result.scrollIntoView({ block: "nearest" });
 }
 
 /** Follows the database type and the encryption, unless the user typed a port of their own. */
@@ -123,6 +178,10 @@ function fill(connection: Connection): void {
   input("port").value = connection.port === 0 ? "" : String(connection.port);
   input("database").value = connection.database ?? "";
   input("readOnly").checked = connection.readOnly;
+  input("srv").checked = connection.cluster?.srv ?? false;
+  for (const name of CLUSTER) {
+    input(name).value = connection.cluster?.[name] ?? "";
+  }
   input("password").placeholder = "unchanged";
 }
 
@@ -138,14 +197,21 @@ function values(): FormValues {
     return { connection: { ...common, ...file }, password: "" };
   }
   const database = text("database");
+  const cluster = {
+    srv: isSrv(),
+    replicaSet: text("replicaSet"),
+    authDatabase: text("authDatabase"),
+    certificate: text("certificate"),
+  };
   return {
     connection: {
       ...common,
       host: text("host"),
-      port: input("port").valueAsNumber,
+      port: isSrv() ? 0 : input("port").valueAsNumber,
       user: text("user"),
       ...(database === "" ? {} : { database }),
       tls: text("tls") === "disable" ? "disable" : "verify",
+      ...(product()?.service == null ? {} : { cluster }),
     },
     password: input("password").value,
   };
@@ -164,8 +230,24 @@ input("driver").addEventListener("change", () => {
   showFields();
   suggestPort();
 });
-find(".browse").addEventListener("click", () => {
-  vscode.postMessage({ type: "browse" });
+for (const button of document.querySelectorAll<HTMLButtonElement>(".browse")) {
+  button.addEventListener("click", () => {
+    const field = button.value === "certificate" ? "certificate" : "file";
+    vscode.postMessage({ type: "browse", field });
+  });
+}
+input("srv").addEventListener("change", () => {
+  showServers();
+  suggestPort();
+});
+input("host").addEventListener("paste", (event) => {
+  if (takeAddress(event.clipboardData?.getData("text") ?? "")) {
+    event.preventDefault();
+  }
+});
+// Typed, or dropped there.
+input("host").addEventListener("change", () => {
+  takeAddress(input("host").value);
 });
 input("tls").addEventListener("change", suggestPort);
 form.addEventListener("submit", (event) => {
@@ -196,10 +278,15 @@ window.addEventListener("message", ({ data }: MessageEvent<ToForm>) => {
     return;
   }
   if (data.type === "file") {
-    input("file").value = data.path;
+    input(data.field).value = data.path;
     return;
   }
   busy(false);
+  if (data.type === "address") {
+    fillAddress(data.address);
+    return;
+  }
   showMessage(result, data.ok ? "ok" : "error", data.message);
+  result.scrollIntoView({ block: "nearest" });
 });
 vscode.postMessage({ type: "ready" });

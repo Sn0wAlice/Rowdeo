@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import { keysOf } from "./byTable.ts";
-import type { Connection, Product } from "./messages.ts";
+import { lookUp } from "./lookup.ts";
+import type { Cluster, Connection, Pasted, Product } from "./messages.ts";
 import type { Sidecar } from "./sidecar.ts";
 
 const KEY = "connections";
@@ -44,6 +45,11 @@ export class Connections {
   /** The types of databases a connection can be for. */
   products(): Promise<Product[]> {
     return this.#sidecar.products();
+  }
+
+  /** Cuts an address into the fields of a connection. Keeps nothing. */
+  address(product: string, text: string): Promise<Pasted> {
+    return this.#sidecar.request<Pasted>("address", { product, text });
   }
 
   list(): Connection[] {
@@ -212,16 +218,40 @@ export class Connections {
         ? await this.#secrets.get(secretKey(savedId))
         : undefined;
     const { driver, file, host, port, user, database, tls, readOnly } = connection;
+    const cluster = connection.cluster && (await this.#cluster(connection, connection.cluster));
     return this.#sidecar.request<Connected>("connect", {
       product: driver,
-      config: { file, host, port, user, password: saved ?? password, database, tls, readOnly },
+      config: {
+        file,
+        host,
+        port,
+        user,
+        password: saved ?? password,
+        database,
+        tls,
+        readOnly,
+        cluster,
+      },
     });
+  }
+
+  /** The DNS is asked each time a session opens. */
+  async #cluster({ driver, host }: Omit<Connection, "id">, cluster: Cluster): Promise<object> {
+    const { srv, ...named } = cluster;
+    if (!srv) {
+      return named;
+    }
+    const product = (await this.products()).find(({ id }) => id === driver);
+    return { ...named, records: await lookUp(product?.service ?? "", host) };
   }
 }
 
 /** Where a connection goes, to show it. */
-export function addressOf({ file, user, host, port }: Connection): string {
-  return file ?? `${user === "" ? "" : `${user}@`}${host}:${String(port)}`;
+export function addressOf({ file, user, host, port, cluster }: Connection): string {
+  // Several servers have their own ports, and the DNS gives those of a name.
+  const isWhole = cluster?.srv === true || host.includes(",");
+  const server = isWhole ? host : `${host}:${String(port)}`;
+  return file ?? `${user === "" ? "" : `${user}@`}${server}`;
 }
 
 function secretKey(id: string): string {

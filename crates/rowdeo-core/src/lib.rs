@@ -1,6 +1,7 @@
 //! Shared types, errors and the `Driver` trait. No database-specific code here.
 
 pub mod backup;
+pub mod cluster;
 pub mod compose;
 mod edit;
 pub mod explore;
@@ -167,6 +168,8 @@ pub struct ConnectConfig {
     /// Enforced by the server, not by reading the SQL.
     #[serde(default = "enabled")]
     pub read_only: bool,
+    #[serde(default)]
+    pub cluster: cluster::Cluster,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -336,6 +339,17 @@ pub trait Driver: Send + Sync {
     /// What to draw for a value. `None` when the type holds no place, whatever the value.
     fn place(&self, _type_name: &str, _value: &str) -> Option<Result<Place>> {
         None
+    }
+    /// The service whose DNS records list the servers of a host. With one, a connection may name
+    /// several servers, and `ConnectConfig::cluster` is read.
+    fn service(&self) -> Option<&'static str> {
+        None
+    }
+    /// Reads an address that the user pasted. An error never repeats it: it may hold a password.
+    fn address(&self, _text: &str) -> Result<cluster::Pasted> {
+        Err(Error::Unsupported(
+            "Rowdeo does not read addresses for this database: fill in the fields.".into(),
+        ))
     }
     /// `product` is one of its own, and accepts `config`.
     async fn connect(

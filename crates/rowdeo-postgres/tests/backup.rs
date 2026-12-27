@@ -32,6 +32,7 @@ fn config(database: &str) -> ConnectConfig {
             None => Tls::Disable,
         },
         read_only: false,
+        cluster: Default::default(),
     }
 }
 

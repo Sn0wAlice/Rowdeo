@@ -3,22 +3,12 @@
 use std::{
     net::{Shutdown, TcpStream as Socket},
     sync::Arc,
-    time::Duration,
 };
 
 use bson::{Bson, Document, RawDocumentBuf, doc};
-use rowdeo_core::{ConnectConfig, Error, READ_ONLY_REFUSAL, Result, Tls, tls_config};
-use rustls::pki_types::ServerName;
-use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    net::TcpStream,
-    time::timeout,
-};
-use tokio_rustls::TlsConnector;
+use rowdeo_core::{Error, READ_ONLY_REFUSAL, Result};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-use crate::scram::Scram;
-
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// The only kind of message since MongoDB 6.
 const MESSAGE: i32 = 2013;
 /// The header, the flags, and the kind of what follows.
@@ -26,22 +16,19 @@ const HEAD: usize = 21;
 /// `maxMessageSizeBytes` of every server.
 const LONGEST: usize = 48_000_000;
 
-const AUTHENTICATION_FAILED: i32 = 18;
+/// The server stops, or another one of its replica set becomes the primary.
+const NOT_PRIMARY: [&str; 8] = [
+    "91", "189", "10058", "10107", "11600", "11602", "13435", "13436",
+];
+const NOT_WRITABLE: &str = "10107";
+pub const AUTHENTICATION_FAILED: i32 = 18;
 const UNAUTHORIZED: i32 = 13;
 /// A read concern on a command that does not only read.
 const INVALID_OPTIONS: i32 = 72;
 /// `$out` or `$merge` before the end of a pipeline.
 const NOT_LAST: i32 = 40601;
 
-/// Opens connections with the user's settings.
-#[derive(Clone)]
-pub struct Connector {
-    pub config: ConnectConfig,
-    /// `None` for plaintext.
-    tls: Option<(TlsConnector, ServerName<'static>)>,
-}
-
-trait Stream: AsyncRead + AsyncWrite + Unpin + Send + Sync {}
+pub trait Stream: AsyncRead + AsyncWrite + Unpin + Send + Sync {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send + Sync> Stream for T {}
 
 pub struct Client {
@@ -55,7 +42,7 @@ pub struct Client {
     /// The server must refuse to write.
     guarded: bool,
     /// Its server only answers to those who accept data that may be a little old.
-    secondary: bool,
+    pub secondary: bool,
     /// Its server is not alone: several writes can be all or nothing.
     pub transactions: bool,
 }
@@ -81,124 +68,24 @@ pub struct Cursor {
     pub collection: String,
 }
 
-impl Connector {
-    pub fn new(config: ConnectConfig) -> Result<Self> {
-        let tls = match config.tls {
-            Tls::Verify => {
-                let host = ServerName::try_from(config.host.clone())
-                    .map_err(|_| Error::Connection("this host name is not valid".into()))?;
-                Some((TlsConnector::from(Arc::new(tls_config()?)), host))
-            }
-            Tls::Disable => None,
-        };
-        Ok(Self { config, tls })
-    }
-
-    pub async fn connect(&self) -> Result<Client> {
-        timeout(CONNECT_TIMEOUT, self.open())
-            .await
-            .map_err(|_| Error::Connection("the server did not answer in time".into()))?
-    }
-
-    /// The accounts are usually in `admin`, and sometimes in the database that they can read.
-    async fn open(&self) -> Result<Client> {
-        let config = &self.config;
-        let client = self.greet().await?;
-        if config.user.is_empty() {
-            return Ok(client);
-        }
-        let own = config.database.as_deref().filter(|name| *name != "admin");
-        match (self.log_in(client, "admin").await, own) {
-            (Err(Error::Server { code, .. }), Some(own))
-                if code.as_deref() == Some(&*AUTHENTICATION_FAILED.to_string()) =>
-            {
-                self.log_in(self.greet().await?, own).await
-            }
-            (done, _) => done,
-        }
-    }
-
-    async fn greet(&self) -> Result<Client> {
-        let stream = TcpStream::connect((&*self.config.host, self.config.port))
-            .await
-            .map_err(io_error)?;
-        stream.set_nodelay(true).map_err(io_error)?;
-        let stream = stream.into_std().map_err(io_error)?;
-        let socket = Arc::new(stream.try_clone().map_err(io_error)?);
-        let stream = TcpStream::from_std(stream).map_err(io_error)?;
-        let stream: Box<dyn Stream> = match &self.tls {
-            Some((tls, host)) => {
-                let stream = tls.connect(host.clone(), stream).await.map_err(|error| {
-                    Error::Connection(format!("error performing TLS handshake: {error}"))
-                })?;
-                Box::new(stream)
-            }
-            None => Box::new(stream),
-        };
-        let mut client = Client {
+impl Client {
+    pub fn new(stream: Box<dyn Stream>, socket: Arc<Socket>, guarded: bool) -> Self {
+        Self {
             stream,
             socket,
             last_id: 0,
             asking: false,
-            guarded: self.config.read_only,
+            guarded,
             secondary: false,
             transactions: false,
-        };
-        let hello = client
-            .ask(
-                "admin",
-                doc! {
-                    "hello": 1,
-                    "client": {
-                        "driver": { "name": "Rowdeo", "version": env!("CARGO_PKG_VERSION") },
-                        "os": { "type": std::env::consts::OS },
-                    },
-                },
-            )
-            .await?;
-        client.secondary = matches!(hello.get_bool("isWritablePrimary"), Ok(false));
-        // A replica set, or the router of a sharded cluster.
-        client.transactions =
-            hello.contains_key("setName") || matches!(hello.get_str("msg"), Ok("isdbgrid"));
-        Ok(client)
-    }
-
-    async fn log_in(&self, mut client: Client, database: &str) -> Result<Client> {
-        let scram = Scram::new(&self.config.user)?;
-        let start = doc! {
-            "saslStart": 1,
-            "mechanism": "SCRAM-SHA-256",
-            "payload": bytes(scram.first()),
-            "options": { "skipEmptyExchange": true },
-        };
-        let answer = client.ask(database, start).await?;
-        let proof = scram.prove(self.config.password.expose(), &payload(&answer)?)?;
-        let conversation = answer.get("conversationId").cloned();
-        let next = |message: String| {
-            doc! {
-                "saslContinue": 1,
-                "conversationId": conversation.clone(),
-                "payload": bytes(message),
-            }
-        };
-        let answer = client.ask(database, next(proof.message.clone())).await?;
-        proof.check(&payload(&answer)?)?;
-        if !answer.get_bool("done").unwrap_or(false) {
-            client.ask(database, next(String::new())).await?;
         }
-        Ok(client)
     }
-}
 
-impl Client {
     /// Runs a command that holds something of the user. Nothing else sends one, so that none can
     /// miss the guard.
     pub async fn run(&mut self, database: &str, mut command: Document) -> Result<Document> {
         if self.guarded {
             guard(&mut command)?;
-        }
-        if self.secondary {
-            command.insert("$readPreference", doc! { "mode": "primaryPreferred" });
         }
         let guarded = self.guarded;
         self.ask(database, command)
@@ -283,12 +170,16 @@ impl Client {
         !self.asking
     }
 
-    async fn ask(&mut self, database: &str, mut command: Document) -> Result<Document> {
+    /// Without the guard: never for what the user wrote.
+    pub async fn ask(&mut self, database: &str, mut command: Document) -> Result<Document> {
         if self.asking {
             return Err(Error::Connection("the connection is closed".into()));
         }
         self.asking = true;
         command.insert("$db", database);
+        if self.secondary {
+            command.insert("$readPreference", doc! { "mode": "primaryPreferred" });
+        }
         let body = command.to_vec().map_err(unreadable)?;
         let length = HEAD + body.len();
         if length > LONGEST {
@@ -328,7 +219,23 @@ impl Client {
             .map_err(unreadable)?;
         match number_of(answer.get("ok")) {
             Some(1) => Ok(answer),
-            _ => Err(refusal(&answer)),
+            _ => match refusal(&answer) {
+                // The next question goes to the new primary, on another connection. Nothing is sent
+                // again from here: it may have been written.
+                Error::Server { code, message, .. }
+                    if code
+                        .as_deref()
+                        .is_some_and(|code| NOT_PRIMARY.contains(&code))
+                        // Known, and why it refuses to write.
+                        && !(self.secondary && code.as_deref() == Some(NOT_WRITABLE)) =>
+                {
+                    self.asking = true;
+                    Err(Error::Connection(format!(
+                        "{message}\nThis server is stopping, or is no longer the primary of its replica set."
+                    )))
+                }
+                error => Err(error),
+            },
         }
     }
 }
@@ -374,6 +281,7 @@ fn explain(error: Error) -> Error {
             message,
             line,
         } if code.as_deref() == Some(&*NOT_LAST.to_string())
+            || code.as_deref() == Some(NOT_WRITABLE)
             || message.contains("does not support { readConcern") =>
         {
             Error::Server {
@@ -437,14 +345,14 @@ pub fn refusal(answer: &Document) -> Error {
     }
 }
 
-fn bytes(text: String) -> bson::Binary {
+pub fn bytes(text: String) -> bson::Binary {
     bson::Binary {
         subtype: bson::spec::BinarySubtype::Generic,
         bytes: text.into_bytes(),
     }
 }
 
-fn payload(answer: &Document) -> Result<String> {
+pub fn payload(answer: &Document) -> Result<String> {
     let payload = answer.get_binary_generic("payload").ok();
     payload
         .and_then(|bytes| String::from_utf8(bytes.clone()).ok())
@@ -455,7 +363,7 @@ fn unreadable(error: bson::error::Error) -> Error {
     Error::Unsupported(format!("this document cannot be read or written: {error}"))
 }
 
-fn io_error(error: std::io::Error) -> Error {
+pub fn io_error(error: std::io::Error) -> Error {
     Error::Connection(format!("error connecting to server: {error}"))
 }
 

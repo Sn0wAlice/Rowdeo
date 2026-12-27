@@ -24,6 +24,7 @@ fn config(read_only: bool) -> ConnectConfig {
         database: Some("rowdeo".into()),
         tls: Tls::Disable,
         read_only,
+        cluster: Default::default(),
     }
 }
 

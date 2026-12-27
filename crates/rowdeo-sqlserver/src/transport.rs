@@ -340,6 +340,7 @@ mod tests {
             database: None,
             tls: Tls::Verify,
             read_only: false,
+            cluster: Default::default(),
         };
         let client = Client::connect(&config, None, &security).await;
         let mut client = client

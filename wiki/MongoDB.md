@@ -11,11 +11,55 @@ Other databases that speak the protocol of MongoDB, such as FerretDB, are not su
 
 ## Connecting
 
-- **Host** is the address of one server. Addresses that start with `mongodb+srv://`, which MongoDB Atlas gives, are not read yet, nor are lists of several servers.
+Paste the address you were given, `mongodb://…` or `mongodb+srv://…`, in **Host**: it fills in the other fields. The address leaves the field at once, and its password goes to the **Password** field, then to the secret storage of your system. Pasting an address never turns encryption off.
+
+- **Host** is one server, or several with commas: `a.example.com,b.example.com:27018`. Those without a port use the one of the **Port** field.
 - **Database** is what `db` stands for in your queries. Left empty, it is `test`, as in the MongoDB shell.
-- **User** can stay empty on a server without accounts. Rowdeo looks for the account in the `admin` database, then in the one of the connection.
-- Passwords are checked with SCRAM-SHA-256. An account that only has SCRAM-SHA-1, a certificate, LDAP or Kerberos cannot connect yet.
-- On a secondary server, Rowdeo accepts to read data that may be a moment behind.
+- **User** can stay empty on a server without accounts.
+- **Database of the account** is `authSource` in an address. Left empty, Rowdeo looks for the account in `admin`, then in the database of the connection.
+
+### Options of an address
+
+Rowdeo reads `authSource`, `replicaSet`, `directConnection`, `authMechanism`, `tls` and `tlsCertificateKeyFile`. It tells you which others it does not use, such as `retryWrites` or `w`. It refuses the address when an option is unknown, or asks not to check the server, such as `tlsInsecure` or `tlsAllowInvalidCertificates`.
+
+For a server with a certificate authority of its own, `tlsCAFile` is not used: [add the authority to your system](Connections#encryption).
+
+### Atlas and other mongodb+srv addresses
+
+The DNS then says which servers to use. Rowdeo asks it each time you connect, and does not trust the answer:
+
+- every server must be in the domain of the address, or nothing is opened;
+- the DNS may only give the replica set and the database of the account, and no other option;
+- TLS is always on, and each server must have a certificate for its own name.
+
+These addresses are tested with a DNS server and a replica set of our own. **MongoDB Atlas itself has not been tried.** Its serverless and load-balanced addresses (`loadBalanced`) cannot be opened.
+
+### Replica sets
+
+With several servers, a `mongodb+srv` address or the name of a **Replica set**, Rowdeo asks them all, and those they tell of, which one is the primary.
+
+- A **read-write** connection only goes to the primary. When there is none, Rowdeo waits up to 15 seconds for the members to choose one, then says what each of them answered.
+- A **read-only** connection prefers the primary, and otherwise reads another member. Its data may then be a moment behind.
+- With **one server and no name**, Rowdeo talks to that one only. This is what you need through a tunnel. If it is a secondary, only a read-only connection opens.
+
+Members give their own addresses, so your computer must be able to reach them by these names.
+
+When the primary changes while something runs, Rowdeo says so and **never runs it again by itself**. A statement or an edit that was writing may be written: look before you run it again. Several edits in one transaction are all written, or none. The next query finds the new primary.
+
+### Accounts
+
+| Account | |
+| --- | --- |
+| Password, SCRAM-SHA-256 | yes |
+| Password, SCRAM-SHA-1 | only if the account has nothing better, and only with TLS or on your own computer |
+| Client certificate, X.509 | yes, with TLS |
+| LDAP, Kerberos, AWS, OIDC | no |
+
+Accounts made before MongoDB 4.0 often only have SCRAM-SHA-1. Without encryption, somebody on the network could make Rowdeo believe it of any account, so it refuses. Setting the password again on a recent server gives the account SCRAM-SHA-256.
+
+For a **client certificate**, choose the PEM file that holds the certificate and its private key, and leave the user empty. Rowdeo saves the path of the file, never the key, and reads it each time it connects. If the key has a passphrase, type it as the password: it goes to the secret storage. A key encrypted in the old way of OpenSSL is refused, and the message says how to convert it.
+
+With a user, the certificate is shown to the server and the password signs in. The key must then have no passphrase.
 
 ## Read-only
 
@@ -26,7 +70,7 @@ MongoDB has no read-only session. Rowdeo asks the server for one command at a ti
 
 Inside a transaction, the server would accept this on a write. So Rowdeo never sends a transaction on a read-only connection.
 
-This holds even for an administrator, and Rowdeo checks at each connection that the server does refuse. If it does not, the connection is not opened.
+This holds even for an administrator. Rowdeo checks that the server does refuse each time it opens a connection to it, after a change of primary too. If it does not, the connection is not opened.
 
 It has a price: some stages refuse this way of reading, such as `$currentOp`. Use a read-write connection for them.
 

@@ -23,6 +23,7 @@ async fn opens_the_file_of_pocketbase() {
         database: None,
         tls: Tls::Disable,
         read_only: false,
+        cluster: Default::default(),
     };
     rowdeo_testkit::check(Sample {
         driver: &SqliteDriver,

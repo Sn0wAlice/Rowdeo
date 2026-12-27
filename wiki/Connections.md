@@ -10,6 +10,7 @@
 | Host, Port | Where the server is. The port follows the database type and the encryption until you type your own. |
 | User, Password | The password goes to your system's secret storage. When you edit a connection, leave it empty to keep the saved one. |
 | Database | Where queries run. Left empty, the server decides. |
+| Servers from the DNS, replica set, database of the account, client certificate | Only for [MongoDB](MongoDB#connecting), where you can also paste a whole address as the host. |
 | Encryption | TLS with a verified certificate, or none. |
 | Read-only | On by default, where the database can enforce it. |
 
@@ -39,7 +40,7 @@ With **None**, the password and the data travel in clear. Keep it for your own m
 
 ## Where it is stored
 
-Connections are kept in the storage VS Code gives to extensions, and passwords in the secret storage. Nothing is written in your settings or your workspace, so nothing can end up in a commit.
+Connections are kept in the storage VS Code gives to extensions, and passwords in the secret storage. Of a client certificate, only the path of its file is kept. Nothing is written in your settings or your workspace, so nothing can end up in a commit.
 
 Deleting a connection deletes its password, its [history](History-and-Library) and its favorite tables too. The database is not touched.
 

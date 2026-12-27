@@ -1,8 +1,11 @@
 //! MongoDB driver, with a client of its own. Documents become rows, and statements are written as
 //! in the MongoDB shell.
 
+mod address;
+mod certificate;
 mod client;
 mod command;
+mod connect;
 mod describe;
 mod edit;
 mod execution;
@@ -20,12 +23,14 @@ use bson::{Document, doc};
 use rowdeo_core::{
     ALL_ROWS, Address, Applied, Capabilities, Cell, Change, Column, ConnectConfig, Driver, Editing,
     Effect, Error, Execution, Filters, Kind, Language, Node, NodeKind, Product, Relation, Result,
-    Search, Session, Syntax, TableQuery, Target, async_trait, filter::Test, keep::Kept, relations,
+    Search, Session, Syntax, TableQuery, Target, async_trait, cluster::Pasted, filter::Test,
+    keep::Kept, relations,
 };
 use tokio::sync::Mutex;
 
 use crate::{
-    client::{Catalog, Client, Connector, opened},
+    client::{Catalog, Client, opened},
+    connect::Connector,
     edit::Place,
     execution::{MongoExecution, Shape},
     value::{Table, quoted},
@@ -45,7 +50,7 @@ const fn product(id: &'static str, name: &'static str) -> Product {
         },
         read_only: true,
         hint: Some(
-            "The address of one server. Those that start with mongodb+srv are not read yet.",
+            "Paste a mongodb:// or mongodb+srv:// address as the host to fill in the fields. LDAP and Kerberos accounts cannot sign in.",
         ),
         capabilities: Capabilities {
             foreign_keys: false,
@@ -117,20 +122,21 @@ impl Driver for MongoDriver {
         Some(keep::keep(script))
     }
 
+    fn service(&self) -> Option<&'static str> {
+        Some("_mongodb._tcp")
+    }
+
+    fn address(&self, text: &str) -> Result<Pasted> {
+        address::read(text)
+    }
+
     async fn connect(
         &self,
         _product: &'static Product,
         config: ConnectConfig,
     ) -> Result<Arc<dyn Session>> {
         let connector = Connector::new(config)?;
-        // As in the shell.
-        let database = connector.config.database.clone();
-        let database = database.filter(|name| !name.is_empty());
-        let database = database.unwrap_or_else(|| "test".into());
         let mut client = connector.connect().await?;
-        if connector.config.read_only {
-            client.check_guard(&database).await?;
-        }
         let build = client.catalog("admin", Catalog::Build).await?;
         let known = |name| build.first().and_then(|build| build.get_str(name).ok());
         let version = match (known("psmdbVersion"), known("version")) {
@@ -142,7 +148,6 @@ impl Driver for MongoDriver {
             connector,
             major: major.unwrap_or(0),
             version,
-            database,
             browsing: Mutex::new(client),
         }))
     }
@@ -152,7 +157,6 @@ struct MongoSession {
     connector: Connector,
     version: String,
     major: u32,
-    database: String,
     /// Connection used by the tree view.
     browsing: Mutex<Client>,
 }
@@ -244,7 +248,7 @@ impl Session for MongoSession {
     }
 
     fn location(&self) -> Vec<String> {
-        vec![self.database.clone()]
+        vec![self.connector.database.clone()]
     }
 
     async fn introspect(&self, path: &[String]) -> Result<Vec<Node>> {
@@ -271,7 +275,7 @@ impl Session for MongoSession {
 
     async fn open(&self) -> Result<Box<dyn Execution>> {
         let client = self.connector.connect().await?;
-        let database = self.database.clone();
+        let database = self.connector.database.clone();
         Ok(Box::new(MongoExecution::new(client, database, Shape::Free)))
     }
 

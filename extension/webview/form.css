@@ -29,7 +29,7 @@ label {
   display: flex;
   gap: 12px;
 }
-.row.file {
+.row.browsed {
   align-items: end;
 }
 .port {

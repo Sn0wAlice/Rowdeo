@@ -132,9 +132,27 @@ fn start(collection: &str, call: Call) -> Result<(Document, Answer)> {
             };
             (body, Answer::Documents, next(), &AGGREGATE[..])
         }
+        // As the shell does. `count` without a filter does not read the documents: it is wrong after a
+        // crash, and includes what a transaction has not written yet.
         "countDocuments" => {
-            let body = doc! { "count": collection, "query": next().unwrap_or(doc! {}.into()) };
-            (body, Answer::Count, next(), &COUNT[..])
+            let filter = next().unwrap_or(doc! {}.into());
+            let mut pipeline = vec![Bson::from(doc! { "$match": filter })];
+            let mut options = next();
+            if let Some(Bson::Document(options)) = &mut options {
+                for (option, stage) in [("skip", "$skip"), ("limit", "$limit")] {
+                    if let Some(value) = options.remove(option) {
+                        pipeline.push(doc! { stage: value }.into());
+                    }
+                }
+            }
+            pipeline.push(doc! { "$group": { "_id": 1, "n": { "$sum": 1 } } }.into());
+            let body = doc! { "aggregate": collection, "pipeline": pipeline, "cursor": {} };
+            (
+                body,
+                Answer::Count,
+                options,
+                &["collation", "hint", "maxTimeMS"][..],
+            )
         }
         "estimatedDocumentCount" => (
             doc! { "count": collection },
@@ -196,7 +214,6 @@ const AGGREGATE: [&str; 6] = [
     "let",
     "maxTimeMS",
 ];
-const COUNT: [&str; 5] = ["collation", "hint", "limit", "maxTimeMS", "skip"];
 
 /// A call on what the previous one found.
 fn refine(mut body: Document, answer: Answer, call: Call) -> Result<(Document, Answer)> {
@@ -206,7 +223,7 @@ fn refine(mut body: Document, answer: Answer, call: Call) -> Result<(Document, A
         line,
     } = call;
     let is_find = body.contains_key("find") && !body.contains_key("singleBatch");
-    let is_documents = is_find || body.contains_key("aggregate");
+    let is_documents = is_find || (body.contains_key("aggregate") && answer == Answer::Documents);
     let option = match &*name {
         // They only change how the shell shows or reads the documents.
         "toArray" | "pretty" if is_documents && arguments.is_empty() => return Ok((body, answer)),
@@ -294,7 +311,14 @@ mod tests {
             ),
             (
                 "db.a.explain('executionStats').countDocuments()",
-                doc! { "explain": { "count": "a", "query": {} }, "verbosity": "executionStats" },
+                doc! {
+                    "explain": {
+                        "aggregate": "a",
+                        "pipeline": [{ "$match": {} }, { "$group": { "_id": 1, "n": { "$sum": 1 } } }],
+                        "cursor": {},
+                    },
+                    "verbosity": "executionStats",
+                },
             ),
             (
                 "db.a.find().explain()",

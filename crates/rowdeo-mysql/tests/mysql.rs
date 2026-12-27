@@ -33,6 +33,7 @@ impl Server {
             database: Some("demo".into()),
             tls: Tls::Disable,
             read_only,
+            cluster: Default::default(),
         }
     }
 
