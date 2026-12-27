@@ -3,7 +3,8 @@
   "displayName": "Rowdeo",
   "description": "Rope in your data. Browse and query PostgreSQL, MySQL, MariaDB, ClickHouse, SQLite and more without leaving VS Code. Read-only by default.",
   "version": "0.1.0",
-  "publisher": "Sn0wAlice",
+  "publisher": "Sn0walice",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/Sn0wAlice/Rowdeo.git",
