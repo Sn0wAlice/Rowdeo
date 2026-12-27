@@ -5,12 +5,12 @@ use std::{sync::Arc, time::Duration};
 
 use rowdeo_core::{
     Address, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, Exploration,
-    ExploreQuery, NodeKind, Product, READ_ONLY_REFUSAL, Relation, Result, Secret, Session, Sort,
-    TableQuery, Transaction, Values,
+    ExploreQuery, NodeKind, Plan, Product, READ_ONLY_REFUSAL, Relation, Result, Secret, Session,
+    Sort, TableQuery, Transaction, Values,
     explore::{Measure, Scope},
     filter::{self, Test},
     layout::{self, layout},
-    relations, script,
+    plan, relations, script,
 };
 use tokio::time::timeout;
 
@@ -128,6 +128,18 @@ pub async fn check(sample: Sample<'_>) {
     assert_eq!(names, ["id", "name"]);
     assert!(columns.iter().all(|column| !column.type_name.is_empty()));
     assert_eq!(rows, contract());
+
+    // How it runs that query, for the databases that Rowdeo knows how to ask.
+    let can = product.capabilities;
+    for (measure, can) in [(false, can.explain), (true, can.measure)] {
+        let ways = session.explain(select, measure);
+        assert_eq!(!ways.is_empty(), can);
+        if can {
+            let mut execution = session.open().await.unwrap();
+            let plan = plan::explain(&mut *execution, &ways, &vec![], measure).await;
+            assert!(!plan.unwrap().steps.is_empty());
+        }
+    }
 
     parameters(session.as_ref(), select).await;
     tables(session.as_ref(), &path).await;
@@ -1170,4 +1182,77 @@ pub fn lay_out(driver: &dyn Driver, script: &str) -> String {
     let laid = apply(script);
     assert_eq!(apply(&laid), laid, "the second time");
     laid
+}
+
+/// `table` must have a number `id`, from 1 to 3, and a `name`; `value` is a parameter named `id`.
+/// Gives the plan of a query on it, then the same measured when the database can.
+pub async fn check_plans(
+    driver: &dyn Driver,
+    product: &str,
+    config: ConnectConfig,
+    table: &str,
+    value: &str,
+) -> Vec<Plan> {
+    let capabilities = find(driver, product).capabilities;
+    let session = connect(driver, product, config.clone()).await.unwrap();
+    let query = format!(
+        "SELECT name, count(*) AS n FROM {table} WHERE id >= {value} GROUP BY name ORDER BY n"
+    );
+    let write = format!("INSERT INTO {table} SELECT id + 100, name FROM {table} WHERE id = 1");
+    if !capabilities.explain {
+        assert!(session.explain(&query, false).is_empty());
+        return vec![];
+    }
+    let values: Values = vec![("id".into(), Some("2".into()))];
+    let explain = async |session: &dyn Session, sql: &str, measure| {
+        let given = if sql == query { values.clone() } else { vec![] };
+        let mut execution = session.open().await?;
+        let ways = session.explain(sql, measure);
+        plan::explain(&mut *execution, &ways, &given, measure).await
+    };
+    let count = async || {
+        let mut execution = session.open().await.unwrap();
+        let counted = run(&mut execution, &format!("SELECT count(*) FROM {table}")).await;
+        counted.unwrap().1[0][0].clone().unwrap()
+    };
+
+    let estimated = explain(&*session, &query, false).await.unwrap();
+    assert!(!estimated.steps.is_empty() && !estimated.text.is_empty());
+    assert!(!estimated.measured);
+    // Some databases only plan what reads. None may write.
+    let planned = explain(&*session, &write, false).await;
+    assert!(planned.is_ok_and(|plan| !plan.steps.is_empty()) || product == "clickhouse");
+    assert_eq!(count().await, "3", "planning a statement ran it");
+    // The error of a mistake is the one of the server.
+    let wrong = explain(&*session, "SELECT * FROM no_such_table", false).await;
+    assert!(matches!(wrong, Err(Error::Server { .. })), "{wrong:?}");
+    if !capabilities.measure {
+        return vec![estimated];
+    }
+
+    if find(driver, product).read_only {
+        let read_only = ConnectConfig {
+            read_only: true,
+            ..config
+        };
+        let session = connect(driver, product, read_only).await.unwrap();
+        let refused = explain(&*session, &write, true).await.unwrap_err();
+        assert!(
+            refused.to_string().starts_with(READ_ONLY_REFUSAL),
+            "{refused}"
+        );
+        assert_eq!(count().await, "3");
+        let read = explain(&*session, &query, true).await.unwrap();
+        assert!(read.measured && !read.steps.is_empty());
+    }
+    let measured = explain(&*session, &query, true).await.unwrap();
+    assert!(measured.measured && !measured.steps.is_empty());
+    assert_eq!(count().await, "3");
+    // As the interface says: it really runs, once, or the plan says that it did not write.
+    let written = explain(&*session, &write, true).await.unwrap();
+    assert!(!written.steps.is_empty());
+    let expected = if written.writes_left_out { "3" } else { "4" };
+    assert_eq!(count().await, expected, "a measured statement runs once");
+    assert_eq!(written.writes_left_out, product == "mysql");
+    vec![estimated, measured]
 }

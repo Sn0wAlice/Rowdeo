@@ -7,6 +7,7 @@ mod execution;
 mod explore;
 mod import;
 mod introspect;
+mod plan;
 mod script;
 mod search;
 mod split;
@@ -19,7 +20,7 @@ use rowdeo_core::{
     Address, Applied, Capabilities, Cell, Change, ConnectConfig, Container, Dialect, Driver,
     Editing, Error, Execution, Exploration, ExploreQuery, Filters, Import, ImportPlan, ImportTable,
     Kind, Node, Place, Product, READ_ONLY_REFUSAL, Relation, Result, Search, Session, Shape,
-    Syntax, TableQuery, Target, Tls, async_trait,
+    Syntax, TableQuery, Target, Tls, Way, async_trait,
     import::hexadecimal,
     lex::{parameter_names, verb},
     tls_config,
@@ -51,6 +52,8 @@ const MYSQL: Product = Product {
     capabilities: Capabilities {
         foreign_keys: true,
         explain: true,
+        measure: true,
+        planning_runs: true,
         locks: true,
         replication: true,
         explore: true,
@@ -90,6 +93,9 @@ const PRODUCTS: &[Product] = &[
         capabilities: Capabilities {
             foreign_keys: true,
             explain: true,
+            // Not tried: the server of the tests cannot run it.
+            measure: false,
+            planning_runs: false,
             locks: true,
             replication: false,
             explore: true,
@@ -110,7 +116,9 @@ const PRODUCTS: &[Product] = &[
         hint: None,
         capabilities: Capabilities {
             foreign_keys: false,
-            explain: true,
+            explain: false,
+            measure: false,
+            planning_runs: false,
             locks: false,
             replication: true,
             explore: true,
@@ -141,7 +149,9 @@ const DORIS: Product = Product {
     hint: None,
     capabilities: Capabilities {
         foreign_keys: false,
-        explain: true,
+        explain: false,
+        measure: false,
+        planning_runs: false,
         locks: false,
         replication: false,
         explore: true,
@@ -296,6 +306,10 @@ impl Session for MysqlSession {
             "singlestore" | "doris" | "starrocks" => vec![],
             _ => parameter_names(statement, DIALECT),
         }
+    }
+
+    fn explain(&self, statement: &str, measure: bool) -> Vec<Way> {
+        plan::ways(self.product, statement, measure)
     }
 
     async fn open(&self) -> Result<Box<dyn Execution>> {

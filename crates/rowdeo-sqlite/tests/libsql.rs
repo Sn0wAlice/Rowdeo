@@ -303,3 +303,20 @@ async fn shows_definitions() {
     let check = rowdeo_testkit::check_definition;
     check(&SqliteDriver, session.as_ref(), &["def_table"], table, drop).await;
 }
+
+#[tokio::test]
+async fn explains_statements() {
+    let _writing = WRITING.lock().await;
+    let config = config();
+    let (session, _) = scratch("plans", "id INTEGER PRIMARY KEY, name TEXT").await;
+    let mut execution = session.open().await.unwrap();
+    let fill = "INSERT INTO plans VALUES (1, 'a'), (2, 'b'), (3, 'c')";
+    run(&mut execution, fill).await.unwrap();
+    let plans = rowdeo_testkit::check_plans(&SqliteDriver, "libsql", config, "plans", ":id").await;
+    let [plan] = &*plans else {
+        panic!("only estimated");
+    };
+    // SQLite gives no number at all.
+    assert_eq!(plan.weight, None);
+    assert!(plan.steps[0].name.contains("plans"), "{plan:?}");
+}

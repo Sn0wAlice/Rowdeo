@@ -21,6 +21,7 @@ import { Library, type Item } from "./library.ts";
 import { LibraryView, type LibraryItem } from "./libraryView.ts";
 import type { Connection } from "./messages.ts";
 import { openLive } from "./live.ts";
+import { Plans } from "./plan.ts";
 import { ResultsView } from "./results.ts";
 import { ByTable } from "./byTable.ts";
 import { SavedFilters } from "./filters.ts";
@@ -117,9 +118,24 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     connections.session(connection.id).catch(() => undefined);
   };
 
+  /** Hides the commands that the database of a file cannot follow. */
+  const showPlans = async (connection: Connection | undefined): Promise<void> => {
+    const products = connection ? await connections.products() : [];
+    const can = products.find(({ id }) => id === connection?.driver)?.capabilities;
+    for (const [key, able] of [
+      ["noPlan", can?.explain] as const,
+      ["noMeasure", can?.measure] as const,
+    ]) {
+      void vscode.commands.executeCommand("setContext", `rowdeo.${key}`, able === false);
+    }
+  };
+
   const showStatus = (): void => {
     transactions.show();
     const document = vscode.window.activeTextEditor?.document;
+    if (document?.languageId === "sql") {
+      showPlans(connectionOf(document.uri)).catch(() => undefined);
+    }
     if (document?.languageId !== "sql") {
       status.hide();
       return;
@@ -237,6 +253,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     (connection, sql) => ran.started(connection, sql),
   );
 
+  const plans = new Plans(services, transactions);
+  const explain = async (measure: boolean): Promise<void> => {
+    const editor = vscode.window.activeTextEditor;
+    // Read before a question takes the focus.
+    const line = editor?.selection.isEmpty ? editor.selection.active.line + 1 : undefined;
+    const query = await queryToRun();
+    if (query) {
+      await plans.start(...query, line, measure);
+    }
+  };
+
   const combinations = new Combinations(services, sources, (queryId, name) =>
     results.take(queryId, name),
   );
@@ -331,6 +358,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       const query = await queryToRun();
       return query && results.run(...query);
     }),
+    command("explainQuery", () => explain(false)),
+    command("measureQuery", () => explain(true)),
     command("exportQuery", async () => {
       const query = await queryToRun();
       return query && exportQuery(started, connections, transactions, ...query);
@@ -416,7 +445,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     onRun("deleteRun", ({ id }) => ran.remove(id)),
     onRun("saveRun", ({ connection, text }) => {
       const product = connections.get(connection)?.driver;
-      return product === undefined ? undefined : saved.saveQuery(connection, product, text);
+      if (product === undefined) {
+        throw new Error(
+          "The connection of this query is not in this window. Open the query, select a connection, then save it from the editor.",
+        );
+      }
+      return saved.saveQuery(connection, product, text);
     }),
     command("saveQuery", async () => {
       const query = await queryToRun();

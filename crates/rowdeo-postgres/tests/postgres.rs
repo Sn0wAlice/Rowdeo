@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Duration};
 
 use rowdeo_core::{
     Batch, Cell, Change, Column, ConnectConfig, Editing, Error, Execution, ExploreQuery, NodeKind,
-    READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls, explore::Scope,
+    READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls, explore::Scope, plan::Weight,
 };
 use rowdeo_postgres::PostgresDriver;
 use rowdeo_testkit::{check_filters, check_listen, part, read_exploration, run_with};
@@ -1187,4 +1187,31 @@ fn lays_out_whole_scripts() {
     ] {
         rowdeo_testkit::lay_out(&PostgresDriver, script);
     }
+}
+
+#[tokio::test]
+async fn explains_statements() {
+    let (session, path) = scratch("plans", "id bigint, name text").await;
+    let table = format!(r#""{}""#, path[2].replace('"', "\"\""));
+    let fill = format!("INSERT INTO {table} VALUES (1, 'a'), (2, 'b'), (3, 'c')");
+    let mut execution = session.open().await.unwrap();
+    run(&mut execution, &fill).await.unwrap();
+    let config = ConnectConfig {
+        database: Some("postgres".into()),
+        ..config(false)
+    };
+    let plans =
+        rowdeo_testkit::check_plans(&PostgresDriver, "postgres", config, &table, ":id").await;
+    let [estimated, measured] = &*plans else {
+        panic!("both kinds");
+    };
+    assert_eq!(estimated.weight, Some(Weight::Cost));
+    assert_eq!(measured.weight, Some(Weight::Time));
+    assert_eq!(measured.steps[0].rows, Some(2.0));
+    assert!(
+        measured
+            .facts
+            .iter()
+            .any(|(name, _)| name == "Execution Time")
+    );
 }

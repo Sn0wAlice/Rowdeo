@@ -9,6 +9,7 @@ mod edit;
 mod explore;
 mod import;
 mod introspect;
+mod plan;
 mod reader;
 mod scratch;
 mod script;
@@ -21,7 +22,7 @@ use rowdeo_core::{
     ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Container, Dialect,
     Driver, Editing, Error, Execution, Exploration, ExploreQuery, Filters, Import, ImportPlan,
     ImportTable, Kind, Node, Place, Product, Relation, Result, Search, Session, Shape, Syntax,
-    TableQuery, Target, async_trait,
+    TableQuery, Target, Way, async_trait,
     backup::{Contents, Copied, Copying},
     lex::parameter_names,
     search::Holds,
@@ -34,6 +35,8 @@ use source::{Format, Source};
 const DATABASE: Capabilities = Capabilities {
     foreign_keys: true,
     explain: true,
+    measure: true,
+    planning_runs: false,
     locks: false,
     replication: false,
     explore: true,
@@ -243,6 +246,10 @@ impl Session for DuckDbSession {
 
     fn parameters(&self, statement: &str) -> Vec<String> {
         parameter_names(statement, DIALECT)
+    }
+
+    fn explain(&self, statement: &str, measure: bool) -> Vec<Way> {
+        plan::ways(statement, measure)
     }
 
     async fn open(&self) -> Result<Box<dyn Execution>> {

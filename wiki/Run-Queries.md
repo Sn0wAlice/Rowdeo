@@ -134,6 +134,10 @@ On a read-write connection, Rowdeo asks before it runs an `UPDATE` or a `DELETE`
 
 This is a help, not a protection. It reads the text of the query: it does not see what a function, a procedure or a `WHERE true` does. To be sure that nothing changes, use a [read-only connection](Security).
 
+## Why it is slow
+
+**Show Estimated Plan**, in the menu of the play button, shows [how the server would run the statement](Execution-Plans) without running it.
+
 ## Big results
 
 Rows arrive in batches, and the grid only draws the ones you see. After a million rows, loading pauses and asks whether to continue. [`rowdeo.results.maxRows`](Shortcuts-and-Settings#settings) changes that limit.

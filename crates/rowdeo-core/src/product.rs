@@ -43,7 +43,12 @@ pub enum Address {
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {
     pub foreign_keys: bool,
+    /// `Session::explain` works without running the statement.
     pub explain: bool,
+    /// It also works with `measure`.
+    pub measure: bool,
+    /// To plan a statement, the server may run its functions and its subqueries, which may write.
+    pub planning_runs: bool,
     pub locks: bool,
     pub replication: bool,
     /// `Session::explore` works.

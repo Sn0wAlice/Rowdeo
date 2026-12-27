@@ -72,7 +72,7 @@
     "package": "node scripts/package.ts",
     "build:dev": "cargo build -p rowdeo-sidecar && npm run build:webview && npm run build:extension -- --define:DEV=true --sourcemap",
     "build:extension": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node22 --external:vscode --outfile=dist/extension.js",
-    "build:webview": "esbuild webview/form.ts webview/form.css webview/grid.ts webview/grid.css webview/table.ts webview/table.css webview/document.ts webview/document.css webview/import.ts webview/import.css webview/compare.ts webview/compare.css webview/combine.ts webview/combine.css webview/backup.ts webview/backup.css webview/live.ts webview/live.css webview/welcome.ts webview/welcome.css --bundle --loader:.svg=text --format=iife --target=chrome140 --minify --outdir=dist/webview"
+    "build:webview": "esbuild webview/form.ts webview/form.css webview/grid.ts webview/grid.css webview/table.ts webview/table.css webview/document.ts webview/document.css webview/import.ts webview/import.css webview/compare.ts webview/compare.css webview/combine.ts webview/combine.css webview/backup.ts webview/backup.css webview/plan.ts webview/plan.css webview/live.ts webview/live.css webview/welcome.ts webview/welcome.css --bundle --loader:.svg=text --format=iife --target=chrome140 --minify --outdir=dist/webview"
   },
   "devDependencies": {
     "@types/node": "22.20.8",
@@ -95,6 +95,16 @@
         "title": "Run Query",
         "category": "Rowdeo",
         "icon": "$(play)"
+      },
+      {
+        "command": "rowdeo.explainQuery",
+        "title": "Show Estimated Plan",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.measureQuery",
+        "title": "Run and Measure Plan…",
+        "category": "Rowdeo"
       },
       {
         "command": "rowdeo.exportQuery",
@@ -671,19 +681,29 @@
           "group": "navigation@1"
         },
         {
+          "command": "rowdeo.explainQuery",
+          "when": "editorLangId == sql && !rowdeo.noPlan",
+          "group": "navigation@2"
+        },
+        {
+          "command": "rowdeo.measureQuery",
+          "when": "editorLangId == sql && !rowdeo.noMeasure",
+          "group": "navigation@3"
+        },
+        {
           "command": "rowdeo.exportQuery",
           "when": "editorLangId == sql",
-          "group": "navigation@2"
+          "group": "navigation@4"
         },
         {
           "command": "rowdeo.compareQuery",
           "when": "editorLangId == sql",
-          "group": "navigation@3"
+          "group": "navigation@5"
         },
         {
           "command": "rowdeo.combineQuery",
           "when": "editorLangId == sql",
-          "group": "navigation@4"
+          "group": "navigation@6"
         }
       ],
       "commandPalette": [
@@ -710,6 +730,14 @@
         {
           "command": "rowdeo.runQuery",
           "when": "editorLangId == sql"
+        },
+        {
+          "command": "rowdeo.explainQuery",
+          "when": "editorLangId == sql && !rowdeo.noPlan"
+        },
+        {
+          "command": "rowdeo.measureQuery",
+          "when": "editorLangId == sql && !rowdeo.noMeasure"
         },
         {
           "command": "rowdeo.exportQuery",

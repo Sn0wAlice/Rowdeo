@@ -14,6 +14,11 @@ export interface Product {
   readOnly: boolean;
   hint: string | null;
   capabilities: {
+    /** It says how it would run a statement, and with `measure`, how it did. */
+    explain: boolean;
+    measure: boolean;
+    /** It may run the functions of a statement to plan it, and they may write. */
+    planningRuns: boolean;
     explore: boolean;
     search: boolean;
     import: boolean;
@@ -711,3 +716,43 @@ export type FromLive =
   | { type: "openLink"; url: string }
   | { type: "export"; columns: Column[]; rows: (string | null)[][] }
   | CopyRequest;
+
+/** How the server runs a statement (`Plan` in rowdeo-core). */
+export interface Plan {
+  /** The statement ran, and the times are real. */
+  measured: boolean;
+  /** When measured, the server did not do what the statement itself writes. */
+  writesLeftOut: boolean;
+  /** What the shares are of, or null when the server gives nothing to compare the steps with. */
+  weight: "cost" | "time" | null;
+  /** Empty when the answer has none: `text` is all there is. */
+  steps: PlanStep[];
+  facts: [string, string][];
+  /** All that the server sent. */
+  text: string;
+}
+
+export interface PlanStep {
+  name: string;
+  target: string | null;
+  /** Rows each time it runs, as guessed then as counted. */
+  estimated: number | null;
+  rows: number | null;
+  loops: number | null;
+  cost: number | null;
+  /** Milliseconds, without the steps below, all its runs together. */
+  time: number | null;
+  /** From 0 to 1. */
+  share: number | null;
+  heaviest: boolean;
+  facts: [string, string][];
+  steps: PlanStep[];
+}
+
+export type ToPlan =
+  | { type: "explaining"; product: string; connection: string; sql: string; measure: boolean }
+  | { type: "plan"; plan: Plan; canMeasure: boolean }
+  | { type: "failed"; message: string }
+  | { type: "cancelled" };
+
+export type FromPlan = { type: "ready" } | { type: "cancel" } | { type: "measure" };

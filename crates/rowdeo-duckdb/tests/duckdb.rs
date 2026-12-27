@@ -16,6 +16,7 @@ use rowdeo_core::{
     NodeKind, READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls,
     backup::{Copied, Copying},
     explore::{Measure, Scope},
+    plan::Weight,
 };
 use rowdeo_duckdb::DuckDbDriver;
 use rowdeo_testkit::{Sample, check_filters, part, read_exploration};
@@ -860,4 +861,28 @@ async fn backs_up_alone() {
     assert!(matches!(stopped, Err(Error::Cancelled)), "{stopped:?}");
     assert_eq!(folder.files(), ["test.duckdb"]);
     back_up(&*session, &to).await.unwrap();
+}
+
+#[tokio::test]
+async fn explains_statements() {
+    let folder = Folder::new();
+    let config = config(&folder.path("test.duckdb"), false);
+    let session = folder.connect(false).await;
+    for sql in [
+        "CREATE TABLE plans (id BIGINT, name VARCHAR)",
+        "INSERT INTO plans VALUES (1, 'a'), (2, 'b'), (3, 'c')",
+    ] {
+        once(&session, sql).await.unwrap();
+    }
+    drop(session);
+    let plans = rowdeo_testkit::check_plans(&DuckDbDriver, "duckdb", config, "plans", ":id").await;
+    let [estimated, measured] = &*plans else {
+        panic!("both kinds");
+    };
+    // Rows, but no cost.
+    assert_eq!(estimated.weight, None);
+    assert!(estimated.steps[0].estimated.is_some());
+    assert_eq!(measured.weight, Some(Weight::Time));
+    assert_eq!(measured.steps[0].name, estimated.steps[0].name);
+    assert_eq!(measured.steps[0].rows, Some(2.0));
 }

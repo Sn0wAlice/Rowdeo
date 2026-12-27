@@ -1930,6 +1930,7 @@ dependencies = [
  "rowdeo-core",
  "rowdeo-testkit",
  "rustls",
+ "serde_json",
  "tokio",
  "tokio-postgres",
  "tokio-postgres-rustls",
