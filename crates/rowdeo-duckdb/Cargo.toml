@@ -13,6 +13,8 @@ arrow-avro = { version = "60.3.0", features = ["canonical_extension_types"] }
 arrow-ipc = { version = "60.3.0", features = ["lz4", "zstd"] }
 calamine = { version = "0.41.0", features = ["chrono"] }
 rowdeo-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]

@@ -1,7 +1,9 @@
 //! Writes the changes of the table tab.
 
 use rowdeo_core::{
-    Applied, Cell, Change, Error, Result, Values, script::is_plain_number, value_of,
+    Applied, Cell, Change, Error, Result, Values,
+    script::{is_plain_number, same_number},
+    value_of,
 };
 
 use crate::{
@@ -143,14 +145,16 @@ async fn check_values(connection: &Connection, table: &Table, values: &Values) -
     let sql = format!("SELECT {}", casts.join(", "));
     let stored = connection.query(&sql, params).await?;
     for ((name, typed), stored) in values.iter().zip(&stored[0]) {
-        check_stored(table.type_of(name), typed, stored).map_err(|error| match error {
-            Error::Unsupported(message) => {
-                Error::Unsupported(format!("Column \"{name}\": {message}"))
-            }
-            other => other,
-        })?;
+        check_stored(table.type_of(name), typed, stored).map_err(|error| in_column(error, name))?;
     }
     Ok(())
+}
+
+pub fn in_column(error: Error, name: &str) -> Error {
+    match error {
+        Error::Unsupported(message) => Error::Unsupported(format!("Column \"{name}\": {message}")),
+        other => other,
+    }
 }
 
 fn expect_one(count: usize) -> Result<()> {
@@ -163,7 +167,7 @@ fn expect_one(count: usize) -> Result<()> {
 }
 
 /// DuckDB rounds a number that has too many digits for its column, and cuts the end of a time.
-fn check_stored(type_name: &str, typed: &Cell, stored: &Cell) -> Result<()> {
+pub fn check_stored(type_name: &str, typed: &Cell, stored: &Cell) -> Result<()> {
     let (Some(typed), Some(stored)) = (typed, stored) else {
         return Ok(());
     };
@@ -183,25 +187,6 @@ fn check_stored(type_name: &str, typed: &Cell, stored: &Cell) -> Result<()> {
     Err(Error::Unsupported(format!(
         "the database would store {stored}, not {trimmed}"
     )))
-}
-
-fn same_number(typed: &str, stored: &str) -> bool {
-    if digits(typed) == digits(stored) {
-        return true;
-    }
-    // With an exponent on either side, the same number has many forms.
-    let has_exponent = typed.contains(['e', 'E']) || stored.contains(['e', 'E']);
-    has_exponent && typed.parse::<f64>().ok() == stored.parse::<f64>().ok()
-}
-
-/// `1.50` and `-0.0` as `1.5` and `0`.
-fn digits(number: &str) -> &str {
-    let short = if number.contains('.') {
-        number.trim_end_matches('0').trim_end_matches('.')
-    } else {
-        number
-    };
-    if short == "-0" { "0" } else { short }
 }
 
 #[cfg(test)]

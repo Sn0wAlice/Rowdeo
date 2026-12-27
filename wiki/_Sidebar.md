@@ -18,6 +18,7 @@
 - [Documents](Documents)
 - [Copy rows](Copy-Rows)
 - [Export rows](Export-Rows)
+- [Import rows](Import-Rows)
 - [Shortcuts and settings](Shortcuts-and-Settings)
 
 **Databases**

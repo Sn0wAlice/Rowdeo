@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use crate::{ConnectConfig, Error, Result, Tls};
+use crate::{ConnectConfig, Container, Error, Result, Tls};
 
 /// A database the user can choose in the connection form. A driver has one for each database that
 /// speaks its protocol. The form is built from this, and nothing else in the extension knows it.
@@ -50,6 +50,10 @@ pub struct Capabilities {
     pub explore: bool,
     /// `Session::search` works.
     pub search: bool,
+    /// `Session::import` works.
+    pub import: bool,
+    /// It can also make the table. `None` when it cannot.
+    pub new_table: Option<Container>,
 }
 
 impl Product {

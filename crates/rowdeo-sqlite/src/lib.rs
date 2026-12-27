@@ -3,6 +3,7 @@
 mod edit;
 mod explore;
 mod file;
+mod import;
 mod introspect;
 mod script;
 mod server;
@@ -12,9 +13,10 @@ mod value;
 use std::{sync::Arc, time::Duration};
 
 use rowdeo_core::{
-    ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Driver, Editing, Error,
-    Execution, Exploration, ExploreQuery, Filters, Kind, Node, Product, Relation, Result, Search,
-    Session, TableQuery, Target, async_trait, search::Holds,
+    ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Container, Driver,
+    Editing, Error, Execution, Exploration, ExploreQuery, Filters, Import, ImportPlan, ImportTable,
+    Kind, Node, Product, Relation, Result, Search, Session, Shape, TableQuery, Target, async_trait,
+    import::hexadecimal, search::Holds,
 };
 use rusqlite::types::Value;
 use tokio::time::timeout;
@@ -28,6 +30,8 @@ const CAPABILITIES: Capabilities = Capabilities {
     replication: false,
     explore: true,
     search: true,
+    import: true,
+    new_table: Some(Container::Connection),
 };
 
 const POCKETBASE: &str = "pocketbase";
@@ -51,7 +55,11 @@ const PRODUCTS: &[Product] = &[
         hint: Some(
             "It is pb_data/data.db. If PocketBase runs in a container or on another machine, open a copy: sharing the file could damage it.",
         ),
-        capabilities: CAPABILITIES,
+        capabilities: Capabilities {
+            // It only knows the tables that it made.
+            new_table: None,
+            ..CAPABILITIES
+        },
     },
     Product {
         id: "libsql",
@@ -131,6 +139,12 @@ fn no_answer() -> Error {
 trait Connection: Execution {
     /// Runs a short statement to its end.
     async fn query(&mut self, sql: &str, params: Vec<Value>) -> Result<Vec<Vec<Value>>>;
+
+    /// How long to wait for the locks of others. A server decides for itself: libSQL refuses to be
+    /// told, and forgets the transaction.
+    async fn wait_for_locks(&mut self, _time: Duration) -> Result<()> {
+        Ok(())
+    }
 }
 
 enum Connector {
@@ -249,6 +263,26 @@ impl Session for SqliteSession {
         let mut connection = self.connector.connect().await?;
         let table = introspect::table(&mut *connection, table_name(path)?).await?;
         edit::apply(&mut *connection, &table, changes).await
+    }
+
+    fn column_type(&self, shape: Shape) -> String {
+        import::column_type(shape)
+    }
+
+    fn bytes(&self, bytes: &[u8]) -> Option<String> {
+        Some(format!("X'{}'", hexadecimal(bytes)))
+    }
+
+    async fn import(&self, table: &ImportTable) -> Result<(Box<dyn Import>, ImportPlan)> {
+        let name = table_name(&table.path)?;
+        if self.is_pocketbase && (table.create || name.starts_with('_')) {
+            return Err(Error::Unsupported(
+                "PocketBase makes its tables itself, and keeps those that start with _".into(),
+            ));
+        }
+        let connection = self.connector.connect().await?;
+        let (import, plan) = import::SqliteImport::new(connection, table, name).await?;
+        Ok((Box::new(import), plan))
     }
 }
 

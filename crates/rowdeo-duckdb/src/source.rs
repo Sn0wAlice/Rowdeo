@@ -58,6 +58,8 @@ pub struct Source {
     read_only: bool,
     /// `None` for a DuckDB database.
     format: Option<Format>,
+    /// The call that reads a CSV file, when more is known of it than DuckDB guesses.
+    pub csv: Option<String>,
     /// What Rowdeo read of the file, as long as its date and size stay the same.
     tables: Mutex<Option<Known>>,
 }
@@ -130,12 +132,38 @@ impl Source {
             path,
             read_only,
             format,
+            csv: None,
             tables: Mutex::default(),
         })
     }
 
     pub fn is_data(&self) -> bool {
         self.format.is_some()
+    }
+
+    /// The same settings on no file at all.
+    pub fn empty(&self) -> Self {
+        Self {
+            path: self.path.clone(),
+            read_only: false,
+            format: self.format,
+            csv: Some("(SELECT 1)".into()),
+            tables: Mutex::default(),
+        }
+    }
+
+    /// All its lines are read to guess its types.
+    pub fn is_small(&self) -> bool {
+        self.bytes().is_some_and(|bytes| bytes <= SMALL_CSV)
+    }
+
+    /// Its path, in SQL.
+    pub fn literal(&self) -> Result<String> {
+        let path = self
+            .path
+            .to_str()
+            .ok_or_else(|| Error::Connection("the path of this file is not valid text".into()))?;
+        Ok(text_literal(path))
     }
 
     /// Size of a data file.
@@ -218,13 +246,11 @@ impl Source {
         let name = self.path.file_stem().unwrap_or_default().to_string_lossy();
         let read = match format {
             Format::Csv | Format::Parquet => {
-                let path = self.path.to_str().ok_or_else(|| {
-                    Error::Connection("the path of this file is not valid text".into())
-                })?;
-                let file = text_literal(path);
-                match format {
-                    Format::Parquet => format!("read_parquet({file})"),
-                    _ if self.bytes().is_some_and(|bytes| bytes <= SMALL_CSV) => {
+                let file = self.literal()?;
+                match (format, &self.csv) {
+                    (Format::Parquet, _) => format!("read_parquet({file})"),
+                    (_, Some(read)) => read.clone(),
+                    _ if self.is_small() => {
                         format!("read_csv({file}, sample_size = -1)")
                     }
                     _ => format!("read_csv({file})"),

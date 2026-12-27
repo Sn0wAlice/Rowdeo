@@ -234,7 +234,7 @@ fn row_changed() -> Error {
     )
 }
 
-fn in_column(error: Error, name: &str) -> Error {
+pub fn in_column(error: Error, name: &str) -> Error {
     match error {
         Error::Unsupported(message) => Error::Unsupported(format!("Column \"{name}\": {message}")),
         other => other,

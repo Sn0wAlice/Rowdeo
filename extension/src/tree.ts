@@ -7,6 +7,7 @@ import type { Sidecar } from "./sidecar.ts";
 
 type NodeKind = Node["kind"];
 type Can = Product["capabilities"];
+const NOTHING: Can = { explore: false, search: false, import: false, newTable: null };
 
 export type Element =
   | { type: "connection"; connection: Connection }
@@ -68,7 +69,7 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
   async #can(connection: Connection): Promise<Can> {
     const products = await this.#sidecar.products().catch(() => []);
     const product = products.find(({ id }) => id === connection.driver);
-    return product?.capabilities ?? { explore: false, search: false };
+    return product?.capabilities ?? NOTHING;
   }
 
   async getTreeItem(element: Element): Promise<vscode.TreeItem> {
@@ -97,8 +98,12 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
       const item = new vscode.TreeItem(connection.name, Collapsed);
       // A new id after each disconnection folds the item. Left open, it would reconnect.
       item.id = `${connection.id}:${String(this.#connections.timesClosed(connection.id))}`;
-      const { search } = await this.#can(connection);
-      item.contextValue = `connection:${connected ? "on" : "off"}${search ? ":search" : ""}`;
+      const { search, newTable } = await this.#can(connection);
+      item.contextValue = [
+        `connection:${connected ? "on" : "off"}`,
+        ...(search ? ["search"] : []),
+        ...(connected && !connection.readOnly && newTable === "connection" ? ["newTable"] : []),
+      ].join(":");
       item.description = connection.readOnly ? "read-only" : "read-write";
       // Also what screen readers say instead of the label, hence the name.
       item.tooltip = `${connection.name}: ${addressOf(connection)}, ${item.description}`;
@@ -108,13 +113,16 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
     }
     const { node } = element;
     const item = new vscode.TreeItem(node.name, node.kind === "column" ? None : Collapsed);
-    const { explore, search } = element.can;
-    item.contextValue = node.kind;
-    if (explore && node.kind in GROUPS) {
-      item.contextValue += ":explore";
-    } else if (search && (node.kind === "database" || node.kind === "schema")) {
-      item.contextValue += ":search";
-    }
+    const { explore, search, import: canImport, newTable } = element.can;
+    const writable = !element.connection.readOnly;
+    // The menu shows what each word allows.
+    item.contextValue = [
+      node.kind,
+      ...(explore && node.kind in GROUPS ? ["explore"] : []),
+      ...(search && (node.kind === "database" || node.kind === "schema") ? ["search"] : []),
+      ...(canImport && writable && node.kind === "table" ? ["import"] : []),
+      ...(newTable === node.kind && writable ? ["newTable"] : []),
+    ].join(":");
     item.iconPath = new vscode.ThemeIcon(ICONS[node.kind]);
     if (node.detail !== null) {
       item.description = node.detail;

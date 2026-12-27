@@ -1870,6 +1870,7 @@ dependencies = [
  "rowdeo-core",
  "rowdeo-testkit",
  "rustls",
+ "serde_json",
  "tokio",
  "tokio-rustls",
 ]
@@ -1897,6 +1898,8 @@ dependencies = [
  "rowdeo-core",
  "rowdeo-testkit",
  "rust_xlsxwriter 0.99.1",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 

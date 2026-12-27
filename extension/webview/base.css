@@ -153,6 +153,40 @@ select {
   pointer-events: none;
 }
 
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+[type="checkbox"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  color: var(--vscode-checkbox-foreground);
+  background: var(--vscode-checkbox-background);
+  border-color: var(--vscode-checkbox-border, transparent);
+  appearance: none;
+  cursor: inherit;
+}
+[type="checkbox"]:checked::before {
+  content: "";
+  width: 4px;
+  height: 8px;
+  margin-top: -2px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.check:has(:disabled) {
+  color: var(--vscode-disabledForeground);
+  cursor: default;
+}
+
 /* An icon and words. No frame: the colour of the icon and of the first line say enough. */
 .message {
   display: flex;

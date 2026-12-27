@@ -5,6 +5,7 @@ mod drivers;
 mod excel;
 mod export;
 mod format;
+mod import;
 mod page;
 mod parquet;
 mod rpc;

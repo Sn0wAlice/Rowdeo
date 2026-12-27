@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use rowdeo_core::{Change, ConnectConfig, Editing, Secret, TableQuery, Tls};
+use rowdeo_core::{Change, Column, ConnectConfig, Editing, ImportTable, Secret, TableQuery, Tls};
 use rowdeo_sqlite::SqliteDriver;
 use rowdeo_testkit::{Sample, run};
 
@@ -63,7 +63,27 @@ async fn opens_the_file_of_pocketbase() {
         values: vec![("views".into(), Some("13".into()))],
     };
     session.apply(&posts, &[update]).await.unwrap();
-    drop((execution, session));
+
+    let into = |name: &str, create| ImportTable {
+        path: vec![name.into()],
+        create,
+        columns: vec![Column {
+            name: "title".into(),
+            type_name: "TEXT".into(),
+        }],
+    };
+    let (mut import, _) = session.import(&into("posts", false)).await.unwrap();
+    import.begin().await.unwrap();
+    import.write(&[vec![Some("Hat".into())]], 1).await.unwrap();
+    import.commit().await.unwrap();
+    let ids = "SELECT id FROM posts WHERE title = 'Hat' AND id LIKE 'r%'";
+    assert_eq!(run(&mut execution, ids).await.unwrap().1.len(), 1);
+    // Its own tables hold its accounts, and it would not know a new one.
+    for (table, create) in [("_superusers", false), ("_params", false), ("hats", true)] {
+        let refused = session.import(&into(table, create)).await;
+        assert!(refused.is_err(), "{table}");
+    }
+    drop((import, execution, session));
     for suffix in ["", "-wal", "-shm"] {
         fs::remove_file(format!("{}{suffix}", file.display())).ok();
     }

@@ -12,7 +12,13 @@ export interface Product {
   /** Otherwise nothing can keep the connection from writing. */
   readOnly: boolean;
   hint: string | null;
-  capabilities: { explore: boolean; search: boolean };
+  capabilities: {
+    explore: boolean;
+    search: boolean;
+    import: boolean;
+    /** What a new table goes into, or null when Rowdeo cannot make one. */
+    newTable: "connection" | "database" | "schema" | null;
+  };
   syntax: Syntax;
 }
 
@@ -153,6 +159,46 @@ export type ToForm =
   | { type: "edit"; products: Product[]; connection: Connection | undefined }
   | { type: "file"; path: string }
   | { type: "result"; ok: boolean; message: string };
+
+/** What the user chose in the import page. */
+export interface ImportSettings {
+  /** Of the new table. */
+  name: string;
+  /** The columns to write. Their type only counts in a new table. */
+  columns: Column[];
+  /** For each of them, the index of its values in the source. */
+  from: number[];
+  emptyIsNull: boolean;
+}
+
+export type ToImport =
+  /** `into`: the table, or what the new one goes into. `columns`: those that can get values. */
+  | { type: "open"; into: string; connection: string; create: boolean; columns: Column[] }
+  | {
+      type: "source";
+      name: string;
+      /** The sheets of a workbook, and the one below. */
+      tables: string[];
+      table: number;
+      /** Null when it is not a CSV file. */
+      header: boolean | null;
+      columns: Column[];
+      /** The first ones. */
+      rows: (string | null)[][];
+      /** Of the same columns in the new table. */
+      types: string[];
+    }
+  | { type: "review"; sql: string; allOrNothing: boolean }
+  | { type: "done"; done: boolean; message: string }
+  | { type: "refused"; message: string };
+
+export type FromImport =
+  | { type: "ready" }
+  | { type: "source"; table: number; header: boolean | null }
+  | ({ type: "review" } & ImportSettings)
+  /** What was reviewed. */
+  | { type: "import" }
+  | { type: "openTable" };
 
 export type FromForm =
   { type: "ready" } | { type: "browse" } | ({ type: "save" | "test" } & FormValues);

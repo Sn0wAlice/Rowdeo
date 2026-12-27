@@ -29,6 +29,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     export::{Export, FileFormat},
     format::{self, Format},
+    import::{self, Destination, Importing},
     rpc::{self, RpcError},
 };
 
@@ -152,7 +153,7 @@ struct Query {
     /// `None` for rows that the extension holds.
     session: Option<(String, Arc<dyn Session>)>,
     driver: Arc<dyn Driver>,
-    /// Rows written to a file so far.
+    /// Rows written to a file or a table so far.
     exported: AtomicUsize,
     /// Where the extension sends the rows it holds.
     pushed: Option<mpsc::Sender<Batch>>,
@@ -292,6 +293,50 @@ struct PushParams {
     done: bool,
 }
 
+/// A data file to import, opened like a connection that nobody saved.
+#[derive(Deserialize)]
+struct FileParams {
+    file: String,
+    /// Whether the first line of a CSV file holds the names, when the user says so.
+    header: Option<bool>,
+}
+
+/// Columns of a source, and some of its rows.
+#[derive(Deserialize)]
+struct SourceParams {
+    product: String,
+    columns: Vec<Column>,
+    #[serde(default)]
+    rows: Vec<Vec<Cell>>,
+}
+
+/// The types of a new table.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TypesParams {
+    session_id: String,
+    source: SourceParams,
+}
+
+/// The SQL of an import. Writes nothing.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewParams {
+    session_id: String,
+    source: SourceParams,
+    destination: Destination,
+}
+
+/// Reads an open query to its end, into a table.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportParams {
+    session_id: String,
+    query_id: String,
+    source: SourceParams,
+    destination: Destination,
+}
+
 /// Reads an open query to its end, into a file.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -344,6 +389,10 @@ impl Server {
             "rows" => rpc::params(params).and_then(|p| self.rows(p)),
             "push" => rpc::params(params).and_then(|p| self.push(p)),
             "export" => rpc::params(params).and_then(|p| server.export(p)),
+            "openFile" => rpc::params(params).map(|p| server.open_file(p).boxed()),
+            "importTypes" => rpc::params(params).and_then(|p| self.import_types(&p)),
+            "reviewImport" => rpc::params(params).and_then(|p| self.review_import(p)),
+            "import" => rpc::params(params).and_then(|p| server.import(p)),
             "progress" => rpc::params(params).and_then(|p| self.progress(&p)),
             "cancel" => rpc::params(params).map(|p| self.cancel(&p)),
             _ => Err(RpcError::unknown_method(method)),
@@ -392,12 +441,81 @@ impl Server {
         let driver = driver.clone();
         let session = driver.connect(product, params.config).await?;
         let (server_version, location) = (session.server_version(), session.location());
-        let id = self
-            .next_session
-            .fetch_add(1, Ordering::Relaxed)
-            .to_string();
-        lock(&self.sessions).insert(id.clone(), OpenSession { driver, session });
+        let id = self.keep(OpenSession { driver, session });
         Ok(json!({ "sessionId": id, "serverVersion": server_version, "location": location }))
+    }
+
+    /// The id of a session from now on.
+    fn keep(&self, session: OpenSession) -> String {
+        let id = self.next_session.fetch_add(1, Ordering::Relaxed);
+        lock(&self.sessions).insert(id.to_string(), session);
+        id.to_string()
+    }
+
+    async fn open_file(self: Arc<Self>, params: FileParams) -> Reply {
+        let file = rowdeo_duckdb::data::open(&params.file, params.header).await?;
+        let driver = self.driver(file.product)?;
+        let tables = file
+            .tables
+            .iter()
+            .map(|table| json!({ "name": table.name, "columns": table.columns }));
+        let tables: Vec<_> = tables.collect();
+        let session = file.session;
+        let id = self.keep(OpenSession { driver, session });
+        Ok(json!({
+            "sessionId": id,
+            "product": file.product,
+            "tables": tables,
+            "header": file.header,
+        }))
+    }
+
+    fn import_types(&self, params: &TypesParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let target = self.session(&params.session_id)?.session;
+        let source = self.driver(&params.source.product)?;
+        let (columns, rows) = (&params.source.columns, &params.source.rows);
+        let types = import::types(&*source, &*target, columns, rows);
+        Ok(async move { Ok(json!({ "types": types })) }.boxed())
+    }
+
+    fn review_import(&self, params: ReviewParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let OpenSession { driver, session } = self.session(&params.session_id)?;
+        let from = self.driver(&params.source.product)?;
+        let source = params.source;
+        Ok(async move {
+            let destination = params.destination;
+            let importing =
+                Importing::new(from, &source.columns, driver.clone(), session, destination).await?;
+            Ok(json!({
+                "sql": importing.review(&*driver, &source.rows)?,
+                "allOrNothing": importing.plan.all_or_nothing,
+            }))
+        }
+        .boxed())
+    }
+
+    fn import(
+        self: Arc<Self>,
+        params: ImportParams,
+    ) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let OpenSession { driver, session } = self.session(&params.session_id)?;
+        let query = self.running(&params.query_id)?;
+        let from = query.driver.clone();
+        Ok(async move {
+            let importing = async {
+                let (columns, destination) = (&params.source.columns, params.destination);
+                let importing = Importing::new(from, columns, driver, session, destination).await?;
+                query.import(importing, columns).await
+            };
+            let imported = AssertUnwindSafe(importing).catch_unwind().await;
+            lock(&self.queries).remove(&params.query_id);
+            if !query.token.is_cancelled() {
+                // After an error, the source may still be sending rows.
+                query.cancel().await.ok();
+            }
+            Ok(imported.map_err(|_| RpcError::internal())??)
+        }
+        .boxed())
     }
 
     fn session(&self, id: &str) -> Result<OpenSession, RpcError> {
@@ -841,6 +959,65 @@ impl Query {
         Ok(json!({ "rows": rows, "formulas": formulas }))
     }
 
+    /// Not raced with the cancellation while it writes: the target is always told what becomes of
+    /// its rows.
+    async fn import(&self, mut importing: Importing, expected: &[Column]) -> Result<Value, Error> {
+        let mut run = self.run.lock().await;
+        let done = async {
+            importing.begin().await?;
+            self.pour(&mut run, &mut importing, expected).await?;
+            // A file read and written by the same database is locked until here.
+            run.execution = None;
+            if self.token.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            importing.commit().await
+        }
+        .await;
+        let rows = self.exported.load(Ordering::Relaxed);
+        let Err(error) = done else {
+            return Ok(json!({ "rows": rows, "error": null, "cancelled": false, "undone": false }));
+        };
+        run.execution = None;
+        let mut message = error.to_string();
+        let undone = importing.undo().await;
+        let all_undone = undone.is_ok() && importing.plan.all_or_nothing;
+        // The batch that failed may have left some of its rows too.
+        let kept = if all_undone { 0 } else { rows };
+        if let Err(error) = undone {
+            message.push_str(&format!("\nThe new table could not be removed: {error}"));
+        }
+        let cancelled = matches!(error, Error::Cancelled);
+        Ok(json!({ "rows": kept, "error": message, "cancelled": cancelled, "undone": all_undone }))
+    }
+
+    async fn pour(
+        &self,
+        run: &mut Run,
+        importing: &mut Importing,
+        expected: &[Column],
+    ) -> Result<(), Error> {
+        loop {
+            let step = self.until_cancelled(run.step(MAX_ROWS)).await?;
+            let names =
+                |columns: &[Column]| columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+            if let Some(columns) = &step.columns
+                && names(columns) != names(expected)
+            {
+                return Err(Error::Unsupported(
+                    "The columns of the source changed: open it again.".into(),
+                ));
+            }
+            let first = self.exported.load(Ordering::Relaxed) + 1;
+            importing.write(&step.batch.rows, first).await?;
+            self.exported
+                .fetch_add(step.batch.rows.len(), Ordering::Relaxed);
+            if step.done {
+                return Ok(());
+            }
+        }
+    }
+
     /// Returns once the server was told to stop. The connection closes when the last user of
     /// this query lets go of it.
     async fn cancel(&self) -> Result<(), Error> {
@@ -991,6 +1168,8 @@ mod tests {
                         replication: false,
                         explore: true,
                         search: false,
+                        import: false,
+                        new_table: None,
                     },
                 }]
             }

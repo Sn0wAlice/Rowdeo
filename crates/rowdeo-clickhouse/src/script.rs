@@ -33,6 +33,11 @@ pub fn literal(type_name: &str, value: &Cell) -> Result<String> {
             "this value has raw bytes (\\xNN), which cannot be written as text".into(),
         ));
     }
+    if kind(type_name) == Kind::Timestamp && text.ends_with("+00") {
+        // Only an import has them: the columns of ClickHouse are shown without an offset.
+        let time = edit::literal(&Some(text.trim_end_matches("+00").into()));
+        return Ok(format!("toDateTime64({time}, 6, 'UTC')"));
+    }
     // Without quotes, the server reads the other numbers as Float64, and rounds them.
     let short = matches!(
         name(type_name),

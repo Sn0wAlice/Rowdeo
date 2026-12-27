@@ -48,6 +48,8 @@ const PRODUCTS: &[Product] = &[Product {
         replication: true,
         explore: true,
         search: true,
+        import: false,
+        new_table: None,
     },
 }];
 

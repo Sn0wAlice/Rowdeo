@@ -25,6 +25,12 @@ pub fn literal(type_name: &str, cell: &Cell) -> Result<String> {
     let Some(text) = cell else {
         return Ok(value::literal(cell));
     };
+    if kind(type_name) == Kind::Timestamp
+        && let Some(time) = text.strip_suffix("+00")
+    {
+        // Only an import has them: the columns of MySQL are shown without an offset.
+        return Ok(in_utc(type_name, &value::literal(&Some(time.into()))));
+    }
     Ok(match name(type_name) {
         _ if kind(type_name).is_number() && is_plain_number(text) => text.clone(),
         // The grid shows them in base 16 and 2.
@@ -40,6 +46,15 @@ pub fn literal(type_name: &str, cell: &Cell) -> Result<String> {
         }
         _ => value::literal(cell),
     })
+}
+
+/// `time` is SQL for a time in UTC. A `timestamp` takes it in the time zone of the session, and a
+/// `datetime` has none.
+pub fn in_utc(type_name: &str, time: &str) -> String {
+    match name(type_name) {
+        "timestamp" => format!("CONVERT_TZ({time}, '+00:00', @@session.time_zone)"),
+        _ => time.to_owned(),
+    }
 }
 
 /// The grid shows a byte that is not UTF-8 as `\xNN`.
