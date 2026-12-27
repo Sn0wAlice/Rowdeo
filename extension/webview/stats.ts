@@ -29,6 +29,9 @@ export interface Stats {
   mean: string | undefined;
   bins: Bin[];
   values: Frequent[];
+  /** Only where a value says its type: `missing`, `null` and the types. */
+  types: Frequent[];
+  empty: number;
 }
 
 export function statsOf(parts: Part[]): Stats {
@@ -38,6 +41,8 @@ export function statsOf(parts: Part[]): Stats {
     return part && Number(part[3]);
   };
   const value = (name: string): string | undefined => of(name)[0]?.[1] ?? undefined;
+  const frequent = (name: string): Frequent[] =>
+    of(name).map(([, text, , n, filter]) => ({ text: text ?? "", count: Number(n), filter }));
   return {
     rows: count("rows") ?? 0,
     filled: count("filled") ?? 0,
@@ -51,11 +56,9 @@ export function statsOf(parts: Part[]): Stats {
       count: Number(n),
       filter,
     })),
-    values: of("value").map(([, text, , n, filter]) => ({
-      text: text ?? "",
-      count: Number(n),
-      filter,
-    })),
+    values: frequent("value"),
+    types: frequent("type"),
+    empty: count("empty") ?? 0,
   };
 }
 
@@ -98,6 +101,18 @@ export function share(count: number, total: number): string {
   return `${percent.toFixed(percent < 10 ? 1 : 0).replace(/\.0$/, "")}%`;
 }
 
+/** What a field is when it is not one type of value everywhere: `missing 88% · empty 1%`. */
+export function makeup({ rows, types, empty }: Stats): string {
+  const isGap = ({ text }: Frequent): boolean => text === "missing" || text === "null";
+  const kinds = types.filter((type) => !isGap(type));
+  const parts = [
+    ...types.filter(isGap),
+    ...(empty > 0 ? [{ text: "empty", count: empty }] : []),
+    ...(kinds.length > 1 ? kinds : []),
+  ];
+  return parts.map(({ text, count }) => `${text} ${share(count, rows)}`).join(" · ");
+}
+
 /** A bound or a value of the column, short enough for a label. */
 export function label({ measure }: Explored, text: string): string {
   if (measure === "time") {
@@ -137,6 +152,13 @@ export function coverage(
       ? `Sample: ${count} matching ${noun} among about ${short(scope.rows)} read at random${outOf}`
       : `Sample: ${count} ${noun} read at random${outOf}`;
     return { text, partial: true };
+  }
+  if (scope.type === "among") {
+    const read = `the first ${short(scope.rows)} rows${outOf}`;
+    return {
+      text: `${count} matching ${noun} among ${read}: there may be others further`,
+      partial: true,
+    };
   }
   // Fewer than asked: there are no others.
   if (scope.type === "first" && rows >= scope.rows) {

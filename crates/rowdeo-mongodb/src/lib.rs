@@ -9,7 +9,9 @@ mod connect;
 mod describe;
 mod edit;
 mod execution;
+mod explore;
 mod find;
+mod import;
 mod keep;
 mod lex;
 mod parse;
@@ -21,9 +23,10 @@ use std::sync::Arc;
 
 use bson::{Document, doc};
 use rowdeo_core::{
-    ALL_ROWS, Address, Applied, Capabilities, Cell, Change, Column, ConnectConfig, Driver, Editing,
-    Effect, Error, Execution, Filters, Kind, Language, Node, NodeKind, Product, Relation, Result,
-    Search, Session, Syntax, TableQuery, Target, async_trait, cluster::Pasted, filter::Test,
+    ALL_ROWS, Address, Applied, Capabilities, Cell, Change, Column, ConnectConfig, Container,
+    Driver, Editing, Effect, Error, Execution, Exploration, ExploreQuery, Filters, Import,
+    ImportPlan, ImportTable, Kind, Language, Node, NodeKind, Product, Relation, Result, Search,
+    Session, Shape as Held, Syntax, TableQuery, Target, async_trait, cluster::Pasted, filter::Test,
     keep::Kept, relations,
 };
 use tokio::sync::Mutex;
@@ -33,6 +36,7 @@ use crate::{
     connect::Connector,
     edit::Place,
     execution::{MongoExecution, Shape},
+    import::MongoImport,
     value::{Table, quoted},
 };
 
@@ -59,15 +63,15 @@ const fn product(id: &'static str, name: &'static str) -> Product {
             planning_runs: false,
             locks: false,
             replication: true,
-            explore: false,
+            explore: true,
             search: true,
             builder: false,
             lists: false,
-            import: false,
+            import: true,
             listen: false,
             backup: false,
             restore: false,
-            new_table: None,
+            new_table: Some(Container::Database),
             transactions: false,
         },
     }
@@ -95,6 +99,10 @@ impl Driver for MongoDriver {
             language: Language::Mongodb,
             ..Syntax::default()
         }
+    }
+
+    fn others(&self) -> Option<&'static str> {
+        Some(value::OTHERS)
     }
 
     fn kind(&self, type_name: &str) -> Kind {
@@ -135,7 +143,7 @@ impl Driver for MongoDriver {
         _product: &'static Product,
         config: ConnectConfig,
     ) -> Result<Arc<dyn Session>> {
-        let connector = Connector::new(config)?;
+        let connector = Arc::new(Connector::new(config)?);
         let mut client = connector.connect().await?;
         let build = client.catalog("admin", Catalog::Build).await?;
         let known = |name| build.first().and_then(|build| build.get_str(name).ok());
@@ -154,7 +162,7 @@ impl Driver for MongoDriver {
 }
 
 struct MongoSession {
-    connector: Connector,
+    connector: Arc<Connector>,
     version: String,
     major: u32,
     /// Connection used by the tree view.
@@ -296,6 +304,13 @@ impl Session for MongoSession {
         self.open_shape(query, Shape::Next(columns.to_vec())).await
     }
 
+    async fn explore(&self, query: &ExploreQuery) -> Result<(Box<dyn Execution>, Exploration)> {
+        let client = self.connector.connect().await?;
+        let (execution, exploration) =
+            explore::explore(client, table_path(&query.path)?, query).await?;
+        Ok((Box::new(execution), exploration))
+    }
+
     async fn filters(&self, path: &[String]) -> Result<Filters> {
         Ok(find::filters(self.columns(path).await?))
     }
@@ -343,6 +358,28 @@ impl Session for MongoSession {
         let mut client = self.connector.connect().await?;
         let place = Place::find(&mut client, table_path(path)?).await?;
         Ok(place.map(|place| place.editing()).unwrap_or_default())
+    }
+
+    fn column_type(&self, shape: Held) -> String {
+        import::column_type(shape)
+    }
+
+    fn same_type(&self, source: Language, type_name: &str) -> Option<String> {
+        import::same_type(source, type_name)
+    }
+
+    fn bytes(&self, bytes: &[u8]) -> Option<String> {
+        Some(import::bytes(bytes))
+    }
+
+    async fn import(&self, table: &ImportTable) -> Result<(Box<dyn Import>, ImportPlan)> {
+        if self.connector.config.read_only {
+            return Err(Error::Unsupported("this connection is read-only".into()));
+        }
+        let client = self.connector.connect().await?;
+        let path = table_path(&table.path)?;
+        let (import, plan) = MongoImport::new(client, self.connector.clone(), table, path).await?;
+        Ok((Box::new(import), plan))
     }
 
     async fn preview(&self, _path: &[String], _changes: &[Change]) -> Result<String> {

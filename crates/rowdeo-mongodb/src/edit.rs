@@ -146,7 +146,7 @@ fn simple() -> Document {
     doc! { "locale": "simple" }
 }
 
-fn spaced(document: &Document) -> String {
+pub fn spaced(document: &Document) -> String {
     let fields = document
         .iter()
         .map(|(name, value)| format!("{}: {}", find::key(name), code(value)));
@@ -240,7 +240,7 @@ fn type_of<'a>(name: &str, columns: &'a [Column]) -> Result<&'a str> {
 }
 
 /// The value of a text of the grid, of this very type.
-fn typed(type_name: &str, text: &str) -> Result<Bson> {
+pub fn typed(type_name: &str, text: &str) -> Result<Bson> {
     let refuse = |why: &str| Err(Error::Unsupported(why.into()));
     let trimmed = text.trim();
     match type_name {
@@ -288,7 +288,7 @@ fn typed(type_name: &str, text: &str) -> Result<Bson> {
     }
 }
 
-fn in_field(error: Error, name: &str) -> Error {
+pub fn in_field(error: Error, name: &str) -> Error {
     let place = |message| format!("Field {}: {message}", quoted(name));
     match error {
         Error::Unsupported(message) => Error::Unsupported(place(message)),

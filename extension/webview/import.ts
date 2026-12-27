@@ -1,5 +1,5 @@
 import type { FromImport, ImportSettings, ToImport } from "../src/messages.ts";
-import { matchColumns, tableName } from "./mapping.ts";
+import { fieldType, matchColumns, tableName } from "./mapping.ts";
 import { find, icon, showMessage } from "./ui.ts";
 
 declare function acquireVsCodeApi(): { postMessage(message: FromImport): void };
@@ -15,7 +15,7 @@ document.body.innerHTML = `
     <label class="sheet" hidden>Sheet
       <span class="select"><select></select>${icon("chevron")}</span>
     </label>
-    <label class="name" hidden>Name of the table <input required spellcheck="false"></label>
+    <label class="name" hidden><span>Name of the table</span> <input required spellcheck="false"></label>
     <label class="check header" hidden><input type="checkbox"> The first line holds the names</label>
     <label class="check empty"><input type="checkbox"> Empty texts are NULL</label>
   </section>
@@ -95,7 +95,7 @@ function heads(...names: string[]): HTMLElement[] {
   });
 }
 
-/** A new table: every column of the source, with a name and a type to change. */
+/** A new table, or documents: every column of the source, with a name and a type to change. */
 function newColumns({ columns, types }: Source): HTMLElement[] {
   find(".columns thead tr").replaceChildren(...heads("Column", "Name", "Type", "First values"));
   return columns.map((column, index) => {
@@ -114,7 +114,8 @@ function newColumns({ columns, types }: Source): HTMLElement[] {
       return input;
     };
     const name = field(column.name, "Name");
-    const type = field(types[index] ?? "", "Type");
+    const known = opened?.columns ?? [];
+    const type = field(fieldType(column.name, types[index] ?? "", known), "Type");
     type.classList.add("type");
     check.addEventListener("change", () => {
       name.disabled = type.disabled = !check.checked;
@@ -203,7 +204,9 @@ function showSource(next: Source): void {
     nameInput.value = next.tables[next.table] ?? "";
   }
   choices = [];
-  const rows = opened?.create ? newColumns(next) : knownColumns(next, opened?.columns ?? []);
+  // Nothing declares the fields of a collection: any can be added.
+  const isFree = opened?.create === true || opened?.language === "mongodb";
+  const rows = isFree ? newColumns(next) : knownColumns(next, opened?.columns ?? []);
   find(".columns tbody").replaceChildren(...rows);
   find(".columns").hidden = false;
   showPreview(next);
@@ -253,7 +256,7 @@ form.addEventListener("input", () => {
 });
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  wait("Writing the SQL…");
+  wait(opened?.language === "mongodb" ? "Writing the documents…" : "Writing the SQL…");
   vscode.postMessage({ type: "review", ...settings() });
 });
 openButton.addEventListener("click", () => {
@@ -271,7 +274,14 @@ find(".run").addEventListener("click", () => {
 window.addEventListener("message", ({ data }: MessageEvent<ToImport>) => {
   if (data.type === "open") {
     opened = data;
-    const into = data.create ? "a new table" : data.into;
+    const isMongodb = data.language === "mongodb";
+    if (isMongodb) {
+      find(".name span").textContent = "Name of the collection";
+      reviewButton.textContent = "Review Documents";
+      openButton.textContent = "Open Collection";
+    }
+    const made = isMongodb ? "a new collection" : "a new table";
+    const into = data.create ? made : data.into;
     find("h1").textContent = `Import into ${into}`;
     const where = data.create && data.into !== "" ? `${data.connection} › ${data.into}` : "";
     find(".where span").textContent = where === "" ? data.connection : where;

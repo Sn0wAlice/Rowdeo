@@ -28,7 +28,7 @@ pub use async_trait::async_trait;
 pub use edit::{Applied, Change, Editing, Effect, Values, value_of};
 pub use explore::{Exploration, ExploreQuery};
 pub use filter::Filters;
-pub use import::{Container, Import, ImportPlan, ImportTable, Shape};
+pub use import::{Container, Import, ImportPlan, ImportTable, Left, Shape};
 pub use lex::Dialect;
 pub use place::Place;
 pub use plan::{Plan, Way};
@@ -317,6 +317,11 @@ pub trait Driver: Send + Sync {
             counts: matches!(&*verb, "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "REPLACE"),
         }
     }
+    /// The last column of a table whose rows do not all have the same fields: a JSON object with
+    /// what does not fit in the other columns.
+    fn others(&self) -> Option<&'static str> {
+        None
+    }
     /// What a type of a result holds.
     fn kind(&self, type_name: &str) -> Kind;
     /// A value in SQL text that the user copies: it means the same for a column of this type.
@@ -458,6 +463,11 @@ pub trait Session: Send + Sync {
     /// The SQL type of a column in a new table. NULL must fit in it.
     fn column_type(&self, _shape: Shape) -> String {
         "text".into()
+    }
+    /// The type that keeps the values of such a column of another database, when `Shape` would
+    /// lose some of what they are.
+    fn same_type(&self, _source: Language, _type_name: &str) -> Option<String> {
+        None
     }
     /// How it writes bytes. `None` when Rowdeo cannot write them there.
     fn bytes(&self, _bytes: &[u8]) -> Option<String> {

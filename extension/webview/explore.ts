@@ -5,6 +5,7 @@ import {
   hasFrequent,
   label,
   lookOf,
+  makeup,
   share,
   short,
   statsOf,
@@ -247,18 +248,24 @@ export function createDashboard(host: HTMLElement, options: Options): Dashboard 
     } else {
       body.append(element("p", "none muted", words(column, known)));
     }
+    if (makeup(known) !== "") {
+      body.append(element("h3", "", "Types"), list(column, known, known.types));
+      if (known.empty > 0) {
+        body.append(element("p", "muted", `Empty: ${plural(known.empty, "row")}`));
+      }
+    }
     body.append(element("p", "covers muted", `${covered.text}.`));
     dialog.replaceChildren(head, body);
     dialog.showModal();
   }
 
   /** Where there is nothing to draw. */
-  function words({ measure }: Explored, { rows, filled, distinct }: Stats): string {
+  function words({ measure }: Explored, { rows, filled, distinct, types }: Stats): string {
     if (rows === 0) {
       return "No rows";
     }
     if (filled === 0) {
-      return "Only NULL";
+      return types.some(({ text }) => text === "missing") ? "Only null or missing" : "Only NULL";
     }
     return measure === "other"
       ? "Values of this type are not compared"
@@ -317,7 +324,11 @@ export function createDashboard(host: HTMLElement, options: Options): Dashboard 
     } else {
       box.append(element("p", "muted", words(column, known)));
     }
-    box.append(element("footer", "muted", summary(known)));
+    const footer = element("footer", "muted", summary(known));
+    if (makeup(known) !== "") {
+      footer.append(element("div", "", makeup(known)));
+    }
+    box.append(footer);
     return box;
   }
 

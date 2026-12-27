@@ -23,7 +23,7 @@ rowdeo-sqlite = { path = "../rowdeo-sqlite" }
 rust_xlsxwriter.workspace = true
 rowdeo-sqlserver = { path = "../rowdeo-sqlserver" }
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 tempfile.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true

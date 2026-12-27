@@ -165,7 +165,7 @@ impl Execution for MongoExecution {
     }
 }
 
-struct MongoCanceller(Arc<Socket>);
+pub struct MongoCanceller(pub Arc<Socket>);
 
 #[async_trait]
 impl Canceller for MongoCanceller {

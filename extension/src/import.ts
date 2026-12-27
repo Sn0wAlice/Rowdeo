@@ -9,6 +9,7 @@ import type {
   Connection,
   FromImport,
   ImportSettings,
+  Language,
   Target,
   ToImport,
 } from "./messages.ts";
@@ -19,6 +20,8 @@ import { webviewHtml, webviewRoot } from "./webview.ts";
 const PROGRESS_MS = 500;
 /** Rows that tell the types of a new table, and those of them that the page shows. */
 const SAMPLE_ROWS = 1000;
+/** Documents that tell the fields of a collection. */
+const SAMPLE_DOCUMENTS = 100;
 const SHOWN_ROWS = 20;
 /** Characters of a value in the page. */
 const SHOWN_TEXT = 200;
@@ -70,7 +73,9 @@ export class Imports {
 
   /** Asks for the source, then opens the page. */
   async start(into: Destination): Promise<void> {
-    const name = into.create ? "a new table" : (into.path.at(-1) ?? "");
+    const language = await this.#sidecar.language(into.connection.driver);
+    const made = language === "mongodb" ? "a new collection" : "a new table";
+    const name = into.create ? made : (into.path.at(-1) ?? "");
     const picked = await vscode.window.showQuickPick(
       [
         { label: "File…", description: "CSV, Excel, Parquet, Avro or Arrow", file: true },
@@ -81,20 +86,31 @@ export class Imports {
     if (picked) {
       const source = await (picked.file
         ? pickDataFile(this.#sidecar, "Choose a file to import", "Import")
-        : this.#pickTable(into));
+        : this.#pickTable(into, language));
       if (source) {
-        this.#show(source, into);
+        this.#show(source, into, language);
       }
     }
   }
 
-  async #pickTable(into: Destination): Promise<Source | undefined> {
+  async #pickTable(into: Destination, language: Language): Promise<Source | undefined> {
     const title = "Import the rows of";
     const picked = await pickTable(this.#extensionUri, this.#sidecar, this.#connections, title);
     if (!picked) {
       return undefined;
     }
-    const { connection, path } = picked;
+    const { connection, path, kind } = picked;
+    // MongoDB would read what was just written, and never end.
+    const { driver, host, port } = into.connection;
+    const isNear =
+      connection.driver === driver && connection.host === host && connection.port === port;
+    if (language === "mongodb" && !into.create && isNear && path[0] === into.path[0]) {
+      if (kind === "view" || path[1] === into.path[1]) {
+        throw new Error(
+          "Import it into a new collection: it may read this one, and would then never end.",
+        );
+      }
+    }
     const isItself = !into.create && path.join("\0") === into.path.join("\0");
     if (isItself && connection.id === into.connection.id) {
       throw new Error("Choose another table: this one would be copied into itself.");
@@ -109,7 +125,7 @@ export class Imports {
     };
   }
 
-  #show(first: Source, into: Destination): void {
+  #show(first: Source, into: Destination, language: Language): void {
     const { connection, create } = into;
     const name = into.path.at(-1) ?? "";
     const root = webviewRoot(this.#extensionUri);
@@ -129,7 +145,7 @@ export class Imports {
 
     let source = first;
     let table = 0;
-    let sample: Sample = { columns: [], rows: [] };
+    let sample: Sample = { columns: [], rows: [], missing: [] };
     let written = into.path;
     // What runs is what was reviewed, on the server it was reviewed for.
     let reviewed: { sessionId: string; destination: object; path: string[] } | undefined;
@@ -139,8 +155,9 @@ export class Imports {
       source.close().catch(() => undefined);
     };
     const open = async (): Promise<void> => {
-      const columns = create ? [] : await this.#writable(into);
-      post({ type: "open", into: name, connection: connection.name, create, columns });
+      const documents = language === "mongodb" ? SAMPLE_DOCUMENTS : 1;
+      const columns = create ? [] : await this.#writable(into, documents);
+      post({ type: "open", into: name, connection: connection.name, language, create, columns });
       await read();
     };
     const read = async (): Promise<void> => {
@@ -152,7 +169,7 @@ export class Imports {
       sample = await sampleTable(this.#sidecar, source.sessionId, from.path, SAMPLE_ROWS);
       sample.columns = from.columns ?? sample.columns;
       let types: string[] = [];
-      if (create) {
+      if (create || language === "mongodb") {
         const sessionId = await this.#connections.session(connection.id);
         const params = { sessionId, source: { product: source.product, ...sample } };
         ({ types } = await this.#sidecar.request<{ types: string[] }>("importTypes", params));
@@ -191,7 +208,12 @@ export class Imports {
       const sessionId = await this.#connections.session(connection.id);
       const params = {
         sessionId,
-        source: { product: source.product, columns: sample.columns, rows: sample.rows.slice(0, 5) },
+        source: {
+          product: source.product,
+          columns: sample.columns,
+          rows: sample.rows.slice(0, 5),
+          missing: sample.missing.filter(([row]) => row < 5),
+        },
         destination,
       };
       type Review = Omit<Extract<ToImport, { type: "review" }>, "type">;
@@ -208,7 +230,7 @@ export class Imports {
       reviewed = undefined;
       running = true;
       try {
-        const result = await this.#write(source, from.path, path.at(-1) ?? "", {
+        const result = await this.#write(source, from.path, path.at(-1) ?? "", sample.columns, {
           sessionId,
           source: { product: source.product, columns: sample.columns },
           destination,
@@ -272,15 +294,21 @@ export class Imports {
   }
 
   /** The columns of a table that can get values. */
-  async #writable({ connection, path }: Destination): Promise<Column[]> {
+  async #writable({ connection, path }: Destination, read: number): Promise<Column[]> {
     const sessionId = await this.#connections.session(connection.id);
-    const { columns } = await sampleTable(this.#sidecar, sessionId, path, 1);
+    const { columns } = await sampleTable(this.#sidecar, sessionId, path, read);
     const target = await this.#sidecar.request<Target>("target", { sessionId, path });
     const left = new Set([...target.computed, target.rowid]);
     return columns.filter(({ name }) => !left.has(name));
   }
 
-  async #write(source: Source, path: string[], name: string, params: object): Promise<Written> {
+  async #write(
+    source: Source,
+    path: string[],
+    name: string,
+    columns: Column[],
+    params: object,
+  ): Promise<Written> {
     const queryId = randomUUID();
     const cancel = (): Promise<unknown> => this.#sidecar.request("cancel", { queryId });
     return vscode.window.withProgress(
@@ -294,11 +322,13 @@ export class Imports {
           cancel().catch(() => undefined);
         });
         let timer: NodeJS.Timeout | undefined;
-        const nothing = { rows: 0, error: "", cancelled: true, undone: true };
+        const nothing = { rows: 0, error: "", cancelled: true, undone: true, exact: true };
         try {
           // Without a limit.
           const table = { path, filter: "", sort: null, limit: 0, offset: 0 };
-          await this.#sidecar.request("table", { sessionId: source.sessionId, queryId, table });
+          const { sessionId } = source;
+          // Documents may come in another order than in the sample, which would make other columns.
+          await this.#sidecar.request("table", { sessionId, queryId, table, columns });
           if (token.isCancellationRequested) {
             // Asked before the sidecar knew the query.
             await cancel();
@@ -334,15 +364,19 @@ interface Written {
   cancelled: boolean;
   /** Nothing of a failed import stays. */
   undone: boolean;
+  /** After an error: otherwise there may be more. */
+  exact?: boolean;
 }
 
 /** What happened comes first, then what is in the table now. */
-function outcome({ rows, error, cancelled, undone }: Written, name: string): string {
+function outcome({ rows, error, cancelled, undone, exact }: Written, name: string): string {
   if (error === null) {
     return `Imported ${count(rows)} into ${name}.`;
   }
   let kept = "Nothing was written.";
-  if (!undone) {
+  if (!undone && exact) {
+    kept = `What was written before that stays: ${count(rows)}.`;
+  } else if (!undone) {
     kept =
       rows === 0
         ? "Some rows may have been written before that: look at the table."

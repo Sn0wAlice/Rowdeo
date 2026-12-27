@@ -46,6 +46,8 @@ pub enum Scope {
     Sample { rows: u64 },
     /// The first `rows` rows that match the filter: they may not look like the others.
     First { rows: u64 },
+    /// The rows that match the filter among the first `rows` ones: there may be others further.
+    Among { rows: u64 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -77,6 +79,8 @@ pub struct Explored {
 /// | `min`, `max`, `mean` | the value | | | |
 /// | `bin` | lower bound | upper bound, not included | rows | its rows |
 /// | `value` | a frequent value, cut at `LONGEST` | | rows | its rows |
+/// | `type` | `null`, `missing` or a type | | rows, where a column has several types | its rows |
+/// | `empty` | | | rows with an empty text, list or object | its rows |
 /// | `correlation` | a column | another one | from -1 to 1 | |
 ///
 /// `filter` is SQL for `TableQuery::filter`. It is NULL when no condition would find the rows.

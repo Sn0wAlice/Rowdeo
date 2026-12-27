@@ -490,6 +490,9 @@ struct SourceParams {
     columns: Vec<Column>,
     #[serde(default)]
     rows: Vec<Vec<Cell>>,
+    /// As in `Batch`.
+    #[serde(default)]
+    missing: Vec<(usize, usize)>,
 }
 
 /// The types of a new table.
@@ -793,10 +796,10 @@ impl Server {
         let source = params.source;
         Ok(async move {
             let destination = params.destination;
-            let importing =
+            let mut importing =
                 Importing::new(from, &source.columns, driver.clone(), session, destination).await?;
             Ok(json!({
-                "sql": importing.review(&*driver, &source.rows)?,
+                "sql": importing.review(&*driver, &source.rows, &source.missing)?,
                 "allOrNothing": importing.plan.all_or_nothing,
             }))
         }
@@ -1935,14 +1938,29 @@ impl Query {
         run.execution = None;
         let mut message = error.to_string();
         let undone = importing.undo().await;
-        let all_undone = undone.is_ok() && importing.plan.all_or_nothing;
+        let left = importing.left();
+        let nothing = left.map_or(importing.plan.all_or_nothing, |left| {
+            left.rows == 0 && left.is_exact
+        });
+        let all_undone = undone.is_ok() && nothing;
         // The batch that failed may have left some of its rows too.
-        let kept = if all_undone { 0 } else { rows };
+        let kept = match left {
+            _ if all_undone => 0,
+            Some(left) => left.rows,
+            None => rows,
+        };
+        let exact = all_undone || left.is_some_and(|left| left.is_exact);
         if let Err(error) = undone {
             message.push_str(&format!("\nThe new table could not be removed: {error}"));
         }
         let cancelled = matches!(error, Error::Cancelled);
-        Ok(json!({ "rows": kept, "error": message, "cancelled": cancelled, "undone": all_undone }))
+        Ok(json!({
+            "rows": kept,
+            "error": message,
+            "cancelled": cancelled,
+            "undone": all_undone,
+            "exact": exact,
+        }))
     }
 
     async fn pour(
@@ -1963,7 +1981,7 @@ impl Query {
                 ));
             }
             let first = self.exported.load(Ordering::Relaxed) + 1;
-            importing.write(&step.batch.rows, first).await?;
+            importing.write(&step.batch, first).await?;
             self.exported
                 .fetch_add(step.batch.rows.len(), Ordering::Relaxed);
             if step.done {

@@ -185,6 +185,57 @@ The number of rows affected counts the documents that really changed: one that a
 
 Options are `upsert`, `arrayFilters`, `collation`, `hint`, `sort`, `let`, `ordered`, `comment` and `maxTimeMS`, where MongoDB has them. `bulkWrite`, `findOneAndUpdate` and its cousins, `writeConcern`, and `explain` on a write are not read yet.
 
+## Exploring
+
+[Explore](Explore-Tables) works for collections, views and time series. Nothing declares the fields of a collection, so the server first lists those of the documents that are read, with all their types.
+
+A field is rarely the same everywhere, and its card says how:
+
+- `missing 50% · null 1% · empty 2%`: half of the documents do not have the field, one in a hundred has a `null`, and two an empty text, list or object. **Filled** counts the others and the empty ones.
+- `int 75% · string 25%`: the field has several types. Its numbers are only drawn when all its values are numbers.
+
+Click the name of a field to see each type with its number of documents, and click a type to keep only those. `1` and `1.0` are one value, as for the server. Lists, objects and binary data are counted, but not compared.
+
+| Collection | What is read |
+| --- | --- |
+| Up to 200,000 documents and 256 MB | All of them |
+| Larger | 10,000 documents at random. Each field has its own sample, so two cards can differ slightly. |
+| Larger, with too few documents for that | The first ones, up to 256 MB |
+| View or time series | The first 100,000 documents |
+
+A filter applies to the documents that are read, not to the whole collection: a rare value would otherwise have the server read everything. The first line says so. **Read All Rows** reads them all.
+
+The server stops after 30 seconds on one field, or 10 minutes when you asked for all the documents. **Cancel** stops it at once. A collection with more than 200 fields has a card for the 200 most common ones, and one for `(other fields)`.
+
+## Importing
+
+[Import](Import-Rows) a file or a table of any connection into a collection, or into a new one from the menu of the database. MongoDB declares no types, so you choose the name and the type of each field, and **Review Documents** shows the first ones as they will be.
+
+| From | To |
+| --- | --- |
+| Integers | `long` |
+| Decimals | `decimal`, up to 34 digits. A column declared with more becomes a `string`, which keeps them all. PostgreSQL does not always say it: a longer number is then refused, never rounded. |
+| Floats | `double` |
+| Dates and times | `date`. Without a time zone, they are read as UTC. |
+| Bytes | `binData` |
+| Texts, and the rest | `string`. Nothing is guessed from a text, not even JSON or an identifier. |
+| A field of another collection | The same type. Several types of numbers become `decimal`, and a `mixed` field keeps the type of each value. |
+
+Other types are `int`, `bool`, `objectId`, `uuid`, `object`, `array` and `mixed`: the last three read JSON. In a collection that exists, a field with the same name proposes its type.
+
+- **A value that does not fit is refused,** with its row and its field. A `date` stops at the millisecond, so a time with microseconds is refused too: choose `date(ms)` to cut it, or `string` to keep it.
+- **`NULL` is written as `null`.** A field that a document of another collection does not have is left out.
+- **What you choose for a column holds for every document.** The page shows the columns of the first thousand documents. When a later one has a value of another type in one of them, that value comes through `(other fields)`: not at all if you left the column out, and under the new name if you renamed it. If you left `(other fields)` out, the row is refused with its number, since the value would be lost. This is true for an import into any database.
+- **`(other fields)` also brings the fields that the page never showed,** whatever their names. Leave it out to import only the columns that you see.
+- **Names** with a dot, or that start with `$`, are refused: MongoDB would look for a field inside another one, or for an operator. Change them in the page. Inside an object, they stay as they are.
+- **A column named `_id`** becomes the `_id` of the documents. One that is already there, or that comes twice, stops the import, and so does a `NULL`. No document is ever replaced. Without this column, MongoDB gives each document its own.
+
+**After an error or Cancel,** a new collection is removed. Until all its documents are there, it has a temporary name that starts with `rowdeo_import_`, so Rowdeo can only remove its own, and refuses the final name if somebody took it meanwhile. If your computer stops in the middle, that temporary collection stays: drop it.
+
+In a collection that exists, an import is not all or nothing: a transaction is limited in size and time. The documents written before the error stay, and the message counts them. If the connection is lost, Rowdeo says what it knows was written, and which rows may be. It never sends them again.
+
+Views and capped collections cannot receive an import: a capped one would delete its oldest documents to make room. Rules, indexes and other options are not copied from another collection.
+
 ## Search
 
 [Searching](Search) for a value looks in every field of the first level of each document, even in fields that the tree does not show. No index can help, so each collection is read whole, for 10 seconds at most. On a large one, prefer a filter on a field that has an index.
@@ -212,4 +263,4 @@ Rowdeo reads the names and types of the fields in 20 documents of each collectio
 - [Charts](Charts), [pivot tables](Pivot-Tables) and [documents](Documents).
 - [History and library](History-and-Library). A query that looks like it holds a secret is left out, and so is one that Rowdeo cannot read.
 
-Not yet: importing, Explore, formatting and parameters.
+Not yet: formatting and parameters.

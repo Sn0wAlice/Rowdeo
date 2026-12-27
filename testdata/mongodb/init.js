@@ -109,7 +109,28 @@ demo.metrics.insertMany([
 demo.getCollection('odd "name".x').insertOne({ _id: 1, "Été": true });
 // What the tests write in, besides the collections that they make.
 demo.createCollection("series", { timeseries: { timeField: "at", metaField: "host" } });
+demo.createCollection("imports", { timeseries: { timeField: "at", metaField: "host" } });
 demo.createCollection("capped", { capped: true, size: 4096 });
 demo.capped.insertOne({ _id: 1, x: 1 });
 demo.createCollection("folded", { collation: { locale: "en", strength: 2 } });
+// Too many documents to read them all, here and through a view.
+demo.orders.aggregate([
+  { $project: { _id: 0, status: 1, n: { $range: [0, 60] }, o: "$_id" } },
+  { $unwind: "$n" },
+  { $set: { n: { $add: ["$n", { $multiply: ["$o", 60] }] } } },
+  { $out: "many" },
+]);
+demo.createView("every", "many", [{ $match: {} }]);
+// More fields than Explore has cards for. `_id` and `f0` are in both.
+const wide = (_id, count) =>
+  Object.fromEntries([["_id", _id], ...Array.from({ length: count }, (_, i) => [`f${i}`, i])]);
+demo.wide.insertMany([wide(1, 250), wide(2, 199)]);
+// Types and fields that vary, numbers of all kinds and names that no filter can write.
+demo.varied.insertMany([
+  { _id: 1, s: "", n: 1, d: ISODate("2024-01-01"), l: [], "a.b": 1, m: 1, w: 0.1 },
+  { _id: 2, s: "a", n: Double(1), d: ISODate("2024-03-01"), l: ["a"], $c: "x", m: "1", w: 0.3 },
+  { _id: 3, s: null, n: Long("3"), d: null, l: null, m: null, w: 0.5 },
+  { _id: 4, s: "a", n: Decimal128("40.5"), l: {}, m: true, w: NaN },
+  { _id: 5, n: Double(-7), d: ISODate("2024-06-30T12:00:00.5Z"), l: "", w: 1 },
+]);
 demo.ready.insertOne({ _id: 1 });
