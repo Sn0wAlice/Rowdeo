@@ -95,6 +95,7 @@ test("words of a run", () => {
   assert.equal(duration(125_000), "2 min 5 s");
   assert.equal(firstLine("-- a\n/* b */\n SELECT *\n  FROM c"), "SELECT * FROM c");
   assert.equal(firstLine("-- only"), "-- only");
+  assert.equal(firstLine("// a\ndb.c.find()"), "db.c.find()");
   const now = new Date(2024, 2, 1, 1).getTime();
   const runs = [0, 2, 30, 24 * 40].map((hours) => ({ at: now - hours * 3_600_000 }));
   assert.deepEqual(

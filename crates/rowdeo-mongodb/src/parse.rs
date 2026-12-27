@@ -86,6 +86,21 @@ pub fn filter(text: &str) -> Result<Document> {
     }
 }
 
+/// One value, and nothing else.
+pub fn value(text: &str) -> Result<Bson> {
+    let mut parser = Parser::new(text);
+    let value = parser.value()?;
+    match parser.is_over() {
+        true => Ok(value),
+        false => Err(parser.error("one value is expected")),
+    }
+}
+
+/// What `name(text)` stands for, such as `ObjectId("…")`.
+pub fn build(name: &str, text: &str) -> Result<Bson> {
+    construct(name, false, &[text.into()]).map_err(|why| Error::Unsupported(why.into()))
+}
+
 pub fn error_on(line: usize, message: impl Into<String>) -> Error {
     // The only error that says where the mistake is.
     Error::Server {

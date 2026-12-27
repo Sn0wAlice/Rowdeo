@@ -9,9 +9,9 @@ use serde_json::Value as Json;
 pub const OTHERS: &str = "(other fields)";
 /// Of a column whose values do not all have the same type: they are written as JSON, which tells
 /// `"1"` from `1`.
-const MIXED: &str = "mixed";
+pub const MIXED: &str = "mixed";
 /// Of a column with several types of numbers.
-const NUMBER: &str = "number";
+pub const NUMBER: &str = "number";
 
 /// The name of the server for a type, except for the identifiers it keeps as binary values.
 pub fn type_name(value: &Bson) -> &'static str {
@@ -156,6 +156,26 @@ pub fn json(value: &Bson) -> String {
         Bson::MaxKey => "{\"$maxKey\":1}".into(),
         Bson::MinKey => "{\"$minKey\":1}".into(),
         Bson::DbPointer(_) => of("$dbPointer", &value.to_string()),
+    }
+}
+
+/// As one writes it in the shell, for the values that have a short way.
+pub fn shell(value: &Bson) -> String {
+    let call = |name: &str, text: &str| format!("{name}({})", quoted(text));
+    match value {
+        Bson::Int64(number) => call("NumberLong", &number.to_string()),
+        Bson::Double(number) => double(*number),
+        Bson::Decimal128(number) => call("NumberDecimal", &number.to_string()),
+        Bson::ObjectId(id) => call("ObjectId", &id.to_hex()),
+        Bson::Binary(binary) if is_uuid(binary) => call("UUID", &uuid(&binary.bytes)),
+        Bson::DateTime(date) => match calendar(*date) {
+            Some(date) => call(
+                "ISODate",
+                &date.to_rfc3339_opts(SecondsFormat::AutoSi, true),
+            ),
+            None => json(value),
+        },
+        _ => json(value),
     }
 }
 

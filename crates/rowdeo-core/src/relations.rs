@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 
-use crate::{Cell, Column, Driver, Error, Result};
+use crate::{Cell, Column, Driver, Error, Result, filter::Test};
 
 /// A link of a table with another one, or with itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -114,9 +114,11 @@ pub fn relations(
     relations
 }
 
-/// `user_id` of any table suggests `id`, or `user_id`, of `user` or `users`.
+/// `user_id` of any table suggests `id`, `_id` or `user_id`, of `user` or `users`.
 fn suggests(from: &Identifier, to: &Identifier) -> bool {
-    let Some(name) = without_id(&from.column) else {
+    // A type of its own says as much as the end of the name: `author`, of type objectId.
+    let whole = from.type_name == "objectId" && from.column != "_id";
+    let Some(name) = without_id(&from.column).or_else(|| whole.then_some(&*from.column)) else {
         return false;
     };
     let (name, table) = (plain(name), plain(&to.table));
@@ -129,7 +131,7 @@ fn suggests(from: &Identifier, to: &Identifier) -> bool {
             .is_some_and(|start| table == format!("{start}ies"));
     named
         && from.table != to.table
-        && (to.column.eq_ignore_ascii_case("id") || to.column == from.column)
+        && (to.column.eq_ignore_ascii_case("id") || to.column == "_id" || to.column == from.column)
         && family(&from.type_name) == family(&to.type_name)
 }
 
@@ -185,6 +187,13 @@ pub fn condition(driver: &dyn Driver, columns: &[Column], row: &[Cell]) -> Resul
     let equal = |(column, value): (&Column, &Cell)| {
         if value.is_none() {
             return Err(Error::Unsupported("NULL refers to no row".into()));
+        }
+        let test = Test::Equal {
+            value: value.clone().unwrap_or_default(),
+        };
+        // Its links have one column: only guesses have none declared.
+        if let Some(written) = driver.condition(&column.name, &column.type_name, &test) {
+            return written;
         }
         let literal = driver.literal(&column.type_name, value)?;
         Ok(format!("{} = {literal}", driver.quote(&column.name)))
@@ -297,6 +306,7 @@ mod tests {
             ("USER_ID", "USERS", "ID"),
             ("box_id", "boxes", "id"),
             ("order_category_id", "OrderCategories", "id"),
+            ("userId", "users", "_id"),
         ] {
             let (from, to) = (id("t", column, "int"), id(table, target, "BIGINT(20)"));
             assert!(suggests(&from, &to), "{column} {table}.{target}");
@@ -312,6 +322,16 @@ mod tests {
         ] {
             let (from, to) = (id("t", column, "int"), id(table, target, "int"));
             assert!(!suggests(&from, &to), "{column} {table}.{target}");
+        }
+        let author = |type_name| {
+            (
+                id("posts", "author", type_name),
+                id("authors", "_id", type_name),
+            )
+        };
+        for (type_name, expected) in [("objectId", true), ("int", false)] {
+            let (from, to) = author(type_name);
+            assert_eq!(suggests(&from, &to), expected);
         }
     }
 

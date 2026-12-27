@@ -701,6 +701,7 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
   switch (data.type) {
     case "open":
       find(".views").hidden = !data.canExplore;
+      where.language = data.language;
       if (data.language === "mongodb") {
         find(".language").textContent = "FIND";
         filter.placeholder = '{ status: "paid", amount: { $gt: 100 } }';

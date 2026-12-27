@@ -58,7 +58,13 @@ The filter is an object, as in `find`:
 { status: "paid", amount: { $gt: 100 }, at: { $gte: ISODate("2025-01-01") } }
 ```
 
-Click a header to sort. A field whose name has a dot or starts with `$` cannot be sorted. On a view or a time series without a sort, documents may be repeated or missed from one page to the next.
+The [funnels of the columns](Filters) write it for you, with values of the right type. Next to what you wrote, they give `{ $and: [yours, theirs] }`, so yours keeps its meaning. They come from the first 100 documents: a field that only shows up later has no funnel, but you can write its filter.
+
+- **Is NULL** finds the documents where the field is missing or `null`.
+- **Is**, in a column of lists, also finds one of their values: `red` finds `["red","blue"]`.
+- Days are in UTC, today included.
+
+Click a header to sort. A field whose name has a dot or starts with `$` can be neither sorted nor filtered by its column. On a view or a time series without a sort, documents may be repeated or missed from one page to the next.
 
 ## Queries
 
@@ -82,14 +88,37 @@ db.orders.aggregate([
 | Another collection or database | `db.getCollection("odd name")`, `db["odd name"]`, `db.getSiblingDB("other").orders` |
 | Values | `ObjectId`, `ISODate`, `new Date`, `NumberInt`, `NumberLong`, `NumberDecimal`, `Double`, `UUID`, `BinData`, `Timestamp`, `RegExp`, `/text/i`, `MinKey`, `MaxKey`, and extended JSON such as `{ "$oid": "…" }` |
 
+While you type, Rowdeo suggests collections, methods, fields, operators, stages and types of values. Fields come from the first 100 documents of the collection. After a stage that changes the documents, such as `$group`, it still suggests those of the collection.
+
+`F12` on the name of a collection opens the statements that make it again in the MongoDB shell: its options, its validation rules and its indexes, or the pipeline of a view.
+
 It is not JavaScript: there are no variables, functions, loops or calculations, and commands that write do not run. A date without a time zone is in UTC, and an integer too large for an int is a long, where the shell would round it beyond 2<sup>53</sup>.
+
+## Search
+
+[Searching](Search) for a value looks in every field of the first level of each document, even in fields that the tree does not show. No index can help, so each collection is read whole, for 10 seconds at most. On a large one, prefer a filter on a field that has an index.
+
+The server turns the values into text, and older versions cannot do it for all of them:
+
+| Values | MongoDB 7 | MongoDB 8 | MongoDB 9 |
+| --- | --- | --- | --- |
+| Objects and arrays | not searched | not searched | searched |
+| UUID and binary | not searched | searched | searched |
+| Regular expressions and timestamps | not searched | not searched | searched |
+
+The results count the columns that were left out, among those of the first 100 documents.
+
+## Relations
+
+MongoDB declares no links between collections, so [all of them are guesses](Follow-Relations#declared-or-guessed). `customerId` or `customer_id` may lead to the `_id` of `customer` or `customers`. A field of type `objectId` is enough without the `Id`: `author` may lead to `authors`.
+
+Rowdeo reads the names and types of the fields in 20 documents of each collection of the database, and no value. Views are left out, and so are links kept inside objects or arrays.
 
 ## What else works
 
 - [Export](Export-Rows) and [copy](Copy-Rows), except as SQL.
 - [Compare](Compare-Tables), without writing the differences, and [join or stack](Join-or-Stack), also with other databases.
 - [Charts](Charts), [pivot tables](Pivot-Tables) and [documents](Documents).
+- [History and library](History-and-Library). A query that looks like it holds a secret is left out, and so is one that Rowdeo cannot read.
 
-The [history](History-and-Library) says that a query ran, but does not keep its text yet: Rowdeo cannot tell there whether it holds a secret. For the same reason, it asks before it saves a query to the library.
-
-Not yet: editing, importing, Explore, Search, filters by column, relations and suggestions in the editor.
+Not yet: editing, importing, Explore, formatting and parameters.

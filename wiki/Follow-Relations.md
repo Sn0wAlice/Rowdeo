@@ -19,7 +19,7 @@ A key made of several columns is followed whole. Where one of them is `NULL`, th
 
 An arrow means that the link is a foreign key declared in the database.
 
-A question mark means that nothing declares it. Rowdeo guessed it from the names: `customer_id`, or `customerId`, may lead to the `id` or the `customer_id` of a table named `customer` or `customers`. It only guesses inside one schema, between columns of the same kind, and where no key is declared. A guess can be wrong, so it always goes through the list, which says so.
+A question mark means that nothing declares it. Rowdeo guessed it from the names: `customer_id`, or `customerId`, may lead to the `id`, the `_id` or the `customer_id` of a table named `customer` or `customers`. It only guesses inside one schema, between columns of the same kind, and where no key is declared. A guess can be wrong, so it always goes through the list, which says so.
 
 ## What each database allows
 
@@ -30,6 +30,7 @@ A question mark means that nothing declares it. Rowdeo guessed it from the names
 | SQLite, PocketBase, libSQL | declared and guessed |
 | SQL Server, DuckDB | declared and guessed |
 | TiDB, ClickHouse, QuestDB, RisingWave, data files | guessed only |
+| MongoDB, Percona Server for MongoDB | guessed only, [also from the type `objectId`](MongoDB#relations) |
 | SingleStore, Apache Doris, StarRocks | none yet |
 
 Links are read when the tab opens. If you add a foreign key, close the tab and open it again.

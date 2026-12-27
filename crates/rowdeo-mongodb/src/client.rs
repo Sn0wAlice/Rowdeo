@@ -65,6 +65,9 @@ pub enum Catalog<'a> {
     Databases,
     /// All of them, or one.
     Collections(Option<&'a str>),
+    /// How a collection was made.
+    Options(&'a str),
+    Indexes(&'a str),
 }
 
 /// A result that the server sends in several times.
@@ -225,6 +228,10 @@ impl Client {
                 "authorizedCollections": true,
                 "filter": name.map(|name| doc! { "name": { "$eq": name } }).unwrap_or_default(),
             },
+            Catalog::Options(name) => {
+                doc! { "listCollections": 1, "filter": { "name": { "$eq": name } } }
+            }
+            Catalog::Indexes(name) => doc! { "listIndexes": name },
         };
         let (mut cursor, mut all) = opened(self.ask(database, command).await?)?;
         while cursor.id != 0 {

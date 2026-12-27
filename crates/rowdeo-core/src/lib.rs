@@ -302,6 +302,20 @@ pub trait Driver: Send + Sync {
     /// A value in SQL text that the user copies: it means the same for a column of this type.
     /// An error when the grid does not show all of it.
     fn literal(&self, type_name: &str, value: &Cell) -> Result<String>;
+    /// The filter of a column that shows values of this type, where it is not SQL. Not for
+    /// `Test::Contains`, which `Session::search` answers.
+    fn condition(
+        &self,
+        _column: &str,
+        _type_name: &str,
+        _test: &filter::Test,
+    ) -> Option<Result<String>> {
+        None
+    }
+    /// What the history may keep of a script, where it is not SQL.
+    fn keep(&self, _script: &str) -> Option<keep::Kept> {
+        None
+    }
     /// What to draw for a value. `None` when the type holds no place, whatever the value.
     fn place(&self, _type_name: &str, _value: &str) -> Option<Result<Place>> {
         None

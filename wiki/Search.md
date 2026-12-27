@@ -40,7 +40,8 @@ The line above the results says how many tables were searched. When some could n
 Some columns are never read, and the line says how many:
 
 - binary values, and columns that are only true or false;
-- in ClickHouse, the tables of the `system` database, whose names are still searched.
+- in ClickHouse, the tables of the `system` database, whose names are still searched;
+- in MongoDB, [some types of values](MongoDB#search), depending on the version of the server.
 
 A few values can hide from a search:
 
