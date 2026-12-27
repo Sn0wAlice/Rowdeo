@@ -18,7 +18,7 @@ use futures_util::{
 };
 use rowdeo_core::{
     Batch, Canceller, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, ExploreQuery,
-    Session, TableQuery, Target, Transaction, Values, async_trait, filter, layout,
+    Session, TableQuery, Target, Transaction, Values, async_trait, filter, keep, layout,
     lex::{self, Control, Token},
     relations,
 };
@@ -321,6 +321,12 @@ struct ListenParams {
 }
 
 #[derive(Deserialize)]
+struct KeepParams {
+    product: String,
+    sql: String,
+}
+
+#[derive(Deserialize)]
 struct LayoutParams {
     /// Each database reads SQL its own way.
     product: String,
@@ -565,6 +571,7 @@ impl Server {
             "search" => rpc::params(params).and_then(|p| self.search(p)),
             "relations" => rpc::params(params).and_then(|p| self.relations(p)),
             "definition" => rpc::params(params).and_then(|p| self.definition(p)),
+            "remember" => rpc::params(params).and_then(|p| self.remember(&p)),
             "layout" => rpc::params(params).and_then(|p| self.layout(&p)),
             "filters" => rpc::params(params).and_then(|p| self.filters(p)),
             "filter" => rpc::params(params).and_then(|p| self.filter(p)),
@@ -944,6 +951,12 @@ impl Server {
     fn definition(&self, params: IntrospectParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
         let session = self.session(&params.session_id)?.session;
         Ok(async move { Ok(json!({ "sql": session.definition(&params.path).await? })) }.boxed())
+    }
+
+    /// What of a script the history may write on the disk.
+    fn remember(&self, params: &KeepParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let kept = keep::keep(&params.sql, self.driver(&params.product)?.as_ref());
+        Ok(async move { Ok(json!(kept)) }.boxed())
     }
 
     /// Needs no connection, and runs nothing.

@@ -10,6 +10,7 @@
 - **Content from the database is displayed as text.** It cannot become part of the page, and the pages load nothing from the internet.
 - **The results of [documents](Documents#the-last-results-stay) stay out of your project,** in the storage of the extension, and a document never runs a query by itself.
 - **[Saved filters](Filters#save-a-filter) stay on your computer,** in the storage of the extension. They are not in your settings or your project, and are deleted with their connection.
+- **The [history and the library](History-and-Library) stay on your computer,** in the storage of the extension: not in your project, your settings or Settings Sync. Deleting a connection deletes its history.
 - **Off in untrusted workspaces.** Rowdeo does not start until you trust the folder.
 - **No telemetry.** Rowdeo opens no connection other than those to your databases.
 
@@ -20,6 +21,7 @@
 - **A heavy query is still heavy.** A read-only query can load a production server like any other.
 - **Your `WHERE` is your own SQL.** The filter of a table tab runs as you typed it, with the rights of the connection.
 - **Encryption set to None hides nothing** from whoever is on the network.
+- **The history may hold a secret or personal data.** It keeps the text of your queries, not encrypted, but not the values of parameters. Rowdeo leaves out the statements that look like they hold a password or a key, but [misses some](History-and-Library#what-is-not-written). The gear of the **History** view turns it off, and the button next to it clears it.
 - **[Comparing](Compare-Tables#limits) or [joining](Join-or-Stack#limits) big tables writes temporary files.** They hold rows of the sources, in a folder that only your account can read. They are not encrypted, and go away with the page or the result. If Rowdeo is killed, the next comparison or join removes them.
 
 ## How it is built

@@ -2,10 +2,14 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, watch } from "node:fs";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { complete } from "../src/complete.ts";
+import { History, type Remembered } from "../src/history.ts";
 import type { Node } from "../src/messages.ts";
 import { Sidecar } from "../src/sidecar.ts";
 
@@ -138,4 +142,51 @@ test("a missing binary is reported, not thrown away", async () => {
   });
   await assert.rejects(sidecar.request("connect", {}), /could not start/);
   await sidecar.stop();
+});
+
+test("the history writes no secret, not even for a moment", async (t) => {
+  const logs: string[] = [];
+  const sidecar = new Sidecar({ path, log: (text) => logs.push(text), onCrash: () => undefined });
+  const folder = await mkdtemp(join(tmpdir(), "rowdeo-"));
+  t.after(() => rm(folder, { recursive: true }));
+  const history = new History(folder);
+  const scripts = {
+    postgres: [
+      "SELECT 1 AS kept;\nCREATE USER a PASSWORD 'hunter2';\nSELECT 2 -- pwd hunter2",
+      "SELECT 'postgres://ada:hunter2@host/db'",
+      "hunter2",
+    ],
+    clickhouse: [
+      "SELECT * FROM s3('https://a/b', 'key', 'hunter2')",
+      "CREATE TABLE a (b Int8) ENGINE = S3Queue('https://a/b', 'key', 'hunter2')",
+    ],
+    sqlserver: ["SELECT 1 CREATE LOGIN a WITH PASSWORD = 'hunter2'"],
+    mysql: ["CREATE TABLE a (b int) ENGINE=FEDERATED CONNECTION='mysql://ada:hunter2@host/db'"],
+    duckdb: ["FROM 'https://a/b.parquet?X-Amz-Signature=hunter2'"],
+  };
+  // Every file, half written ones included, as it is written.
+  const seen: string[] = [];
+  const watcher = watch(folder, (_, file) => {
+    try {
+      seen.push(readFileSync(join(folder, file ?? ""), "utf8"));
+    } catch {
+      // It has its final name already.
+    }
+  });
+  let at = 0;
+  for (const [product, all] of Object.entries(scripts)) {
+    for (const sql of all) {
+      const kept = await sidecar.request<Remembered>("remember", { product, sql });
+      assert.equal(kept.whole, false, sql);
+      const result = { ms: 1, end: "done" as const, rows: 0, affected: null };
+      await history.add({ connection: "a", at: at++, ...kept, ...result });
+    }
+  }
+  const files = await readdir(folder);
+  assert.equal(files.length, at);
+  const written = files.map((file) => readFileSync(join(folder, file), "utf8"));
+  watcher.close();
+  await sidecar.stop();
+  assert.doesNotMatch([...written, ...seen, ...logs].join("\n"), /hunter2/);
+  assert.match(written.join("\n"), /SELECT 1 AS kept;\\n-- CREATE USER: not kept/);
 });
