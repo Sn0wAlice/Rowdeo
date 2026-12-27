@@ -17,6 +17,7 @@ export interface Product {
     explore: boolean;
     search: boolean;
     import: boolean;
+    listen: boolean;
     /** What a new table goes into, or null when Rowdeo cannot make one. */
     newTable: "connection" | "database" | "schema" | null;
   };
@@ -606,3 +607,21 @@ export type FromDocument =
   | { type: "cancel"; keys: string[] }
   | OpenLink
   | { type: "clear" };
+
+export type ToLive =
+  | { type: "open"; connection: string; database: string }
+  /** The server confirmed it: from here on, no message is lost in silence. */
+  | { type: "listening" }
+  /** `columns` comes with the first messages of each listening. */
+  | { type: "heard"; columns: Column[] | null; rows: (string | null)[][] }
+  | { type: "ended"; message: string }
+  | { type: GridCommand };
+
+export type FromLive =
+  | { type: "ready" }
+  | { type: "listen"; channels: string[] }
+  | { type: "stop" }
+  | { type: "focus"; focused: boolean }
+  | { type: "openLink"; url: string }
+  | { type: "export"; columns: Column[]; rows: (string | null)[][] }
+  | CopyRequest;

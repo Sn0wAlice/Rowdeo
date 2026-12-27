@@ -999,3 +999,41 @@ pub async fn check_relations(
     }
     drop(&mut execution).await;
 }
+
+/// `notify` writes the statement that sends a text to a channel. Both go in quotes as they are.
+pub async fn check_listen(
+    session: &dyn Session,
+    path: &[String],
+    notify: impl Fn(&str, &str) -> String,
+) {
+    let mut sender = session.open().await.unwrap();
+    let channels = ["Rowdeo \"é\"; --", "rowdeo_other"].map(String::from);
+    let mut listening = session.listen(path, &channels).await.unwrap();
+    let columns = listening.start("").await.unwrap();
+    assert_eq!(columns[0].name, "number");
+    assert_eq!(columns[1].name, "channel");
+    // The case matters, and only what is asked for comes.
+    let sent = [
+        (&*channels[0], r#"{"id": 9007199254740993}"#),
+        ("rowdeo \"é\"; --", "not this one"),
+        (&*channels[1], ""),
+        (&*channels[0], "é🦀 <b>"),
+    ];
+    for (channel, text) in sent {
+        run(&mut sender, &notify(channel, text)).await.unwrap();
+    }
+    let mut rows = vec![];
+    while rows.len() < 3 {
+        let batch = timeout(Duration::from_secs(10), listening.next_batch(2)).await;
+        let batch = batch.expect("no message came").unwrap();
+        assert!(!batch.done && batch.rows.len() <= 2);
+        rows.extend(batch.rows);
+    }
+    let sent = [sent[0], sent[2], sent[3]];
+    for (index, (row, (channel, text))) in rows.iter().zip(sent).enumerate() {
+        let expected = [&(index + 1).to_string(), channel, text];
+        assert_eq!(row[..3], expected.map(|cell| Some(cell.to_owned())));
+    }
+    let more = timeout(Duration::from_millis(300), listening.next_batch(2)).await;
+    assert!(more.is_err(), "nothing else was sent");
+}

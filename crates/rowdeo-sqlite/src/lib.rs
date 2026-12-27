@@ -31,6 +31,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     explore: true,
     search: true,
     import: true,
+    listen: false,
     new_table: Some(Container::Connection),
 };
 

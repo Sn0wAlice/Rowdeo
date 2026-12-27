@@ -5,6 +5,7 @@ mod execution;
 mod explore;
 mod import;
 mod introspect;
+mod listen;
 mod products;
 mod questdb;
 mod script;
@@ -317,6 +318,14 @@ impl Session for PostgresSession {
         edit::apply(connection, &qualified(schema, relation), &key, changes).await
     }
 
+    async fn listen(&self, path: &[String], channels: &[String]) -> Result<Box<dyn Execution>> {
+        let [database] = path else {
+            return Err(Error::Unsupported("this is not a database".into()));
+        };
+        let opened = listen::PostgresListening::open(&self.connector, database, channels).await?;
+        Ok(Box::new(opened))
+    }
+
     fn column_type(&self, shape: Shape) -> String {
         import::column_type(shape)
     }
@@ -361,6 +370,8 @@ struct Connector {
     tls: Option<MakeRustlsConnect>,
     read_only: bool,
     flavor: Flavor,
+    /// Where the messages of `LISTEN` go.
+    inbox: Option<Arc<listen::Inbox>>,
 }
 
 impl Connector {
@@ -390,6 +401,7 @@ impl Connector {
             tls,
             read_only: options.read_only,
             flavor,
+            inbox: None,
         })
     }
 
@@ -405,7 +417,7 @@ impl Connector {
                     let (client, io) = config.connect(tls.clone()).await?;
                     Connection {
                         client,
-                        io: tokio::spawn(async { drop(io.await) }),
+                        io: listen::drive(io, self.inbox.clone()),
                         kill: None,
                     }
                 }
@@ -413,7 +425,7 @@ impl Connector {
                     let (client, io) = config.connect(NoTls).await?;
                     Connection {
                         client,
-                        io: tokio::spawn(async { drop(io.await) }),
+                        io: listen::drive(io, self.inbox.clone()),
                         kill: None,
                     }
                 }

@@ -7,7 +7,7 @@ use rowdeo_core::{
     READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls, explore::Scope,
 };
 use rowdeo_postgres::PostgresDriver;
-use rowdeo_testkit::{check_filters, part, read_exploration, run_with};
+use rowdeo_testkit::{check_filters, check_listen, part, read_exploration, run_with};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -1023,4 +1023,70 @@ async fn reads_places() {
         "POLYGON ((0 0, 2 0, 2 1, 0 1, 0 0))",
     ];
     rowdeo_testkit::check_places(&PostgresDriver, session.as_ref(), sql, &texts).await;
+}
+
+#[tokio::test]
+async fn listens_to_channels() {
+    let path = ["rowdeo".to_owned()];
+    // Messages can be sent from a read-only connection too: they write nothing.
+    for read_only in [true, false] {
+        let session = connect(read_only).await;
+        let notify = |channel: &str, text: &str| format!("SELECT pg_notify('{channel}', '{text}')");
+        check_listen(session.as_ref(), &path, notify).await;
+    }
+    let session = connect(false).await;
+    let refused = session.listen(&path, &["é".repeat(32)]).await.err();
+    let refused = refused.unwrap().to_string();
+    assert!(refused.contains("63 bytes"), "{refused}");
+    assert!(session.listen(&path, &[]).await.is_err());
+}
+
+#[tokio::test]
+async fn a_slow_listener_loses_the_oldest_messages_only() {
+    let session = connect(true).await;
+    let channels = ["rowdeo_flood".to_owned()];
+    let mut listening = session.listen(&["rowdeo".into()], &channels).await.unwrap();
+    // The texts differ: the server sends equal ones of a transaction once.
+    let flood = "SELECT count(pg_notify('rowdeo_flood', i::text)) FROM generate_series(1, 5010) i";
+    assert_eq!(value(&session, flood).await.unwrap(), "5010");
+    sleep(Duration::from_secs(2)).await;
+    let mut rows = vec![];
+    while rows.len() < 5000 {
+        let batch = timeout(Duration::from_secs(10), listening.next_batch(1000)).await;
+        rows.extend(batch.unwrap().unwrap().rows);
+    }
+    assert_eq!(rows.len(), 5000);
+    assert_eq!(rows[0][0].as_deref(), Some("11"));
+    assert_eq!(rows[4999][2].as_deref(), Some("5010"));
+}
+
+#[tokio::test]
+async fn listening_ends_on_both_sides() {
+    let session = connect(true).await;
+    // Alone in this database, so that the test finds its connection.
+    let (path, channels) = (["postgres".to_owned()], ["rowdeo_ends".to_owned()]);
+    let listeners = "FROM pg_stat_activity WHERE datname = 'postgres' AND query = 'SELECT pg_listening_channels()'";
+    let count = format!("SELECT count(*) {listeners}");
+
+    let mut listening = session.listen(&path, &channels).await.unwrap();
+    assert_eq!(value(&session, &count).await.unwrap(), "1");
+    value(
+        &session,
+        &format!("SELECT pg_terminate_backend(pid) {listeners}"),
+    )
+    .await;
+    // The reason is the one of the server.
+    let ended = timeout(Duration::from_secs(10), listening.next_batch(10)).await;
+    assert_eq!(code(ended.unwrap().unwrap_err()), "57P01");
+
+    drop(session.listen(&path, &channels).await.unwrap());
+    let mut left = String::new();
+    for _ in 0..50 {
+        left = value(&session, &count).await.unwrap();
+        if left == "0" {
+            break;
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(left, "0");
 }

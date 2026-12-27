@@ -60,6 +60,7 @@ const PRODUCTS: &[Product] = &[Product {
         explore: true,
         search: true,
         import: false,
+        listen: false,
         new_table: None,
     },
 }];

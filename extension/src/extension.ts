@@ -12,6 +12,7 @@ import { Imports } from "./import.ts";
 import { driverIcon, writableBadge } from "./icons.ts";
 import type { Source } from "./launch.ts";
 import type { Connection } from "./messages.ts";
+import { openLive } from "./live.ts";
 import { ResultsView } from "./results.ts";
 import { ByTable } from "./byTable.ts";
 import { SavedFilters } from "./filters.ts";
@@ -331,6 +332,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     command("explore", (element?: Element) => {
       if (element?.type === "node") {
         tables.show(element.connection, element.path, ICONS[element.node.kind], "explore");
+      }
+      return undefined;
+    }),
+    command("listen", (element?: Element) => {
+      if (element?.type === "node") {
+        openLive({ extensionUri, sidecar: started, connections }, element.connection, element.path);
       }
       return undefined;
     }),

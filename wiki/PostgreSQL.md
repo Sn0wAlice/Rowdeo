@@ -34,6 +34,10 @@ Queries run on the database of the connection. For another database, make anothe
 
 All the changes are saved in one transaction, or none. Before it changes a row, Rowdeo locks it and checks that every column still has the value you loaded. A lock held by someone else is waited for 10 seconds at most.
 
+## Live messages
+
+Right-click a database to [listen to its channels](Live-Messages): what `NOTIFY` sends comes in a tab.
+
 ## Known limits
 
 - `COPY ... FROM STDIN` and `COPY ... TO STDOUT` do not work.

@@ -15,7 +15,7 @@ use rowdeo_core::{
 };
 use rowdeo_postgres::PostgresDriver;
 use rowdeo_testkit::{
-    Parts, Sample, check, check_filters, filter_types, part, read_exploration, run,
+    Parts, Sample, check, check_filters, check_listen, filter_types, part, read_exploration, run,
 };
 
 fn config(port: u16, user: &str, database: &str) -> ConnectConfig {
@@ -272,6 +272,8 @@ async fn timescaledb() {
     let config = config(55401, "rowdeo", "rowdeo");
     contract("timescaledb", &config, SLEEP).await;
     let session = connect("timescaledb", config.clone()).await;
+    let notify = |channel: &str, text: &str| format!("SELECT pg_notify('{channel}', '{text}')");
+    check_listen(session.as_ref(), &path(&["rowdeo"]), notify).await;
     reads(&session, VALUES).await;
     reads(&session, POSTGRES_VALUES).await;
     explores(&session, "rowdeo", &["public"]).await;

@@ -21,6 +21,7 @@
 - [Export rows](Export-Rows)
 - [Import rows](Import-Rows)
 - [Compare tables](Compare-Tables)
+- [Live messages](Live-Messages)
 - [Shortcuts and settings](Shortcuts-and-Settings)
 
 **Databases**
