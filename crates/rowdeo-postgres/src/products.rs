@@ -219,6 +219,8 @@ pub struct Flavor {
     /// SQL of the start of a day counted from today: see `Filters::day`. `None` when the filters of
     /// the columns were not checked on this server yet, and there are none.
     pub day: Option<fn(i32) -> String>,
+    /// Takes values for a query, through a cursor too. False where it was not checked yet.
+    pub parameters: bool,
     /// Has `corr`.
     pub correlates: bool,
     /// Reads the names of the columns whose order costs nothing, for Explore to read the first
@@ -389,6 +391,7 @@ const POSTGRES: Flavor = Flavor {
     },
     day: Some(|days| shifted("CURRENT_DATE", days)),
     correlates: true,
+    parameters: true,
     types: Some(|_| {
         "SELECT a.attname::text, COALESCE(b.typname, t.typname)::text, t.typcategory::text
         FROM pg_catalog.pg_attribute a
@@ -422,6 +425,7 @@ const TIMESCALEDB: Flavor = Flavor {
                 WHERE is_compressed AND hypertable_schema = %L AND hypertable_name = %L LIMIT 1',
                 $1::text, $2::text), true, false, '')::text NOT LIKE '%<row%' END"
     )),
+    parameters: false,
     ..POSTGRES
 };
 
@@ -445,6 +449,7 @@ const COCKROACHDB: Flavor = Flavor {
     size: None,
     whole_rows: 200_000,
     first: Some(PRIMARY_KEY),
+    parameters: false,
     ..POSTGRES
 };
 
@@ -460,6 +465,7 @@ const YUGABYTEDB: Flavor = Flavor {
     // No TABLESAMPLE, and a key is sorted by its hash: the first rows are any rows.
     size: None,
     whole_rows: 200_000,
+    parameters: false,
     ..POSTGRES
 };
 
@@ -481,6 +487,7 @@ const GREENPLUM: Flavor = Flavor {
             AND d.policytype <> 'r'",
     ),
     day: None,
+    parameters: false,
     ..POSTGRES
 };
 
@@ -510,6 +517,7 @@ const RISINGWAVE: Flavor = Flavor {
     foreign_keys: None,
     correlates: false,
     types: None,
+    parameters: false,
     ..POSTGRES
 };
 
@@ -543,6 +551,7 @@ const QUESTDB: Flavor = Flavor {
     identifiers: "SELECT table_name, column_name, data_type FROM information_schema.columns
         WHERE table_schema = $1 AND $2 <> '' AND lower(column_name) LIKE '%id'
         ORDER BY table_name, ordinal_position",
+    parameters: false,
     ..POSTGRES
 };
 
@@ -595,6 +604,7 @@ const H2: Flavor = Flavor {
                 WHERE table_schema = $1 AND table_type = 'BASE TABLE'))
         ORDER BY table_name, ordinal_position",
     types: None,
+    parameters: false,
     ..POSTGRES
 };
 

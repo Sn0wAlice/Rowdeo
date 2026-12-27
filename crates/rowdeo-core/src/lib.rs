@@ -4,6 +4,7 @@ mod edit;
 pub mod explore;
 pub mod filter;
 pub mod import;
+pub mod lex;
 mod place;
 mod product;
 pub mod relations;
@@ -20,13 +21,14 @@ pub use edit::{Applied, Change, Editing, Values, value_of};
 pub use explore::{Exploration, ExploreQuery};
 pub use filter::Filters;
 pub use import::{Container, Import, ImportPlan, ImportTable, Shape};
+pub use lex::Dialect;
 pub use place::Place;
 pub use product::{Address, Capabilities, Product};
 pub use relations::Relation;
 pub use script::{Kind, Target};
 pub use search::Search;
 use serde::{Deserialize, Serialize};
-pub use split::{Dialect, split_statements};
+pub use split::split_statements;
 pub use table::{ALL_ROWS, Sort, TableQuery, size_text};
 pub use tls::tls_config;
 
@@ -44,12 +46,32 @@ pub enum Error {
         /// Native error code: SQLSTATE for PostgreSQL, number for ClickHouse.
         code: Option<String>,
         message: String,
+        /// Of the statement, from 1, when the server says where the mistake is.
+        line: Option<usize>,
     },
     /// The driver cannot do this, e.g. read a column type.
     #[error("{0}")]
     Unsupported(String),
     #[error("query cancelled")]
     Cancelled,
+}
+
+impl Error {
+    /// The same, with where it is in the statement. Only the server can tell.
+    #[must_use]
+    pub fn on_line(mut self, found: Option<usize>) -> Self {
+        if let Self::Server { line, .. } = &mut self {
+            *line = found;
+        }
+        self
+    }
+}
+
+/// The number that comes right after `label` in the message of a server.
+pub fn number_after(message: &str, label: &str) -> Option<usize> {
+    let after = &message[message.rfind(label)? + label.len()..];
+    let end = after.find(|c: char| !c.is_ascii_digit());
+    after[..end.unwrap_or(after.len())].parse().ok()
 }
 
 /// Comes before the server's own words when it refuses a statement in read-only mode.
@@ -202,6 +224,10 @@ pub trait Driver: Send + Sync {
     fn products(&self) -> &'static [Product];
     /// Cuts what the user runs into statements, usually with `split_statements`.
     fn split<'a>(&self, text: &'a str) -> Vec<&'a str>;
+    /// How it reads SQL, for all that only helps to write it.
+    fn dialect(&self) -> Dialect {
+        Dialect::default()
+    }
     fn syntax(&self) -> Syntax {
         Syntax::default()
     }
@@ -239,6 +265,11 @@ pub trait Session: Send + Sync {
     }
     /// Children of the node at `path` (names from the root); each driver has its own levels.
     async fn introspect(&self, path: &[String]) -> Result<Vec<Node>>;
+    /// Names of the values that the user must give for a statement. None when the database cannot
+    /// bind them.
+    fn parameters(&self, _statement: &str) -> Vec<String> {
+        vec![]
+    }
     /// Opens a dedicated server connection to run statements on.
     async fn open(&self) -> Result<Box<dyn Execution>>;
     /// Opens a connection where the table is, with the statement that reads it.
@@ -298,6 +329,12 @@ pub trait Execution: Send {
     fn canceller(&self) -> Arc<dyn Canceller>;
     /// Starts a single statement. The previous one must be done.
     async fn start(&mut self, statement: &str) -> Result<Vec<Column>>;
+    /// The same with the values of `Session::parameters`, which are never written in the SQL.
+    async fn start_with(&mut self, _statement: &str, _values: &Values) -> Result<Vec<Column>> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot give values to a query of this database".into(),
+        ))
+    }
     /// Reads the next rows from the server, and no more than needed to fill a batch.
     async fn next_batch(&mut self, max_rows: usize) -> Result<Batch>;
 }

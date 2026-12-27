@@ -13,10 +13,10 @@ mod value;
 use std::{sync::Arc, time::Duration};
 
 use rowdeo_core::{
-    ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Container, Driver,
-    Editing, Error, Execution, Exploration, ExploreQuery, Filters, Import, ImportPlan, ImportTable,
-    Kind, Node, Product, Relation, Result, Search, Session, Shape, TableQuery, Target, async_trait,
-    import::hexadecimal, search::Holds,
+    ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Container, Dialect,
+    Driver, Editing, Error, Execution, Exploration, ExploreQuery, Filters, Import, ImportPlan,
+    ImportTable, Kind, Node, Product, Relation, Result, Search, Session, Shape, TableQuery, Target,
+    async_trait, import::hexadecimal, lex::parameter_names, search::Holds,
 };
 use rusqlite::types::Value;
 use tokio::time::timeout;
@@ -86,6 +86,10 @@ impl Driver for SqliteDriver {
 
     fn split<'a>(&self, text: &'a str) -> Vec<&'a str> {
         split::split(text)
+    }
+
+    fn dialect(&self) -> Dialect {
+        split::DIALECT
     }
 
     fn kind(&self, type_name: &str) -> Kind {
@@ -185,6 +189,10 @@ impl Session for SqliteSession {
             [relation] => introspect::columns(&mut *connection, relation).await,
             _ => Ok(vec![]),
         }
+    }
+
+    fn parameters(&self, statement: &str) -> Vec<String> {
+        parameter_names(statement, split::DIALECT)
     }
 
     async fn open(&self) -> Result<Box<dyn Execution>> {

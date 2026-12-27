@@ -17,7 +17,8 @@ use hyper::{
 };
 use hyper_util::rt::TokioIo;
 use rowdeo_core::{
-    Batch, Canceller, Column, ConnectConfig, Error, Execution, Result, Tls, async_trait, tls_config,
+    Batch, Canceller, Column, ConnectConfig, Error, Execution, Result, Tls, Values, async_trait,
+    tls_config,
 };
 use rusqlite::types::Value;
 use rustls::pki_types::ServerName;
@@ -229,7 +230,11 @@ enum ServerValue {
 
 impl From<ServerError> for Error {
     fn from(ServerError { message, code }: ServerError) -> Self {
-        Self::Server { code, message }
+        Self::Server {
+            code,
+            message,
+            line: None,
+        }
     }
 }
 
@@ -412,6 +417,7 @@ async fn refusal(status: StatusCode, body: Incoming) -> Error {
     Error::Server {
         code: Some(status.as_u16().to_string()),
         message,
+        line: None,
     }
 }
 
@@ -423,6 +429,11 @@ impl Execution for ServerConnection {
 
     async fn start(&mut self, statement: &str) -> Result<Vec<Column>> {
         self.run(statement, vec![]).await
+    }
+
+    async fn start_with(&mut self, statement: &str, values: &Values) -> Result<Vec<Column>> {
+        let (sql, values) = value::bound(statement, values)?;
+        self.run(&sql, values).await
     }
 
     async fn next_batch(&mut self, max_rows: usize) -> Result<Batch> {

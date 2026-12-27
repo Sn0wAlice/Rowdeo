@@ -16,7 +16,8 @@ use rowdeo_core::{
     ALL_ROWS, Applied, Cell, Change, ConnectConfig, Dialect, Driver, Editing, Error, Execution,
     Exploration, ExploreQuery, Filters, Import, ImportPlan, ImportTable, Kind, Node, Place,
     Product, READ_ONLY_REFUSAL, Relation, Result, Search, Session, Shape, Syntax, TableQuery,
-    Target, Tls, async_trait, explore::Scope, import::hexadecimal, split_statements, tls_config,
+    Target, Tls, async_trait, explore::Scope, import::hexadecimal, lex::parameter_names,
+    split_statements, tls_config,
 };
 use tokio::{sync::Mutex, task::JoinHandle, time::timeout};
 use tokio_postgres::{CancelToken, Client, Config, NoTls, SimpleQueryMessage, config::SslMode};
@@ -29,8 +30,11 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const DIALECT: Dialect = Dialect {
     backslash_escapes: false,
     backtick_quotes: false,
+    bracket_quotes: false,
+    dollar_quotes: true,
     nested_comments: true,
     hash_comments: false,
+    spaced_dashes: false,
 };
 
 pub struct PostgresDriver;
@@ -43,6 +47,10 @@ impl Driver for PostgresDriver {
 
     fn split<'a>(&self, text: &'a str) -> Vec<&'a str> {
         split_statements(text, DIALECT)
+    }
+
+    fn dialect(&self) -> Dialect {
+        DIALECT
     }
 
     fn syntax(&self) -> Syntax {
@@ -187,6 +195,13 @@ impl Session for PostgresSession {
                     _ => Ok(vec![]),
                 }
             }
+        }
+    }
+
+    fn parameters(&self, statement: &str) -> Vec<String> {
+        match self.connector.flavor.parameters {
+            true => parameter_names(statement, DIALECT),
+            false => vec![],
         }
     }
 
@@ -481,6 +496,7 @@ fn error(error: tokio_postgres::Error) -> Error {
         return Error::Server {
             code: Some(db.code().code().to_owned()),
             message,
+            line: None,
         };
     }
     let mut message = error.to_string();

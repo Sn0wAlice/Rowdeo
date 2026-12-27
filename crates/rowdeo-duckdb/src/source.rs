@@ -9,7 +9,7 @@ use std::{
 };
 
 use duckdb::{AccessMode, Config, Connection};
-use rowdeo_core::{Error, READ_ONLY_REFUSAL, Result};
+use rowdeo_core::{Error, READ_ONLY_REFUSAL, Result, number_after};
 
 use crate::{
     connection::Control,
@@ -315,6 +315,7 @@ impl Source {
         }
         Error::Server {
             code: None,
+            line: number_after(&message, "\nLINE "),
             message,
         }
     }

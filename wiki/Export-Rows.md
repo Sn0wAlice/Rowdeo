@@ -9,7 +9,7 @@ Rowdeo writes rows to a file as they come from the server. The export of a milli
 | A whole table or view | Right click it in the tree, then **Export…** |
 | The rows of a table tab | **Export…** at the bottom of the tab. All the rows that match the filter are written, loaded or not, in the order you sorted them. The search box does not count. |
 | The results of a query | **Export…** above the results. It writes the loaded rows and does not run the query again. |
-| A query, straight to a file | **Rowdeo: Export Query to File…**, in the command palette or in the menu next to the run button. The file, or the selection, runs and its rows never go through the grid. |
+| A query, straight to a file | **Rowdeo: Export Query to File…**, in the command palette or in the menu next to the run button. The file, or the selection, runs and its rows never go through the grid. It asks the same questions as a run: [parameters](Run-Queries#parameters) and a [forgotten `WHERE`](Run-Queries#a-forgotten-where). |
 
 Then choose a format and a file. VS Code asks before it replaces one.
 

@@ -4,6 +4,7 @@ import type { Connections } from "./connections.ts";
 import { copyAs, rowPlaces, rowsJson, setFocus } from "./copy.ts";
 import { exportHeld } from "./export.ts";
 import { errorMessage, showError } from "./form.ts";
+import { prepare, type Source } from "./launch.ts";
 import type { Batch, Connection, FromResults, ToResults } from "./messages.ts";
 import { SidecarError, type Sidecar } from "./sidecar.ts";
 import { webviewHtml, webviewRoot } from "./webview.ts";
@@ -15,6 +16,9 @@ interface Run {
   queryId: string;
   /** The sidecar knows the query: there is something to cancel. */
   sent: boolean;
+  source: Source;
+  /** Closes the question on screen. */
+  stop: AbortController;
 }
 
 /** The results view of the bottom panel: one run at a time. */
@@ -30,6 +34,8 @@ export class ResultsView implements vscode.WebviewViewProvider {
   #view: vscode.WebviewView | undefined;
   #ready = Promise.withResolvers<undefined>();
   #run: Run | undefined;
+  /** Of the results on screen. */
+  #source: Source | undefined;
   /** Who waits for the rows of an export. */
   #taken: ((rows: string | null | undefined) => void) | undefined;
   /** Id of the `Product` that the rows on screen come from. */
@@ -50,6 +56,8 @@ export class ResultsView implements vscode.WebviewViewProvider {
         this.#ready.resolve(undefined);
       } else if (message.type === "fetch") {
         await this.#fetch();
+      } else if (message.type === "goTo") {
+        await this.#goTo(message.line).catch(showError);
       } else if (message.type === "newQuery") {
         await vscode.commands.executeCommand("rowdeo.newQuery");
       } else if (message.type === "focus") {
@@ -91,16 +99,17 @@ export class ResultsView implements vscode.WebviewViewProvider {
     view.webview.html = webviewHtml(view.webview, root, "grid");
   }
 
-  async run(connection: Connection, sql: string): Promise<void> {
+  async run(connection: Connection, source: Source): Promise<void> {
     if (this.#run) {
-      const stop = "Cancel It and Run";
+      const replace = "Cancel It and Run";
       const question = "Rowdeo is still running a query.";
-      if ((await vscode.window.showWarningMessage(question, stop)) !== stop) {
+      if ((await vscode.window.showWarningMessage(question, replace)) !== replace) {
         return;
       }
       await this.cancel();
     }
-    const run: Run = { queryId: randomUUID(), sent: false };
+    const stop = new AbortController();
+    const run: Run = { queryId: randomUUID(), sent: false, source, stop };
     this.#run = run;
     if (this.#view) {
       this.#view.show(true);
@@ -109,6 +118,7 @@ export class ResultsView implements vscode.WebviewViewProvider {
     }
     await this.#ready.promise;
     this.#product = connection.driver;
+    this.#source = source;
     this.#post({
       type: "start",
       connection: connection.name,
@@ -116,12 +126,24 @@ export class ResultsView implements vscode.WebviewViewProvider {
       maxRows: vscode.workspace.getConfiguration("rowdeo").get("results.maxRows", 1_000_000),
     });
     try {
-      const sessionId = await this.#connections.session(connection.id);
+      const [sidecar, connections] = [this.#sidecar, this.#connections];
+      const launch = await prepare(sidecar, connections, connection, source, stop.signal);
       if (this.#run !== run) {
         return;
       }
+      if (!launch) {
+        await this.cancel();
+        return;
+      }
+      const sessionId = await connections.session(connection.id);
+      if (this.#run !== run) {
+        return;
+      }
+      this.#post({ type: "script", statements: launch.statements });
+      const { parameters } = launch;
+      const query = { sessionId, queryId: run.queryId, sql: source.sql, parameters };
       run.sent = true;
-      await this.#sidecar.request("query", { sessionId, queryId: run.queryId, sql });
+      await sidecar.request("query", query);
       if (this.#run === run) {
         // From here the webview asks for each batch, when it has room for it.
         this.#post({ type: "opened" });
@@ -137,6 +159,7 @@ export class ResultsView implements vscode.WebviewViewProvider {
       return;
     }
     this.#run = undefined;
+    run.stop.abort();
     this.#post({ type: "cancelled" });
     if (run.sent) {
       try {
@@ -179,7 +202,25 @@ export class ResultsView implements vscode.WebviewViewProvider {
     this.#run = undefined;
     // The connection was closed or edited meanwhile.
     const cancelled = error instanceof SidecarError && error.kind === "cancelled";
-    this.#post(cancelled ? { type: "cancelled" } : { type: "error", message: errorMessage(error) });
+    const line = error instanceof SidecarError ? error.line : undefined;
+    this.#post(
+      cancelled
+        ? { type: "cancelled" }
+        : {
+            type: "error",
+            message: errorMessage(error),
+            line: line === undefined ? null : line + run.source.linesBefore,
+          },
+    );
+  }
+
+  /** The text may have changed since it ran: VS Code keeps to the lines that exist. */
+  async #goTo(line: number): Promise<void> {
+    if (this.#source) {
+      const start = new vscode.Position(line - 1, 0);
+      const selection = new vscode.Range(start, start);
+      await vscode.window.showTextDocument(this.#source.uri, { selection });
+    }
   }
 
   #post(message: ToResults): void {

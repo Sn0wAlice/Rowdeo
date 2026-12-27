@@ -8,7 +8,7 @@ use aws_lc_rs::{
     digest::{self, SHA1_FOR_LEGACY_USE_ONLY, SHA256},
     rsa::{OAEP_SHA1_MGF1SHA1, OaepPublicEncryptingKey, PublicEncryptingKey},
 };
-use rowdeo_core::{Cell, ConnectConfig, Error, Result};
+use rowdeo_core::{Cell, ConnectConfig, Error, Result, number_after};
 use rustls::pki_types::{ServerName, SubjectPublicKeyInfoDer, pem::PemObject};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
@@ -562,9 +562,14 @@ fn server_error(packet: &[u8]) -> Error {
         [b'#', _, _, _, _, _, message @ ..] => message,
         message => message,
     };
+    let message = String::from_utf8_lossy(message).into_owned();
     Error::Server {
         code: Some(code.to_string()),
-        message: String::from_utf8_lossy(message).into_owned(),
+        // Only for a mistake in the syntax.
+        line: number_after(&message, " at line ")
+            // TiDB.
+            .or_else(|| number_after(&message, " to use line ")),
+        message,
     }
 }
 

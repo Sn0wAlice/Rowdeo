@@ -20,7 +20,8 @@ use rowdeo_core::{
     Address, Applied, Capabilities, Cell, Change, ConnectConfig, Container, Dialect, Driver,
     Editing, Error, Execution, Exploration, ExploreQuery, Filters, Import, ImportPlan, ImportTable,
     Kind, Node, Place, Product, READ_ONLY_REFUSAL, Relation, Result, Search, Session, Shape,
-    Syntax, TableQuery, Target, Tls, async_trait, search::Holds, split_statements, tls_config,
+    Syntax, TableQuery, Target, Tls, async_trait, number_after, search::Holds, split_statements,
+    tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{net::TcpStream, sync::Mutex, time::timeout};
@@ -65,8 +66,11 @@ const PRODUCTS: &[Product] = &[Product {
 const DIALECT: Dialect = Dialect {
     backslash_escapes: true,
     backtick_quotes: true,
+    bracket_quotes: false,
+    dollar_quotes: true,
     nested_comments: true,
     hash_comments: true,
+    spaced_dashes: false,
 };
 
 pub struct ClickHouseDriver;
@@ -79,6 +83,10 @@ impl Driver for ClickHouseDriver {
 
     fn split<'a>(&self, text: &'a str) -> Vec<&'a str> {
         split_statements(text, DIALECT)
+    }
+
+    fn dialect(&self) -> Dialect {
+        DIALECT
     }
 
     fn syntax(&self) -> Syntax {
@@ -169,6 +177,10 @@ impl Session for ClickHouseSession {
             [database, table] => introspect::columns(&connection.client, database, table).await,
             _ => Ok(vec![]),
         }
+    }
+
+    fn parameters(&self, statement: &str) -> Vec<String> {
+        execution::parameters(statement)
     }
 
     async fn open(&self) -> Result<Box<dyn Execution>> {
@@ -387,6 +399,7 @@ fn error(error: NativeclickError) -> Error {
             let message = message.strip_prefix("DB::Exception: ").unwrap_or(&message);
             Error::Server {
                 code: Some(code.to_string()),
+                line: number_after(message, "(line "),
                 message: if code == READONLY {
                     format!("{READ_ONLY_REFUSAL}\n{message}")
                 } else {

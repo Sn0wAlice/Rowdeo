@@ -18,6 +18,16 @@ Databases show the space they take on this server, and tables their engine, rows
 
 A table without `ORDER BY` has no order of its own. As its rows load page by page, some may then be repeated or missed: sort by a column, or run a query instead.
 
+## Parameters
+
+[Parameters](Run-Queries#parameters) are written the way of ClickHouse, with a type: `{name:Type}`. Rowdeo asks for their values when the query runs.
+
+```sql
+SELECT * FROM events WHERE user_id = {user:UInt64} AND day IN {days:Array(Date)}
+```
+
+Lists are written `[1, 2]`, with quotes around texts and dates. `NULL` needs a type that allows it, such as `Nullable(String)`. `Identifier` stands for the name of a table or a column. `:name` is not a parameter here: it already has other meanings.
+
 ## Exploring
 
 [Explore](Explore-Tables) reads the whole table up to 10 million rows and 4 GB. Beyond, it reads a sample of about a million rows if the table was created with `SAMPLE BY`, and the first million in the order of the table otherwise. Views are read like the latter.

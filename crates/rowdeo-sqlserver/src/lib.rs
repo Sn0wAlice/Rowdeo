@@ -16,15 +16,25 @@ use std::{sync::Arc, time::Duration};
 use client::Client;
 use execution::SqlServerExecution;
 use rowdeo_core::{
-    ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Driver, Editing, Error,
-    Execution, Exploration, ExploreQuery, Filters, Kind, Node, Place, Product, Relation, Result,
-    Search, Session, Syntax, TableQuery, Target, async_trait,
+    ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Dialect, Driver,
+    Editing, Error, Execution, Exploration, ExploreQuery, Filters, Kind, Node, Place, Product,
+    Relation, Result, Search, Session, Syntax, TableQuery, Target, async_trait,
 };
 use tokio::{
     sync::{Mutex, MutexGuard},
     time::timeout,
 };
 use transport::Security;
+
+const DIALECT: Dialect = Dialect {
+    backslash_escapes: false,
+    backtick_quotes: false,
+    bracket_quotes: true,
+    dollar_quotes: false,
+    nested_comments: true,
+    hash_comments: false,
+    spaced_dashes: false,
+};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -63,6 +73,10 @@ impl Driver for SqlServerDriver {
 
     fn split<'a>(&self, text: &'a str) -> Vec<&'a str> {
         split::statements(text)
+    }
+
+    fn dialect(&self) -> Dialect {
+        DIALECT
     }
 
     fn syntax(&self) -> Syntax {

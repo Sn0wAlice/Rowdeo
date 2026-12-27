@@ -7,7 +7,7 @@ use rowdeo_core::{
     Cell, Change, Column, ConnectConfig, Editing, Error, Execution, ExploreQuery, NodeKind,
     READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls, explore::Scope,
 };
-use rowdeo_testkit::{check_filters, part, read_exploration};
+use rowdeo_testkit::{check_filters, part, read_exploration, run_with};
 use tokio::time::{sleep, timeout};
 
 fn config(read_only: bool) -> ConnectConfig {
@@ -251,6 +251,52 @@ async fn writes_when_asked_to() {
     let sql = "SELECT arrayStringConcat(groupArray(s), ',') FROM (SELECT s FROM w ORDER BY a)";
     let (_, rows) = run(&mut execution, sql).await.unwrap();
     assert_eq!(rows[0][0].as_deref(), Some("a;b,c,d,e"));
+}
+
+#[tokio::test]
+async fn values_are_never_part_of_the_sql() {
+    let session = connect(false).await;
+    let mut execution = session.open().await.unwrap();
+    let evil = "'\\'); DROP TABLE w; -- \t\n é🦀 \\N";
+    let given = [
+        ("text", Some(evil)),
+        ("list", Some("[1, 2]")),
+        ("at", Some("2024-02-29")),
+        ("none", None),
+        ("table", Some("numbers")),
+    ];
+    let sql = "SELECT {text:String}, {list:Array(UInt8)}, {at:Date}, {none:Nullable(String)}, ':a'
+        FROM system.{table:Identifier} LIMIT 1";
+    let (columns, rows) = run_with(&mut execution, sql, &given).await.unwrap();
+    assert_eq!(columns[1].type_name, "Array(UInt8)");
+    let expected = [
+        Some(evil),
+        Some("[1,2]"),
+        Some("2024-02-29"),
+        None,
+        Some(":a"),
+    ];
+    assert_eq!(rows, [expected.map(|cell| cell.map(str::to_owned))]);
+    for sql in [
+        "CREATE TEMPORARY TABLE w (s String)",
+        "INSERT INTO w SELECT {text:String}",
+    ] {
+        run_with(&mut execution, sql, &given).await.unwrap();
+    }
+    let (_, rows) = run(&mut execution, "SELECT s FROM w").await.unwrap();
+    assert_eq!(rows, [[Some(evil.to_owned())]]);
+
+    let session = connect(true).await;
+    let mut execution = session.open().await.unwrap();
+    let write = "INSERT INTO demo.ready SELECT {n:UInt8}";
+    let error = run_with(&mut execution, write, &[("n", Some("1"))]).await;
+    assert_eq!(code(error.unwrap_err()), "164");
+    let error = run(&mut execution, "SELECT 1,\n 2\n FORM t WHERE").await;
+    let error = error.unwrap_err();
+    assert!(
+        matches!(error, Error::Server { line: Some(3), .. }),
+        "{error:?}"
+    );
 }
 
 #[tokio::test]

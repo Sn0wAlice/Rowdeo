@@ -213,8 +213,22 @@ export interface Batch {
   done: boolean;
 }
 
+/** A statement of what the user runs, as it is before it runs. */
+export interface Statement {
+  /** Of the file, from 1. */
+  line: number;
+  /** Its start, on one line. */
+  text: string;
+  /** What it does to every row of a table: nothing says which ones. */
+  warning: "UPDATE" | "DELETE" | null;
+  /** The rows it affects mean something, even when there are none. */
+  counts: boolean;
+}
+
 export type ToResults =
   | { type: "start"; connection: string; readOnly: boolean; maxRows: number }
+  /** What will run, once the user has answered every question. */
+  | { type: "script"; statements: Statement[] }
   | {
       type: "batch";
       statement: number;
@@ -235,7 +249,8 @@ export type ToResults =
   | { type: "exportEnd" }
   | RowsJson
   | RowPlaces
-  | { type: "error"; message: string }
+  /** `line`: of the file, when the server says where the mistake is. */
+  | { type: "error"; message: string; line: number | null }
   | { type: "cancelled" };
 
 /** Names of commands. */
@@ -248,6 +263,8 @@ export type FromResults =
   | { type: "newQuery" }
   | { type: "fetch" }
   | { type: "cancel" }
+  /** Shows a line of the file that ran. */
+  | { type: "goTo"; line: number }
   /** Starts an export of the rows on screen, `count` of them. */
   | { type: "export"; columns: Column[]; count: number }
   /** JSON of a batch, or null after the last one. */

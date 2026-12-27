@@ -16,15 +16,26 @@ use std::{sync::Arc, time::Duration};
 
 use client::{Client, Protocol};
 use rowdeo_core::{
-    Address, Applied, Capabilities, Cell, Change, ConnectConfig, Container, Driver, Editing, Error,
-    Execution, Exploration, ExploreQuery, Filters, Import, ImportPlan, ImportTable, Kind, Node,
-    Place, Product, READ_ONLY_REFUSAL, Relation, Result, Search, Session, Shape, Syntax,
-    TableQuery, Target, Tls, async_trait, import::hexadecimal, tls_config,
+    Address, Applied, Capabilities, Cell, Change, ConnectConfig, Container, Dialect, Driver,
+    Editing, Error, Execution, Exploration, ExploreQuery, Filters, Import, ImportPlan, ImportTable,
+    Kind, Node, Place, Product, READ_ONLY_REFUSAL, Relation, Result, Search, Session, Shape,
+    Syntax, TableQuery, Target, Tls, async_trait, import::hexadecimal, lex::parameter_names,
+    tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{
     sync::{Mutex, MutexGuard},
     time::timeout,
+};
+
+const DIALECT: Dialect = Dialect {
+    backslash_escapes: true,
+    backtick_quotes: true,
+    bracket_quotes: false,
+    dollar_quotes: false,
+    nested_comments: false,
+    hash_comments: true,
+    spaced_dashes: true,
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -141,6 +152,10 @@ impl Driver for MysqlDriver {
         split::statements(text)
     }
 
+    fn dialect(&self) -> Dialect {
+        DIALECT
+    }
+
     fn syntax(&self) -> Syntax {
         Syntax {
             quote: '`',
@@ -244,6 +259,14 @@ impl Session for MysqlSession {
             [database] => introspect::tables(&mut client, database).await,
             [database, table] => introspect::columns(&mut client, database, table).await,
             _ => Ok(vec![]),
+        }
+    }
+
+    fn parameters(&self, statement: &str) -> Vec<String> {
+        // Not checked on these servers yet. Remove a name once `check` passes.
+        match self.product {
+            "singlestore" | "doris" | "starrocks" => vec![],
+            _ => parameter_names(statement, DIALECT),
         }
     }
 
@@ -411,12 +434,19 @@ impl Connector {
 
     fn explain(&self, error: Error) -> Error {
         match error {
-            Error::Server { code, message }
-                if self.read_only()
-                    && code.as_deref().is_some_and(|code| REFUSALS.contains(&code)) =>
+            Error::Server {
+                code,
+                message,
+                line,
+            } if self.read_only()
+                && code.as_deref().is_some_and(|code| REFUSALS.contains(&code)) =>
             {
                 let message = format!("{READ_ONLY_REFUSAL}\n{message}");
-                Error::Server { code, message }
+                Error::Server {
+                    code,
+                    message,
+                    line,
+                }
             }
             other => other,
         }

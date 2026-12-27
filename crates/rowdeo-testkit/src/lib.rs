@@ -59,6 +59,22 @@ pub async fn run(
     statement: &str,
 ) -> Result<(Vec<Column>, Vec<Vec<Cell>>)> {
     let columns = execution.start(statement).await?;
+    Ok((columns, rest(execution).await?))
+}
+
+/// The same with values for its parameters.
+pub async fn run_with(
+    execution: &mut Box<dyn Execution>,
+    statement: &str,
+    values: &[(&str, Option<&str>)],
+) -> Result<(Vec<Column>, Vec<Vec<Cell>>)> {
+    let value = |(name, value): &(&str, Option<&str>)| ((*name).into(), value.map(Into::into));
+    let values: Values = values.iter().map(value).collect();
+    let columns = execution.start_with(statement, &values).await?;
+    Ok((columns, rest(execution).await?))
+}
+
+async fn rest(execution: &mut Box<dyn Execution>) -> Result<Vec<Vec<Cell>>> {
     let mut rows = vec![];
     loop {
         // Small on purpose: the rows must come in several batches.
@@ -66,7 +82,7 @@ pub async fn run(
         assert!(batch.rows.len() <= 2, "a batch is larger than asked");
         rows.extend(batch.rows);
         if batch.done {
-            return Ok((columns, rows));
+            return Ok(rows);
         }
     }
 }
@@ -112,6 +128,7 @@ pub async fn check(sample: Sample<'_>) {
     assert!(columns.iter().all(|column| !column.type_name.is_empty()));
     assert_eq!(rows, contract());
 
+    parameters(session.as_ref(), select).await;
     tables(session.as_ref(), &path).await;
     if product.capabilities.explore {
         explore(session.as_ref(), &path).await;
@@ -134,6 +151,48 @@ pub async fn check(sample: Sample<'_>) {
 fn contract() -> Vec<Vec<Cell>> {
     let row = |(id, name): (&str, Option<&str>)| vec![Some(id.into()), name.map(Into::into)];
     CONTRACT.into_iter().map(row).collect()
+}
+
+/// Values given apart from the SQL: they find what the grid shows, and never mean anything else.
+async fn parameters(session: &dyn Session, select: &str) {
+    // ClickHouse has marks of its own.
+    let own = session.parameters("SELECT {a:String}") == ["a"];
+    if !own && session.parameters("SELECT :a").is_empty() {
+        return;
+    }
+    let mark = |name: &str, type_name: &str| match own {
+        true => format!("{{{name}:Nullable({type_name})}}"),
+        false => format!(":{name}"),
+    };
+    let (name, id) = (mark("name", "String"), mark("id", "Int64"));
+    let sql = select.replace(
+        "ORDER BY",
+        &format!("WHERE name = {name} OR id = {id} OR name = {name} ORDER BY"),
+    );
+    assert_eq!(session.parameters(&sql), ["name", "id"]);
+    let mut execution = session.open().await.unwrap();
+    let all = contract();
+    let [ada, _, odd] = CONTRACT;
+    for (name, id, expected) in [
+        (ada.1, None, vec![0]),
+        (odd.1, Some("2"), vec![1, 2]),
+        (None, Some(odd.0), vec![2]),
+        (None, Some("9007199254740992"), vec![]),
+        (Some("' OR 1=1 --"), None, vec![]),
+        (Some("\\"), None, vec![]),
+        (Some(""), None, vec![]),
+        (Some("NULL"), None, vec![]),
+    ] {
+        let values = [("name", name), ("id", id)];
+        let (columns, rows) = run_with(&mut execution, &sql, &values).await.unwrap();
+        assert_eq!(columns.len(), 2);
+        let expected: Vec<_> = expected.into_iter().map(|row| all[row].clone()).collect();
+        assert_eq!(rows, expected, "{values:?}");
+    }
+    // The connection goes on as before.
+    assert_eq!(run(&mut execution, select).await.unwrap().1, all);
+    let missing = run_with(&mut execution, &sql, &[("id", None)]).await;
+    assert!(matches!(missing, Err(Error::Unsupported(_))), "{missing:?}");
 }
 
 async fn read(session: &dyn Session, query: TableQuery) -> Result<Vec<Vec<Cell>>> {

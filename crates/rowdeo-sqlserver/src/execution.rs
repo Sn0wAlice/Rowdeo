@@ -129,15 +129,21 @@ impl SqlServerExecution {
             return Error::Cancelled;
         }
         match error {
-            Error::Server { code, message }
-                if self.cursors && code.as_deref().is_some_and(|c| REFUSALS.contains(&c)) =>
-            {
+            Error::Server {
+                code,
+                message,
+                line,
+            } if self.cursors && code.as_deref().is_some_and(|c| REFUSALS.contains(&c)) => {
                 let why = "Only a single SELECT can run here, without FOR XML or FOR JSON.";
                 let message = match self.read_only {
                     true => format!("{READ_ONLY_REFUSAL}\n{why}\n{message}"),
                     false => format!("{why}\n{message}"),
                 };
-                Error::Server { code, message }
+                Error::Server {
+                    code,
+                    message,
+                    line,
+                }
             }
             other => other,
         }

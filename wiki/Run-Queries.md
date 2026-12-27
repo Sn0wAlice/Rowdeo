@@ -21,7 +21,9 @@ Typing never opens a connection. Choosing one for the file does, and so does run
 
 ## Several statements
 
-Separate them with `;`, or with `GO` [on SQL Server](SQL-Server#sql-files). They run in order, and a list above the grid switches from one result to another. If one fails, the following ones do not run.
+Separate them with `;`, or with `GO` [on SQL Server](SQL-Server#sql-files). They run in order. If one fails, the following ones do not run.
+
+The results then open on **Script**: one line per statement, with its line in the file, the rows it returned or affected, and its time. The top of the view says which statement is running, and how many rows the script affected so far. Click a line number to go there in the editor, or the number of rows to see them. The list above the grid does the same, and goes back to **Script**.
 
 A run has a server connection of its own:
 
@@ -30,6 +32,42 @@ A run has a server connection of its own:
 - on PostgreSQL, a transaction left open when the run ends is rolled back.
 
 One run at a time: starting another asks whether to cancel the first.
+
+## Errors
+
+**Go to Line**, next to an error, shows where the server found the mistake. Many errors have no place of their own, such as a division by zero: the button then goes to the start of the statement that failed.
+
+## Parameters
+
+Write `:name` where a value goes, and Rowdeo asks for it when the query runs:
+
+```sql
+SELECT * FROM orders WHERE customer_id = :customer AND created_at > :since
+```
+
+- Type the value without quotes. The button in the corner of the question stands for `NULL`.
+- A name used several times is asked once, for the whole script.
+- The value is sent apart from the SQL, so nothing in it can run. For the same reason it cannot replace the name of a table or a keyword.
+- The next run suggests the last value. Rowdeo keeps it in memory only, until VS Code closes.
+- `Escape` stops there: nothing has run.
+
+`::type`, and a `:name` inside a text, a comment or a quoted name, are left alone.
+
+| Database | How |
+|---|---|
+| PostgreSQL | `:name`. The server guesses the type from its place. When it cannot, or when one name goes to columns of different types, say it: `:name::int`. |
+| MySQL, MariaDB, TiDB | `:name`. TiDB refuses one after `LIMIT`. |
+| SQLite, libSQL, PocketBase, DuckDB and data files | `:name` |
+| ClickHouse | [Its own way](ClickHouse#parameters), with a type: `{name:UInt64}` |
+| The others | Not yet: `:name` goes to the server as it is |
+
+[Documents](Documents) do not ask for values.
+
+## A forgotten `WHERE`
+
+On a read-write connection, Rowdeo asks before it runs an `UPDATE` or a `DELETE` that has no `WHERE`, and shows the line of each one. Nothing of the script runs until you answer.
+
+This is a help, not a protection. It reads the text of the query: it does not see what a function, a procedure or a `WHERE true` does. To be sure that nothing changes, use a [read-only connection](Security).
 
 ## Big results
 

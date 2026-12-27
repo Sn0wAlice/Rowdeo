@@ -2,17 +2,18 @@
 
 use rowdeo_core::{Dialect, split_statements};
 
-const DIALECT: Dialect = Dialect {
+pub const DIALECT: Dialect = Dialect {
     backslash_escapes: false,
     backtick_quotes: true,
+    bracket_quotes: true,
+    dollar_quotes: false,
     nested_comments: false,
     hash_comments: false,
+    spaced_dashes: false,
 };
 
 /// Like SQLite's own shell, a trigger goes on up to a statement that is only `END`: the one of a
 /// `CASE` always has something before it.
-// ponytail: the shared splitter does not know `[quoted names]`, so one with a `;` or a quote in it
-// is cut there. It needs an option in rowdeo-core if somebody meets one.
 pub fn split(text: &str) -> Vec<&str> {
     let mut statements = vec![];
     let mut pieces = split_statements(text, DIALECT).into_iter();
@@ -106,6 +107,6 @@ mod tests {
             1
         );
         assert!(split("-- nothing").is_empty());
-        assert_eq!(split("select `a;b`; select 'it''s;'").len(), 2);
+        assert_eq!(split("select `a;b`; select [a';b], 'it''s;'").len(), 2);
     }
 }
