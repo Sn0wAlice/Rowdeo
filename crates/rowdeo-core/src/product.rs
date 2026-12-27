@@ -52,6 +52,8 @@ pub struct Capabilities {
     pub search: bool,
     /// `Session::import` works.
     pub import: bool,
+    /// `Session::listen` works.
+    pub listen: bool,
     /// It can also make the table. `None` when it cannot.
     pub new_table: Option<Container>,
 }

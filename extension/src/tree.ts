@@ -7,7 +7,13 @@ import type { Sidecar } from "./sidecar.ts";
 
 type NodeKind = Node["kind"];
 type Can = Product["capabilities"];
-const NOTHING: Can = { explore: false, search: false, import: false, newTable: null };
+const NOTHING: Can = {
+  explore: false,
+  search: false,
+  import: false,
+  listen: false,
+  newTable: null,
+};
 
 export type Element =
   | { type: "connection"; connection: Connection }
@@ -113,13 +119,14 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
     }
     const { node } = element;
     const item = new vscode.TreeItem(node.name, node.kind === "column" ? None : Collapsed);
-    const { explore, search, import: canImport, newTable } = element.can;
+    const { explore, search, import: canImport, listen, newTable } = element.can;
     const writable = !element.connection.readOnly;
     // The menu shows what each word allows.
     item.contextValue = [
       node.kind,
       ...(explore && node.kind in GROUPS ? ["explore"] : []),
       ...(search && (node.kind === "database" || node.kind === "schema") ? ["search"] : []),
+      ...(listen && node.kind === "database" ? ["listen"] : []),
       ...(canImport && writable && node.kind === "table" ? ["import"] : []),
       ...(newTable === node.kind && writable ? ["newTable"] : []),
     ].join(":");

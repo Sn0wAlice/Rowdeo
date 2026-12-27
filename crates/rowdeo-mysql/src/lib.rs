@@ -54,6 +54,7 @@ const MYSQL: Product = Product {
         explore: true,
         search: true,
         import: true,
+        listen: false,
         new_table: Some(Container::Database),
     },
 };
@@ -90,6 +91,7 @@ const PRODUCTS: &[Product] = &[
             explore: true,
             search: true,
             import: true,
+            listen: false,
             new_table: Some(Container::Database),
         },
     },
@@ -109,6 +111,7 @@ const PRODUCTS: &[Product] = &[
             // Not checked on this server yet.
             search: false,
             import: true,
+            listen: false,
             new_table: Some(Container::Database),
         },
     },
@@ -136,6 +139,7 @@ const DORIS: Product = Product {
         // Not checked on this server yet.
         search: false,
         import: false,
+        listen: false,
         new_table: None,
     },
 };

@@ -244,10 +244,11 @@ export async function exportHeld(
   columns: Column[],
   rows: number,
   next: () => Promise<string | null | undefined>,
+  name = "query-result",
 ): Promise<void> {
   await exportRows(sidecar, {
     what: `${rows.toLocaleString("en-US")} loaded row${rows === 1 ? "" : "s"}`,
-    name: "query-result",
+    name,
     open: (queryId) => sidecar.request("rows", { queryId, product, columns }),
     feed: async (queryId) => {
       for (let done = false; !done;) {

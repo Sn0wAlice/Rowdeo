@@ -7,7 +7,7 @@ import { scrollFor, visibleRows } from "./rows.ts";
 import { areaOf, isIn, isOneCell, type Area, type Cell, type Selection } from "./selection.ts";
 import { find, icon, keys, linkElement } from "./ui.ts";
 
-const ROW_HEIGHT = 24;
+export const ROW_HEIGHT = 24;
 /** Of a row that stands as a column. */
 const RECORD_WIDTH = 200;
 /** Of a character, and of the space around the text of a cell. */

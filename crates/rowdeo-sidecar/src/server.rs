@@ -265,6 +265,16 @@ struct TableParams {
     table: TableQuery,
 }
 
+/// Like a query whose rows are messages, and that only ends when it is cancelled.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListenParams {
+    session_id: String,
+    query_id: String,
+    path: Vec<String>,
+    channels: Vec<String>,
+}
+
 /// Like a query, on the statements of a dashboard.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -476,6 +486,7 @@ impl Server {
             "query" => rpc::params(params).and_then(|p| server.query(p)),
             "table" => rpc::params(params).and_then(|p| server.table(p)),
             "explore" => rpc::params(params).and_then(|p| server.explore(p)),
+            "listen" => rpc::params(params).and_then(|p| server.listen(p)),
             "editing" => rpc::params(params).and_then(|p| self.editing(p)),
             "preview" => rpc::params(params).and_then(|p| self.preview(p)),
             "apply" => rpc::params(params).and_then(|p| self.apply(p)),
@@ -969,6 +980,25 @@ impl Server {
             let opened = query.until_cancelled(opening).await;
             self.opened(&params.query_id, opened)?;
             Ok(reply)
+        }
+        .boxed())
+    }
+
+    fn listen(
+        self: Arc<Self>,
+        params: ListenParams,
+    ) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let open = self.session(&params.session_id)?;
+        let session = open.session.clone();
+        let query = self.register(params.session_id, open, &params.query_id)?;
+        Ok(async move {
+            let opening = async {
+                let execution = session.listen(&params.path, &params.channels).await?;
+                query.open(execution, vec![String::new().into()]).await
+            };
+            let opened = query.until_cancelled(opening).await;
+            self.opened(&params.query_id, opened)?;
+            Ok(Value::Null)
         }
         .boxed())
     }
@@ -1560,6 +1590,7 @@ mod tests {
                         explore: true,
                         search: false,
                         import: false,
+                        listen: false,
                         new_table: None,
                     },
                 }]

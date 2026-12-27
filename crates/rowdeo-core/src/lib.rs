@@ -320,6 +320,16 @@ pub trait Session: Send + Sync {
             "Rowdeo cannot import into this database".into(),
         ))
     }
+    /// Listens to channels of the node at `path`, on a connection of its own, and creates nothing.
+    /// Returns once the server listens. The rows then come as messages do, without an end: the
+    /// number of the message, its channel, its text, and more if the server says it. When nobody
+    /// reads them fast enough the oldest ones are lost, and their numbers are missing. Only for
+    /// the products that have `Capabilities::listen`.
+    async fn listen(&self, _path: &[String], _channels: &[String]) -> Result<Box<dyn Execution>> {
+        Err(Error::Unsupported(
+            "this database has no channels to listen to".into(),
+        ))
+    }
 }
 
 /// Statements running one after the other on one server connection, closed on drop.

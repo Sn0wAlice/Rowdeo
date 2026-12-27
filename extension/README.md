@@ -29,6 +29,7 @@ Rowdeo is in beta.
 - **Copy.** Select cells, rows or columns and copy them as CSV, JSON, Markdown, HTML, XML, `INSERT`, `UPDATE` or an `IN` list, in the SQL of your database.
 - **Charts.** Draw bars, lines, areas, pies or points from any table, any result or the cells you selected. The chart always says which rows it shows, and the values you read keep every digit.
 - **Pivot tables.** Group, cross and add up the rows of any table or result, by drag and drop or with the keyboard, then draw them. Sums of decimals and big integers are exact.
+- **Listen.** Watch the messages that `NOTIFY` sends in PostgreSQL and TimescaleDB, as they come.
 - **Export.** Write a table, results or a query straight to CSV, Excel, JSON, Parquet, Markdown, `INSERT` or a web page to search and sort offline. Millions of rows are fine, and a cancelled export leaves no half file.
 - **Import.** Read a CSV, Excel, Parquet, Avro or Arrow file, or a table of another server, into a table that exists or a new one. Types are guessed, you review the SQL, and a refused row leaves nothing behind where the database can undo.
 - **Compare.** See what differs between two tables or two queries, even on two different databases, then review the SQL that makes one like the other.
