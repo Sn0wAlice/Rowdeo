@@ -9,6 +9,7 @@ publish.workspace = true
 bytes = "1"
 futures-util.workspace = true
 rowdeo-core.workspace = true
+serde_json.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
 tokio-postgres.workspace = true

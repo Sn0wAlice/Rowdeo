@@ -8,6 +8,9 @@ import type { Sidecar } from "./sidecar.ts";
 type NodeKind = Node["kind"];
 type Can = Product["capabilities"];
 const NOTHING: Can = {
+  explain: false,
+  measure: false,
+  planningRuns: false,
   explore: false,
   search: false,
   import: false,

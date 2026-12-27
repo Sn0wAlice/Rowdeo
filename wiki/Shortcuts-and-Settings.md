@@ -64,11 +64,13 @@ In the full chart of [Explore](Explore-Tables), the arrow keys, `Home` and `End`
 
 In a [chart](Charts), the arrow keys, `Page Up`, `Page Down`, `Home` and `End` move from value to value. In a [pivot table](Pivot-Tables#build-the-table), the arrow keys move a column, and `Delete` removes it.
 
+In an [execution plan](Execution-Plans#read-the-tree), the arrow keys, `Home` and `End` move in the tree of steps, and `Enter` opens or closes one.
+
 In a table tab, `Cmd+Z` or `Ctrl+Z` undoes a change, and with `Shift` does it again.
 
 ## Commands
 
-From the command palette: **Rowdeo: Add Connection**, **New Query**, **Refresh**, **Cancel Query**, [**Choose Grid Buttons…**](Browse-Tables#choose-the-buttons) [**Clear the Results of All Documents**](Documents#the-last-results-stay) and [**Clear History…**](History-and-Library#turn-it-off-or-clear-it). In a SQL file, also **Run Query**, [**Export Query to File…**](Export-Rows), **Select Connection for This File**, [**Save Query to Library…**](History-and-Library#the-library), [**Keep Query as Draft**](History-and-Library#the-library) and [**Turn Auto-Commit On or Off**](Run-Queries#transactions). While a transaction is open, also **Commit** and **Roll Back**.
+From the command palette: **Rowdeo: Add Connection**, **New Query**, **Refresh**, **Cancel Query**, [**Choose Grid Buttons…**](Browse-Tables#choose-the-buttons) [**Clear the Results of All Documents**](Documents#the-last-results-stay) and [**Clear History…**](History-and-Library#turn-it-off-or-clear-it). In a SQL file, also **Run Query**, [**Show Estimated Plan**, **Run and Measure Plan…**](Execution-Plans), [**Export Query to File…**](Export-Rows), **Select Connection for This File**, [**Save Query to Library…**](History-and-Library#the-library), [**Keep Query as Draft**](History-and-Library#the-library) and [**Turn Auto-Commit On or Off**](Run-Queries#transactions). While a transaction is open, also **Commit** and **Roll Back**.
 
 ## Settings
 

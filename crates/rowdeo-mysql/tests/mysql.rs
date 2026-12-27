@@ -7,6 +7,7 @@ use rowdeo_core::{
     Batch, Cell, Change, Column, ConnectConfig, Driver, Editing, Error, Execution, Exploration,
     ExploreQuery, NodeKind, READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls, Transaction,
     explore::Scope,
+    plan::{self, Weight},
 };
 use rowdeo_mysql::MysqlDriver;
 use rowdeo_testkit::{Parts, check_filters, part, read_exploration, run_with};
@@ -1105,6 +1106,34 @@ async fn keeps_the_common_contract(server: Server) {
     .await;
 }
 
+async fn explains_statements(server: Server) {
+    let (session, _) = scratch(&server, "plans", "id bigint, name varchar(9))").await;
+    let table = "scratch.`edit ``plans`";
+    let fill = format!("INSERT INTO {table} VALUES (1, 'a'), (2, 'b'), (3, 'c')");
+    let mut execution = session.open().await.unwrap();
+    run(&mut execution, &fill).await.unwrap();
+    let config = server.config(false);
+    let plans =
+        rowdeo_testkit::check_plans(&MysqlDriver, server.product, config, table, ":id").await;
+    if server.product == "tidb" {
+        assert_eq!(plans.len(), 1);
+        return;
+    }
+    assert_eq!(plans[1].weight, Some(Weight::Time));
+    // Planning could run a function that writes: the server only plans that with write access.
+    let session = server.connect(true).await;
+    let ways = session.explain(&format!("DELETE FROM {table}"), false);
+    let mut execution = session.open().await.unwrap();
+    let refused = plan::explain(&mut *execution, &ways, &vec![], false).await;
+    let refused = refused.unwrap_err().to_string();
+    assert!(refused.starts_with(READ_ONLY_REFUSAL), "{refused}");
+    // UPDATE and DELETE have no tree in MySQL.
+    let session = server.connect(false).await;
+    let mut execution = session.open().await.unwrap();
+    let planned = plan::explain(&mut *execution, &ways, &vec![], false).await;
+    assert!(!planned.unwrap().steps.is_empty());
+}
+
 async fn keeps_a_transaction_open(server: Server) {
     // Not the table of the contract, which another test reads at the same time.
     let session = server.connect(false).await;
@@ -1313,6 +1342,7 @@ macro_rules! server {
 }
 
 server! { mysql, 55500, heavy: any(),
+    explains_statements()
     values_are_never_part_of_the_sql()
     keeps_a_transaction_open()
     keeps_the_common_contract()
@@ -1345,6 +1375,7 @@ server! { mysql, 55500, heavy: any(),
 }
 
 server! { mariadb, 55501, heavy: any(),
+    explains_statements()
     values_are_never_part_of_the_sql()
     keeps_a_transaction_open()
     keeps_the_common_contract()
@@ -1378,6 +1409,7 @@ server! { mariadb, 55501, heavy: any(),
 }
 
 server! { tidb, 55502, heavy: any(),
+    explains_statements()
     values_are_never_part_of_the_sql()
     keeps_a_transaction_open()
     keeps_the_common_contract()

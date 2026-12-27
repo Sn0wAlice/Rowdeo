@@ -1,0 +1,162 @@
+@import "./base.css";
+
+header {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 12px;
+  min-height: var(--control);
+  padding: 7px 16px;
+  background: var(--vscode-editor-background);
+  border-bottom: 1px solid var(--line);
+}
+.status {
+  flex: 1 1 260px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.status b {
+  color: var(--vscode-foreground);
+}
+main {
+  padding: 14px 16px 32px;
+}
+.message {
+  margin-bottom: 14px;
+}
+.summary {
+  margin: 0 0 14px;
+  overflow-wrap: anywhere;
+}
+.scroll {
+  overflow-x: auto;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+th {
+  padding: 4px 8px;
+  color: var(--muted);
+  font-weight: inherit;
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+}
+td {
+  padding: 4px 8px;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+}
+.number {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+th.number {
+  white-space: normal;
+}
+.step {
+  display: flex;
+  gap: 4px;
+  min-width: 150px;
+  overflow-wrap: anywhere;
+}
+.target {
+  color: var(--muted);
+}
+.twist {
+  flex: none;
+  width: 16px;
+  cursor: pointer;
+}
+[aria-expanded="false"] .twist .icon {
+  transform: rotate(-90deg);
+}
+.note {
+  font-weight: 600;
+}
+tbody tr {
+  cursor: default;
+}
+tbody tr:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+tbody tr[aria-selected="true"] {
+  color: var(--vscode-list-inactiveSelectionForeground, inherit);
+  background: var(--vscode-list-inactiveSelectionBackground);
+  outline: 1px dotted var(--vscode-contrastActiveBorder, transparent);
+  outline-offset: -1px;
+}
+tbody tr[aria-selected="true"]:focus {
+  color: var(--vscode-list-activeSelectionForeground, inherit);
+  background: var(--vscode-list-activeSelectionBackground);
+  outline: 1px solid var(--vscode-focusBorder);
+}
+tbody tr[aria-selected="true"] .target {
+  color: inherit;
+}
+.share {
+  white-space: nowrap;
+}
+.percent {
+  display: inline-block;
+  min-width: 38px;
+  margin-right: 8px;
+  text-align: right;
+}
+.bar {
+  display: inline-block;
+  width: 44px;
+  height: 8px;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+}
+.bar span {
+  display: block;
+  height: 100%;
+  background: currentColor;
+  opacity: 0.5;
+}
+.bar.most span {
+  opacity: 1;
+}
+.details {
+  margin-top: 18px;
+}
+h2 {
+  margin: 0 0 8px;
+  font-size: inherit;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+dl {
+  display: grid;
+  grid-template-columns: minmax(80px, max-content) 1fr;
+  gap: 4px 16px;
+  margin: 0;
+}
+dt {
+  color: var(--muted);
+}
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+details {
+  margin-top: 18px;
+}
+summary {
+  cursor: pointer;
+}
+pre {
+  max-height: 60vh;
+  margin: 8px 0 0;
+  overflow: auto;
+  font-family: var(--code);
+  user-select: text;
+}

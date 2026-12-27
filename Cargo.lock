@@ -1934,6 +1934,7 @@ dependencies = [
  "rowdeo-core",
  "rowdeo-testkit",
  "rustls",
+ "serde_json",
  "tempfile",
  "tokio",
  "tokio-postgres",

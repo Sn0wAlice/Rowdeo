@@ -6,6 +6,7 @@ mod explore;
 mod file;
 mod import;
 mod introspect;
+mod plan;
 mod script;
 mod server;
 mod split;
@@ -17,7 +18,7 @@ use rowdeo_core::{
     ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Container, Dialect,
     Driver, Editing, Error, Execution, Exploration, ExploreQuery, Filters, Import, ImportPlan,
     ImportTable, Kind, Node, Product, Relation, Result, Search, Session, Shape, TableQuery, Target,
-    async_trait,
+    Way, async_trait,
     backup::{Contents, Copied, Copying, Place as Where},
     import::hexadecimal,
     lex::parameter_names,
@@ -31,6 +32,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const CAPABILITIES: Capabilities = Capabilities {
     foreign_keys: true,
     explain: true,
+    measure: false,
+    planning_runs: false,
     locks: false,
     replication: false,
     explore: true,
@@ -210,6 +213,14 @@ impl Session for SqliteSession {
 
     fn parameters(&self, statement: &str) -> Vec<String> {
         parameter_names(statement, split::DIALECT)
+    }
+
+    fn explain(&self, statement: &str, measure: bool) -> Vec<Way> {
+        if measure {
+            // The server has no such thing.
+            return vec![];
+        }
+        plan::ways(statement)
     }
 
     async fn open(&self) -> Result<Box<dyn Execution>> {

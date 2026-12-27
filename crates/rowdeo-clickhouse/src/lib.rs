@@ -5,6 +5,7 @@ mod execution;
 mod explore;
 mod import;
 mod introspect;
+mod plan;
 mod script;
 mod text;
 
@@ -20,7 +21,7 @@ use rowdeo_core::{
     Address, Applied, Capabilities, Cell, Change, ConnectConfig, Container, Dialect, Driver,
     Editing, Error, Execution, Exploration, ExploreQuery, Filters, Gap, Import, ImportPlan,
     ImportTable, Kind, Node, Place, Product, READ_ONLY_REFUSAL, Relation, Result, Search, Session,
-    Shape, Syntax, TableQuery, Target, Tls, async_trait, layout::layout, number_after,
+    Shape, Syntax, TableQuery, Target, Tls, Way, async_trait, layout::layout, number_after,
     search::Holds, split_statements, tls_config,
 };
 use rustls::pki_types::ServerName;
@@ -54,6 +55,8 @@ const PRODUCTS: &[Product] = &[Product {
     capabilities: Capabilities {
         foreign_keys: false,
         explain: true,
+        measure: false,
+        planning_runs: false,
         locks: false,
         replication: true,
         explore: true,
@@ -199,6 +202,14 @@ impl Session for ClickHouseSession {
 
     fn parameters(&self, statement: &str) -> Vec<String> {
         execution::parameters(statement)
+    }
+
+    fn explain(&self, statement: &str, measure: bool) -> Vec<Way> {
+        if measure {
+            // The server has no such thing.
+            return vec![];
+        }
+        plan::ways(statement)
     }
 
     async fn open(&self) -> Result<Box<dyn Execution>> {

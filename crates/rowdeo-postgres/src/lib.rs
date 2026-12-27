@@ -8,6 +8,7 @@ mod explore;
 mod import;
 mod introspect;
 mod listen;
+mod plan;
 mod products;
 mod questdb;
 mod script;
@@ -19,7 +20,7 @@ use rowdeo_core::{
     ALL_ROWS, Applied, Cell, Change, ConnectConfig, Dialect, Driver, Editing, Error, Execution,
     Exploration, ExploreQuery, Filters, Import, ImportPlan, ImportTable, Kind, Node, Place,
     Product, READ_ONLY_REFUSAL, Relation, Result, Search, Session, Shape, Syntax, TableQuery,
-    Target, Tls, async_trait,
+    Target, Tls, Way, async_trait,
     backup::{Contents, Copied, Copying, Place as Where},
     explore::Scope,
     import::hexadecimal,
@@ -214,6 +215,10 @@ impl Session for PostgresSession {
             true => parameter_names(statement, DIALECT),
             false => vec![],
         }
+    }
+
+    fn explain(&self, statement: &str, measure: bool) -> Vec<Way> {
+        plan::ways(statement, measure)
     }
 
     async fn open(&self) -> Result<Box<dyn Execution>> {

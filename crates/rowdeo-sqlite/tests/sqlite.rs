@@ -1206,3 +1206,23 @@ async fn says_that_the_copy_is_damaged_too() {
     let copied = back_up(&*session, &folder.path("copy.db")).await.unwrap();
     assert!(copied.damage.is_some());
 }
+
+#[tokio::test]
+async fn explains_statements() {
+    let folder = Folder::new();
+    let config = config(&folder.path("test.db"), false);
+    let session = folder.connect(false).await;
+    for sql in [
+        "CREATE TABLE plans (id INTEGER PRIMARY KEY, name TEXT)",
+        "INSERT INTO plans VALUES (1, 'a'), (2, 'b'), (3, 'c')",
+    ] {
+        once(&session, sql).await.unwrap();
+    }
+    let plans = rowdeo_testkit::check_plans(&SqliteDriver, "sqlite", config, "plans", ":id").await;
+    let [plan] = &*plans else {
+        panic!("only estimated");
+    };
+    // SQLite gives no number at all.
+    assert_eq!(plan.weight, None);
+    assert!(plan.steps[0].name.contains("plans"), "{plan:?}");
+}

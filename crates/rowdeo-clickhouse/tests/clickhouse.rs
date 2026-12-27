@@ -924,3 +924,39 @@ fn lays_out_whole_scripts() {
         rowdeo_testkit::lay_out(&ClickHouseDriver, script);
     }
 }
+
+#[tokio::test]
+async fn explains_statements() {
+    let (session, path) = scratch(
+        "plans",
+        "(id UInt64, name String) ENGINE = MergeTree ORDER BY id",
+    )
+    .await;
+    let table = format!(r"default.`{}`", path[1].replace('`', r"\`"));
+    let fill = format!("INSERT INTO {table} VALUES (1, 'a'), (2, 'b'), (3, 'c')");
+    let mut execution = session.open().await.unwrap();
+    run(&mut execution, &fill).await.unwrap();
+    let config = config(false);
+    let plans = rowdeo_testkit::check_plans(
+        &ClickHouseDriver,
+        "clickhouse",
+        config,
+        &table,
+        "{id:UInt64}",
+    )
+    .await;
+    let [plan] = &*plans else {
+        panic!("only estimated");
+    };
+    // The server weighs nothing, so neither does Rowdeo.
+    assert_eq!(plan.weight, None);
+    let mut step = &plan.steps[0];
+    while let Some(below) = step.steps.first() {
+        step = below;
+    }
+    let index = step
+        .facts
+        .iter()
+        .find(|(name, _)| name == "Index PrimaryKey");
+    assert!(index.unwrap().1.contains("Granules: 1 of 1"), "{step:?}");
+}

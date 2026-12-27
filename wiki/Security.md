@@ -18,6 +18,7 @@
 
 - **Read-only protects data, not everything a server can do.** An account with high rights can still call functions that act outside a transaction, such as `pg_terminate_backend` on PostgreSQL, or run `SET GLOBAL` and `SELECT ... INTO OUTFILE` on MySQL. On a server that matters, use an account with few rights as well.
 - **On ClickHouse, a read-only session accepts `BACKUP` and `UNDROP TABLE`** from the users who have the right. Rowdeo then shows the connection as **partly read-only**. [How to close this gap](ClickHouse#what-read-only-lets-through).
+- **Measuring an [execution plan](Execution-Plans#measuring-runs-the-statement) runs the statement,** writes included, except on MySQL, which still runs its functions. Rowdeo asks first on a read-write connection. An estimated plan does not run it, but [MySQL and MariaDB may run its functions](Execution-Plans#even-an-estimate-can-run-something) to make it.
 - **A heavy query is still heavy.** A read-only query can load a production server like any other.
 - **Your `WHERE` is your own SQL.** The filter of a table tab runs as you typed it, with the rights of the connection.
 - **Encryption set to None hides nothing** from whoever is on the network.

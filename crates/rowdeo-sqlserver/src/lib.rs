@@ -55,7 +55,9 @@ const PRODUCTS: &[Product] = &[Product {
     ),
     capabilities: Capabilities {
         foreign_keys: true,
-        explain: true,
+        explain: false,
+        measure: false,
+        planning_runs: false,
         locks: true,
         replication: true,
         explore: true,

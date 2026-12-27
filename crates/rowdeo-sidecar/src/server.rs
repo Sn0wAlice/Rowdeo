@@ -18,11 +18,11 @@ use futures_util::{
 };
 use rowdeo_core::{
     Batch, Canceller, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, ExploreQuery,
-    Session, TableQuery, Target, Transaction, Values, async_trait,
+    READ_ONLY_REFUSAL, Session, TableQuery, Target, Transaction, Values, async_trait,
     backup::{Copying, Place},
     filter, keep, layout,
     lex::{self, Control, Token},
-    relations,
+    plan, relations,
 };
 use rowdeo_duckdb::combine::{Combination, Rows};
 use rowdeo_duckdb::compare::{Comparison, Counts, Kind as Found, Row, Side};
@@ -289,6 +289,27 @@ struct QueryParams {
     /// Nothing is saved before `endTransaction`. The transaction goes on with the next such query.
     #[serde(default)]
     manual_commit: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AtParams {
+    session_id: String,
+    sql: String,
+    /// From 1.
+    line: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExplainParams {
+    session_id: String,
+    query_id: String,
+    sql: String,
+    /// By name.
+    parameters: HashMap<String, Cell>,
+    /// Run it, writes included, and say what each step took.
+    measure: bool,
 }
 
 #[derive(Deserialize)]
@@ -587,6 +608,8 @@ impl Server {
             "introspect" => rpc::params(params).and_then(|p| self.introspect(p)),
             "outline" => rpc::params(params).and_then(|p| self.outline(&p)),
             "query" => rpc::params(params).and_then(|p| server.query(p)),
+            "statementAt" => rpc::params(params).and_then(|p| self.statement_at(&p)),
+            "explain" => rpc::params(params).and_then(|p| server.explain_plan(p)),
             "table" => rpc::params(params).and_then(|p| server.table(p)),
             "explore" => rpc::params(params).and_then(|p| server.explore(p)),
             "listen" => rpc::params(params).and_then(|p| server.listen(p)),
@@ -1183,6 +1206,76 @@ impl Server {
             let opened = query.until_cancelled(opening).await;
             self.opened(&params.query_id, opened)?;
             Ok(json!({ "statements": count }))
+        }
+        .boxed())
+    }
+
+    /// The statement that a line is in, for a command that takes only one.
+    fn statement_at(&self, params: &AtParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let driver = self.session(&params.session_id)?.driver;
+        let dialect = driver.dialect();
+        let lines = Lines::new(&params.sql);
+        let starts = driver.split(&params.sql).into_iter().map(|sql| {
+            let code = lex::tokens(sql, dialect).find(Token::is_code);
+            let start = code.map_or(0, |token| token.at);
+            (lines.of(sql, start), &sql[start..])
+        });
+        let starts: Vec<_> = starts.collect();
+        // Before the first one, it is the first one.
+        let at = starts.iter().rposition(|(line, _)| *line <= params.line);
+        let found = starts.get(at.unwrap_or(0));
+        let found = found.map(|(line, sql)| json!({ "line": line, "sql": sql }));
+        Ok(async move { Ok(json!(found)) }.boxed())
+    }
+
+    /// How the server runs one statement, which it only really does with `measure`.
+    fn explain_plan(
+        self: Arc<Self>,
+        params: ExplainParams,
+    ) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let open = self.session(&params.session_id)?;
+        let session = open.session.clone();
+        let statements = open.driver.split(&params.sql);
+        let [statement] = &*statements else {
+            return Err(Error::Unsupported(match statements.len() {
+                0 => "There is no statement to explain.".into(),
+                count => format!("Select one statement: a plan is for one, and there are {count}."),
+            })
+            .into());
+        };
+        let ways = session.explain(statement, params.measure);
+        if ways.is_empty() {
+            return Err(Error::Unsupported("Rowdeo has no plans for this database.".into()).into());
+        }
+        let line = Lines::new(&params.sql).of(statement, 0);
+        let names = session.parameters(statement).into_iter();
+        let values: Values = names
+            .filter_map(|name| Some((name.clone(), params.parameters.get(&name)?.clone())))
+            .collect();
+        let query = self.register(params.session_id, open, &params.query_id)?;
+        Ok(async move {
+            let explaining = async {
+                query.open(session.open().await?, vec![]).await?;
+                let mut run = query.run.lock().await;
+                let execution = run.execution.as_mut().ok_or(Error::Cancelled)?;
+                plan::explain(&mut **execution, &ways, &values, params.measure).await
+            };
+            let explained = query.until_cancelled(explaining).await;
+            lock(&self.queries).remove(&params.query_id);
+            match explained {
+                Ok(plan) => Ok(json!(plan)),
+                // The extension may offer to go on with write access.
+                Err(error) if error.to_string().starts_with(READ_ONLY_REFUSAL) => {
+                    Err(RpcError::app("readOnly", error.to_string()))
+                }
+                Err(error) => {
+                    let found = match &error {
+                        Error::Server { line, .. } => *line,
+                        _ => None,
+                    };
+                    Err(error.on_line(found.map(|found| line + found - 1)).into())
+                }
+            }
         }
         .boxed())
     }
@@ -2126,7 +2219,7 @@ impl Canceller for Nothing {
 mod tests {
     use rowdeo_core::{
         Address, Applied, Capabilities, Dialect, Editing, Exploration, Kind, Node, NodeKind, Place,
-        Product, Relation, Result,
+        Product, Relation, Result, Way,
         explore::{Explored, Measure, Scope},
         filter::{Filters, Subject},
         split_statements,
@@ -2164,7 +2257,9 @@ mod tests {
                     hint: None,
                     capabilities: Capabilities {
                         foreign_keys: false,
-                        explain: false,
+                        explain: true,
+                        measure: true,
+                        planning_runs: false,
                         locks: false,
                         replication: false,
                         explore: true,
@@ -2209,6 +2304,16 @@ mod tests {
                 name: path.join("."),
                 detail: None,
             }])
+        }
+        fn explain(&self, statement: &str, _: bool) -> Vec<Way> {
+            let way = |sql: String, read| Way { sql, read };
+            vec![
+                way(statement.to_owned(), |_| None),
+                way(statement.to_owned(), |answer| {
+                    let steps = vec![plan::Step::new("scan")];
+                    Some(plan::Plan::new(steps, false, vec![], answer.text()))
+                }),
+            ]
         }
         async fn open(&self) -> Result<Box<dyn Execution>> {
             Ok(Box::new(self.clone()))
@@ -2963,6 +3068,72 @@ mod tests {
             client.error_kind("introspect", gone).await,
             "unknownSession"
         );
+    }
+
+    #[tokio::test]
+    async fn finds_the_statement_of_a_line() {
+        let mut client = Client::connected().await;
+        let sql = "-- first\nrows 1;\n\n-- then\nrows\n2; rows 3";
+        for (line, start, found) in [
+            (1, 2, "rows 1"),
+            (3, 2, "rows 1"),
+            (5, 5, "rows\n2"),
+            (6, 6, "rows 3"),
+            (99, 6, "rows 3"),
+        ] {
+            let params = json!({ "sessionId": "1", "sql": sql, "line": line });
+            let expected = json!({ "line": start, "sql": found });
+            assert_eq!(client.ok("statementAt", params).await, expected);
+        }
+        let nothing = json!({ "sessionId": "1", "sql": "-- no", "line": 1 });
+        assert_eq!(client.ok("statementAt", nothing).await, Value::Null);
+    }
+
+    #[tokio::test]
+    async fn explains_one_statement() {
+        let mut client = Client::connected().await;
+        let ask = |id: &str, sql: &str, measure| {
+            json!({ "sessionId": "1", "queryId": id, "sql": sql, "measure": measure,
+                "parameters": { "a": "1" } })
+        };
+        // The first way gave nothing.
+        let plan = client.ok("explain", ask("a", "rows 2;", false)).await;
+        assert_eq!(plan["steps"][0]["name"], "scan");
+        assert_eq!(plan["text"], "2\tNULL\n1\tNULL");
+        assert_eq!(client.fake.read.load(Ordering::SeqCst), 4);
+        // Measuring runs the statement: only once, even without a plan.
+        let plan = client.ok("explain", ask("b", "rows 3", true)).await;
+        assert_eq!(
+            (&plan["steps"], &plan["measured"]),
+            (&json!([]), &json!(true))
+        );
+        assert_eq!(client.fake.read.load(Ordering::SeqCst), 7);
+        // Values are bound.
+        let plan = client.ok("explain", ask("c", "rows :a", true)).await;
+        assert_eq!(plan["text"], "1\tNULL");
+
+        let error = client
+            .call("explain", ask("d", "rows 1; rows 2", false))
+            .await;
+        let error = &error["error"];
+        assert!(
+            error["message"].as_str().unwrap().contains("there are 2"),
+            "{error}"
+        );
+        let error = client
+            .call("explain", ask("e", "\n\nfail\nhere", false))
+            .await;
+        assert_eq!(error["error"]["data"]["line"], 4);
+
+        client.send("f", "explain", ask("f", "hang", true)).await;
+        let root = json!({ "sessionId": "1", "path": [] });
+        client.ok("introspect", root).await;
+        client.send("z", "cancel", json!({ "queryId": "f" })).await;
+        let mut replies = [client.receive().await, client.receive().await];
+        replies.sort_by_key(|reply| reply["id"].to_string());
+        assert_eq!(replies[0]["error"]["data"]["kind"], "cancelled");
+        assert_eq!(replies[1]["result"], json!({ "cancelled": true }));
+        assert_eq!(client.fake.cancelled.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

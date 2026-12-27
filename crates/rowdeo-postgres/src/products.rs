@@ -28,6 +28,8 @@ pub const PRODUCTS: &[Product] = &[
         capabilities: Capabilities {
             foreign_keys: true,
             explain: true,
+            measure: true,
+            planning_runs: false,
             locks: true,
             replication: true,
             explore: true,
@@ -48,7 +50,9 @@ pub const PRODUCTS: &[Product] = &[
         hint: None,
         capabilities: Capabilities {
             foreign_keys: true,
-            explain: true,
+            explain: false,
+            measure: false,
+            planning_runs: false,
             locks: true,
             replication: true,
             explore: true,
@@ -68,7 +72,9 @@ pub const PRODUCTS: &[Product] = &[
         hint: None,
         capabilities: Capabilities {
             foreign_keys: true,
-            explain: true,
+            explain: false,
+            measure: false,
+            planning_runs: false,
             // `pg_locks` is there, and always empty.
             locks: false,
             replication: false,
@@ -90,7 +96,9 @@ pub const PRODUCTS: &[Product] = &[
         hint: None,
         capabilities: Capabilities {
             foreign_keys: true,
-            explain: true,
+            explain: false,
+            measure: false,
+            planning_runs: false,
             locks: true,
             replication: true,
             explore: true,
@@ -112,7 +120,9 @@ pub const PRODUCTS: &[Product] = &[
         capabilities: Capabilities {
             // Accepted, and never enforced.
             foreign_keys: false,
-            explain: true,
+            explain: false,
+            measure: false,
+            planning_runs: false,
             locks: true,
             replication: true,
             explore: true,
@@ -135,7 +145,9 @@ pub const PRODUCTS: &[Product] = &[
         hint: None,
         capabilities: Capabilities {
             foreign_keys: false,
-            explain: true,
+            explain: false,
+            measure: false,
+            planning_runs: false,
             locks: false,
             replication: false,
             explore: true,
@@ -158,7 +170,9 @@ pub const PRODUCTS: &[Product] = &[
         ),
         capabilities: Capabilities {
             foreign_keys: false,
-            explain: true,
+            explain: false,
+            measure: false,
+            planning_runs: false,
             locks: false,
             replication: false,
             explore: true,
@@ -179,7 +193,9 @@ pub const PRODUCTS: &[Product] = &[
         hint: Some("H2 must be running its PostgreSQL server (the -pg option)."),
         capabilities: Capabilities {
             foreign_keys: true,
-            explain: true,
+            explain: false,
+            measure: false,
+            planning_runs: false,
             locks: true,
             replication: false,
             explore: true,

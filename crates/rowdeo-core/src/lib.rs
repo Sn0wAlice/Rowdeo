@@ -9,6 +9,7 @@ pub mod keep;
 pub mod layout;
 pub mod lex;
 mod place;
+pub mod plan;
 mod product;
 pub mod relations;
 pub mod script;
@@ -27,6 +28,7 @@ pub use filter::Filters;
 pub use import::{Container, Import, ImportPlan, ImportTable, Shape};
 pub use lex::Dialect;
 pub use place::Place;
+pub use plan::{Plan, Way};
 pub use product::{Address, Capabilities, Product};
 pub use relations::Relation;
 pub use script::{Kind, Target};
@@ -317,6 +319,12 @@ pub trait Session: Send + Sync {
     /// Names of the values that the user must give for a statement. None when the database cannot
     /// bind them.
     fn parameters(&self, _statement: &str) -> Vec<String> {
+        vec![]
+    }
+    /// Ways to know how the server would run a statement, the best one first: the next one is for
+    /// a server that refuses it, or answers without a plan. With `measure`, how it did run it: the
+    /// statement really runs, writes included, so there is one way only.
+    fn explain(&self, _statement: &str, _measure: bool) -> Vec<Way> {
         vec![]
     }
     /// Opens a dedicated server connection to run statements on.
