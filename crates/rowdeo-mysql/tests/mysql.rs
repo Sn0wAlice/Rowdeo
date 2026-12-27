@@ -1305,6 +1305,138 @@ async fn shows_definitions(server: Server) {
     }
 }
 
+async fn renames_empties_and_drops(server: Server) {
+    let site = rowdeo_testkit::Site {
+        config: server.config(false),
+        parent: &["scratch"],
+        prefix: "scratch.",
+        // The number that comes next must not count as a change.
+        table: "(id int AUTO_INCREMENT PRIMARY KEY, name varchar(50))",
+    };
+    rowdeo_testkit::check_actions(&MysqlDriver, server.product, site).await;
+}
+
+async fn changes_and_makes_tables(server: Server) {
+    let site = rowdeo_testkit::Site {
+        config: server.config(false),
+        parent: &["scratch"],
+        prefix: "scratch.",
+        table: "(id int AUTO_INCREMENT PRIMARY KEY, name varchar(50))",
+    };
+    rowdeo_testkit::check_design(
+        &MysqlDriver,
+        server.product,
+        site,
+        ["int", "bigint", "varchar(50)"],
+    )
+    .await;
+}
+
+/// What the form does not show stays as it is.
+async fn keeps_what_the_form_does_not_show(server: Server) {
+    let session = server.connect(false).await;
+    let session = &*session;
+    let mut execution = session.open().await.unwrap();
+    let is_mariadb = server.product == "mariadb";
+    let [parent, table] = ["parent", "child"].map(|n| format!("shape_{n}_{}", std::process::id()));
+    let sql = |text: &str| text.replace("$p", &parent).replace("$t", &table);
+    for text in [
+        "CREATE TABLE scratch.$p (id int PRIMARY KEY, other int, UNIQUE (other))",
+        "INSERT INTO scratch.$p VALUES (1, 1)",
+        "CREATE TABLE scratch.$t (
+            id int unsigned AUTO_INCREMENT PRIMARY KEY COMMENT 'it''s, (here)',
+            p int,
+            name varchar(20) CHARACTER SET latin1 COLLATE latin1_bin NOT NULL DEFAULT 'a,)''b',
+            kind enum('x', 'y,z') DEFAULT 'x',
+            at timestamp(3) NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+            twice int GENERATED ALWAYS AS (char_length(name)) STORED,
+            note text,
+            CONSTRAINT away_$t FOREIGN KEY (p) REFERENCES scratch.$p (id) ON DELETE CASCADE,
+            KEY partly (name(5), kind), KEY plain (kind, name), FULLTEXT KEY words (note),
+            CONSTRAINT more_$t CHECK (length(name) < 15))",
+        "INSERT INTO scratch.$t (p, name, at) VALUES (1, 'ten chars!', '2020-01-01')",
+    ] {
+        run(&mut execution, &sql(text)).await.unwrap();
+    }
+    let path = path(["scratch", &table]);
+    let order = async || rowdeo_testkit::order(session, &path).await.unwrap();
+    let apply = async |order: &_| {
+        rowdeo_testkit::reshape(&MysqlDriver, server.product, session, order).await
+    };
+    let mut wanted = order().await;
+    for (name, fixed) in [("partly", true), ("plain", false), ("words", true)] {
+        let mut parts = wanted.draft.parts.iter();
+        let part = parts.find(|part| part.now.name == name).unwrap();
+        assert_eq!(part.now.fixed.is_some(), fixed, "{name}");
+    }
+    assert!(wanted.draft.columns[5].now.computed.is_some());
+
+    // Each column that changes is written whole.
+    let columns = &mut wanted.draft.columns;
+    columns[0].now.type_name = "bigint unsigned".into();
+    columns[4].now.nullable = false;
+    columns[6].now.name = "Note `x`".into();
+    let others = |order: &rowdeo_core::design::Order| {
+        let columns = order.draft.columns.iter();
+        columns
+            .map(|column| column.now.other.clone())
+            .collect::<Vec<_>>()
+    };
+    let before = others(&wanted);
+    let (work, done) = apply(&wanted).await.unwrap();
+    assert!(work.all_or_nothing && work.statements.len() == 1);
+    assert!(done.error.is_none(), "{done:?} {work:#?}");
+    let after = order().await;
+    assert_eq!(others(&after), before);
+    let default = after.draft.columns[2].now.default.as_deref();
+    assert_eq!(default, Some("'a,)''b'"));
+    // No value was touched, not even the one that follows the updates.
+    let row = "SELECT concat(name, year(at), twice) FROM scratch.$t";
+    let row = run(&mut execution, &sql(row)).await.unwrap().1;
+    assert_eq!(row[0][0].as_deref(), Some("ten chars!202010"));
+
+    // A value that does not fit is an error, never cut.
+    let mut wanted = order().await;
+    wanted.draft.columns[2].now.type_name = "varchar(5)".into();
+    let (_, done) = apply(&wanted).await.unwrap();
+    assert!(done.error.is_some() && done.count == 0);
+    assert_eq!(order().await.state, wanted.state);
+
+    // The same name again needs two statements, and what the first did stays.
+    let mut wanted = order().await;
+    let mut parts = wanted.draft.parts.iter_mut();
+    let key = parts.find(|part| part.now.kind == rowdeo_core::PartKind::Foreign);
+    let key = &mut key.unwrap().now;
+    assert_eq!(key.to, ["scratch", &parent]);
+    key.others = vec!["other".into()];
+    key.on_delete = String::new();
+    let (work, done) = apply(&wanted).await.unwrap();
+    assert!(!work.all_or_nothing && work.statements.len() == 2);
+    assert!(done.error.is_none() && done.count == 2, "{done:?}");
+    let mut wanted = order().await;
+    let mut parts = wanted.draft.parts.iter_mut();
+    let key = parts.find(|part| part.now.kind == rowdeo_core::PartKind::Foreign);
+    key.unwrap().now.others = vec!["nope".into()];
+    let (_, done) = apply(&wanted).await.unwrap();
+    assert!(done.error.is_some() && done.count == 1, "{done:?}");
+    let left = order().await.draft.parts;
+    assert!(
+        left.iter()
+            .all(|part| part.now.kind != rowdeo_core::PartKind::Foreign)
+    );
+
+    // A default that is an expression.
+    let mut wanted = order().await;
+    wanted.draft.columns[6].now.default = Some("concat('a', 'b')".into());
+    let (_, done) = apply(&wanted).await.unwrap();
+    assert!(done.error.is_none(), "{is_mariadb} {done:?}");
+    for name in [&table, &parent] {
+        run(&mut execution, &format!("DROP TABLE scratch.{name}"))
+            .await
+            .unwrap();
+    }
+}
+
 async fn follows_relations(server: Server) {
     let model = match server.product {
         "doris" => "UNIQUE KEY",
@@ -1356,6 +1488,9 @@ server! { mysql, 55500, heavy: any(),
     keeps_the_common_contract()
     a_query_laid_out_gives_the_same_rows()
     shows_definitions()
+    renames_empties_and_drops()
+    changes_and_makes_tables()
+    keeps_what_the_form_does_not_show()
     follows_relations()
     finds_lists_of_values()
     reads_places()
@@ -1390,6 +1525,9 @@ server! { mariadb, 55501, heavy: any(),
     keeps_the_common_contract()
     a_query_laid_out_gives_the_same_rows()
     shows_definitions()
+    renames_empties_and_drops()
+    changes_and_makes_tables()
+    keeps_what_the_form_does_not_show()
     follows_relations()
     finds_lists_of_values()
     reads_places()

@@ -328,3 +328,33 @@ async fn explains_statements() {
     assert_eq!(plan.weight, None);
     assert!(plan.steps[0].name.contains("plans"), "{plan:?}");
 }
+
+#[tokio::test]
+async fn renames_empties_and_drops() {
+    let _writing = WRITING.lock().await;
+    let site = rowdeo_testkit::Site {
+        config: config(),
+        parent: &[],
+        prefix: "",
+        table: "(id INTEGER PRIMARY KEY, name text)",
+    };
+    rowdeo_testkit::check_actions(&SqliteDriver, "libsql", site).await;
+}
+
+#[tokio::test]
+async fn changes_and_makes_tables() {
+    let _writing = WRITING.lock().await;
+    let site = rowdeo_testkit::Site {
+        config: config(),
+        parent: &[],
+        prefix: "",
+        table: "(id INTEGER PRIMARY KEY, name text)",
+    };
+    rowdeo_testkit::check_design(
+        &SqliteDriver,
+        "libsql",
+        site,
+        ["INTEGER", "NUMERIC", "TEXT"],
+    )
+    .await;
+}

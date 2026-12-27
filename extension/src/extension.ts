@@ -5,10 +5,12 @@ import { Comparisons } from "./compare.ts";
 import { Builder } from "./builder.ts";
 import { Combinations } from "./combine.ts";
 import { Completion } from "./completion.ts";
+import { TableActions } from "./actions.ts";
 import { addressOf, Connections } from "./connections.ts";
 import { chooseButtons } from "./gridTools.ts";
 import { askGrid } from "./copy.ts";
 import { connectionBehind, Definitions } from "./definitions.ts";
+import { openDesign } from "./design.ts";
 import { Documents } from "./documents.ts";
 import { exportQuery, exportTable } from "./export.ts";
 import { Formatting } from "./formatting.ts";
@@ -22,7 +24,7 @@ import type { Source } from "./launch.ts";
 import { Library, type Item } from "./library.ts";
 import { Agreements } from "./linked.ts";
 import { LibraryView, type LibraryItem } from "./libraryView.ts";
-import type { Connection } from "./messages.ts";
+import type { Action, Connection } from "./messages.ts";
 import { openLive } from "./live.ts";
 import { Plans } from "./plan.ts";
 import { ResultsView } from "./results.ts";
@@ -285,6 +287,30 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     edit: newQuery,
   });
 
+  const actions = new TableActions(started, connections, () => {
+    tree.refresh();
+  });
+
+  const design = (element: Element | undefined, create: boolean): Promise<void> | undefined => {
+    if (element?.type !== "node" && element?.type !== "connection") {
+      return undefined;
+    }
+    const { connection } = element;
+    const path = element.type === "node" ? element.path : [];
+    return openDesign(
+      { extensionUri, sidecar: started, connections },
+      { connection, path, create },
+      {
+        openTable: (path) => {
+          tables.show(connection, path, ICONS.table);
+        },
+        changed: () => {
+          tree.refresh();
+        },
+      },
+    );
+  };
+
   const testConnection = async (connection: Connection): Promise<void> => {
     const { serverVersion, gap } = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `Testing ${connection.name}…` },
@@ -332,6 +358,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   ): vscode.Disposable =>
     command(name, (element?: Element) =>
       element?.type === "connection" ? action(element.connection) : undefined,
+    );
+
+  const onTable = (name: string, type: Action["type"]): vscode.Disposable =>
+    command(name, (element?: Element) =>
+      element?.type === "node" ? actions.start(type, element) : undefined,
     );
 
   const onRun = (
@@ -564,6 +595,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
       return undefined;
     }),
+    command("generateScript", async (element?: Element) => {
+      const sql = element?.type === "node" ? await actions.script(element) : undefined;
+      return element?.type === "node" && sql !== undefined
+        ? newQuery(element.connection, sql)
+        : undefined;
+    }),
+    command("newTable", (element?: Element) => design(element, true)),
+    command("editTable", (element?: Element) => design(element, false)),
+    onTable("renameTable", "rename"),
+    onTable("emptyTable", "empty"),
+    onTable("dropTable", "drop"),
     command("refresh", (element?: Element) => {
       tree.refresh(element);
       return undefined;

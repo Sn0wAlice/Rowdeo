@@ -974,3 +974,97 @@ async fn explains_statements() {
         .find(|(name, _)| name == "Index PrimaryKey");
     assert!(index.unwrap().1.contains("Granules: 1 of 1"), "{step:?}");
 }
+
+#[tokio::test]
+async fn renames_empties_and_drops() {
+    let site = rowdeo_testkit::Site {
+        config: config(false),
+        parent: &["demo"],
+        prefix: "demo.",
+        table: "(id Int32, name Nullable(String)) ENGINE = MergeTree ORDER BY id",
+    };
+    rowdeo_testkit::check_actions(&ClickHouseDriver, "clickhouse", site).await;
+}
+
+#[tokio::test]
+async fn changes_and_makes_tables() {
+    let site = rowdeo_testkit::Site {
+        config: config(false),
+        parent: &["demo"],
+        prefix: "demo.",
+        table: "(id Int32, name Nullable(String)) ENGINE = MergeTree ORDER BY id",
+    };
+    rowdeo_testkit::check_design(
+        &ClickHouseDriver,
+        "clickhouse",
+        site,
+        ["Int32", "Int64", "Nullable(String)"],
+    )
+    .await;
+}
+
+/// The server would write other values without a word.
+#[tokio::test]
+async fn refuses_a_type_that_values_do_not_fit_in() {
+    let session = connect(false).await;
+    let session = &*session;
+    let mut execution = session.open().await.unwrap();
+    let table = format!("shape_fit_{}", std::process::id());
+    for sql in [
+        "CREATE TABLE demo.$ (id Int32, n Int32 DEFAULT 3 COMMENT 'it\\'s' CODEC(ZSTD(1)),
+            s Nullable(String), d Int32 MATERIALIZED id + 1,
+            INDEX both (id, n) TYPE minmax GRANULARITY 2, INDEX low lower(s) TYPE set(10),
+            CONSTRAINT more CHECK n > 0, CONSTRAINT sure ASSUME id > 0)
+            ENGINE = MergeTree ORDER BY (id, abs(id))",
+        "INSERT INTO demo.$ (id, n, s) VALUES (1, 300, NULL), (2, 5, 'x')",
+    ] {
+        run(&mut execution, &sql.replace('$', &table))
+            .await
+            .unwrap();
+    }
+    let path = ["demo".to_owned(), table.clone()];
+    let order = async || rowdeo_testkit::order(session, &path).await.unwrap();
+    let apply = async |order: &_| {
+        rowdeo_testkit::reshape(&ClickHouseDriver, "clickhouse", session, order).await
+    };
+    let first = order().await;
+    let parts = first.draft.parts.iter();
+    let parts: Vec<_> = parts
+        .map(|p| (&*p.now.name, p.now.fixed.is_some()))
+        .collect();
+    let expected = [
+        ("", true),
+        ("more", false),
+        ("sure", true),
+        ("both", false),
+        ("low", true),
+    ];
+    assert_eq!(parts, expected);
+    for (at, type_name) in [(1, "UInt8"), (2, "String"), (2, "LowCardinality(String)")] {
+        let mut wanted = order().await;
+        wanted.draft.columns[at].now.type_name = type_name.into();
+        let refused = apply(&wanted).await.map(drop).unwrap_err().to_string();
+        assert!(refused.starts_with("One value of"), "{refused}");
+    }
+    // One that they fit in, under a new name. The codec and the comment stay.
+    let mut wanted = order().await;
+    let column = &mut wanted.draft.columns[1].now;
+    (column.name, column.type_name) = ("m".into(), "UInt16".into());
+    let index = wanted.draft.parts.iter().position(|p| p.now.name == "both");
+    wanted.draft.parts.remove(index.unwrap());
+    let check = wanted.draft.parts.iter_mut().find(|p| p.now.name == "more");
+    check.unwrap().now.expression = "m > 1".into();
+    let (work, done) = apply(&wanted).await.unwrap();
+    assert!(done.error.is_none(), "{done:?} {work:#?}");
+    assert!(!work.all_or_nothing);
+    let after = order().await.draft.columns;
+    assert_eq!(after[1].now.other, first.draft.columns[1].now.other);
+    let sql = format!("SELECT toString(groupArray(m)) FROM demo.{table}");
+    assert_eq!(
+        run(&mut execution, &sql).await.unwrap().1[0][0].as_deref(),
+        Some("[300,5]")
+    );
+    run(&mut execution, &format!("DROP TABLE demo.{table}"))
+        .await
+        .unwrap();
+}

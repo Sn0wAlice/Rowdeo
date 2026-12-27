@@ -6,8 +6,8 @@
 use std::{sync::Arc, time::Duration};
 
 use rowdeo_core::{
-    ALL_ROWS, Applied, Cell, Change, Column, ConnectConfig, Driver, Editing, Error, Node, NodeKind,
-    READ_ONLY_REFUSAL, Result, Secret, Session, Sort, TableQuery, Tls, Values,
+    ALL_ROWS, Action, Applied, Cell, Change, Column, ConnectConfig, Driver, Editing, Error, Node,
+    NodeKind, READ_ONLY_REFUSAL, Result, Secret, Session, Sort, TableQuery, Tls, Values, action,
     filter::{self, Test},
     relations,
 };
@@ -1241,4 +1241,275 @@ async fn writes_on_mongodb_7() {
 #[tokio::test]
 async fn writes_on_percona() {
     check_writing(PERCONA).await;
+}
+
+/// `check_actions` of rowdeo-testkit, in the language of MongoDB.
+async fn check_actions(port: u16) {
+    let session = session(port, false).await;
+    let name = |what: &str| format!("{what} é'\"` {}", std::process::id());
+    let (first, second, view) = (name("act"), name("acted"), name("act view"));
+    let mut client = session.open().await.unwrap();
+    let quoted = |name: &str| format!("db.getCollection({})", serde_json::json!(name));
+    let insert = |id: u8| format!("{}.insertOne({{ _id: {id} }})", quoted(&first));
+    run(&mut client, &insert(1)).await.unwrap();
+
+    let act = async |name: &str, kind, action: &Action| {
+        let seen = action::review(&*session, &path(name), kind, action).await?;
+        let (sql, state) = (&seen.plan.sql, &seen.state);
+        action::run(&*session, &path(name), kind, action, sql, state).await
+    };
+    let exists = async |name: &str| {
+        let nodes = session.introspect(&["demo".into()]).await.unwrap();
+        nodes.iter().any(|node| node.name == name)
+    };
+
+    // A new document is not a change of the collection.
+    let empty = &Action::Empty;
+    let seen = action::review(&*session, &path(&first), NodeKind::Table, empty).await;
+    let seen = seen.unwrap();
+    run(&mut client, &insert(2)).await.unwrap();
+    let (sql, state) = (&seen.plan.sql, &seen.state);
+    let done = action::run(&*session, &path(&first), NodeKind::Table, empty, sql, state).await;
+    done.unwrap();
+    assert!(table(&session, &page(&first)).await.unwrap().is_empty());
+    assert!(exists(&first).await);
+
+    // Its definition is part of what was reviewed.
+    let (drop, target) = (&Action::Drop, path(&first));
+    let seen = action::review(&*session, &target, NodeKind::Table, drop).await;
+    let sql = seen.unwrap().plan.sql;
+    let stale = action::run(&*session, &target, NodeKind::Table, drop, &sql, "other");
+    let stale = stale.await.unwrap_err().to_string();
+    assert!(stale.contains("changed since"), "{stale}");
+
+    run(&mut client, &insert(1)).await.unwrap();
+    let rename = Action::Rename {
+        name: second.clone(),
+    };
+    act(&first, NodeKind::Table, &rename).await.unwrap();
+    assert!(!exists(&first).await && exists(&second).await);
+    // The name is taken.
+    run(&mut client, &insert(1)).await.unwrap();
+    act(&first, NodeKind::Table, &rename).await.unwrap_err();
+    assert!(exists(&first).await);
+
+    let reader = self::session(port, true).await;
+    for action in [
+        &Action::Empty,
+        &Action::Drop,
+        &Action::Rename { name: view.clone() },
+    ] {
+        reader.act(&path(&second), action, "").await.unwrap_err();
+    }
+    assert_eq!(table(&session, &page(&second)).await.unwrap().len(), 1);
+
+    for name in [&first, &second] {
+        act(name, NodeKind::Table, &Action::Drop).await.unwrap();
+        assert!(!exists(name).await);
+        act(name, NodeKind::Table, &Action::Drop).await.unwrap_err();
+    }
+}
+
+#[tokio::test]
+async fn renames_empties_and_drops() {
+    check_actions(REPLICA_SET).await;
+}
+
+#[tokio::test]
+async fn mongodb_8_renames_empties_and_drops() {
+    check_actions(MONGODB_8).await;
+}
+
+#[tokio::test]
+async fn mongodb_7_renames_empties_and_drops() {
+    check_actions(MONGODB_7).await;
+}
+
+#[tokio::test]
+async fn percona_renames_empties_and_drops() {
+    check_actions(PERCONA).await;
+}
+
+/// Indexes and the validation rule, on a collection that is there, then on a new one.
+async fn check_design(port: u16) {
+    use rowdeo_core::{
+        PartKind,
+        design::{self, Draft, Drafted, Order, Sorted},
+    };
+    let session = session(port, false).await;
+    let name = |what: &str| format!("{what} é'\"` {}", std::process::id());
+    let (first, second) = (name("shape"), name("made"));
+    let quoted = |name: &str| format!("db.getCollection({})", serde_json::json!(name));
+    let mut client = session.open().await.unwrap();
+    let insert = format!("{}.insertOne({{ _id: 1, a: 1 }})", quoted(&first));
+    run(&mut client, &insert).await.unwrap();
+    let editor = MongoDriver.products()[0].capabilities.editor.as_ref();
+    let editor = editor.unwrap();
+    let order = async |name: &str| rowdeo_testkit::order(&*session, &path(name)).await.unwrap();
+    let review = async |order: &Order| design::review(&MongoDriver, editor, &*session, order).await;
+    let does = async |order: &Order| {
+        let work = review(order).await.unwrap();
+        // The history and the editor read them too.
+        for statement in &work.statements {
+            assert_eq!(MongoDriver.split(statement), [&**statement]);
+        }
+        let sql = &work.statements;
+        design::run(&MongoDriver, editor, &*session, order, sql)
+            .await
+            .unwrap()
+    };
+    let part = |kind, name: &str, columns: &[&str]| {
+        let mut part = design::Part::new(kind);
+        part.name = name.into();
+        part.columns = columns
+            .iter()
+            .map(|name| Sorted {
+                name: (*name).into(),
+                descending: *name == "b",
+            })
+            .collect();
+        Drafted {
+            was: None,
+            now: part,
+        }
+    };
+    let rule = |text: &str| {
+        let mut rule = part(PartKind::Check, "", &[]);
+        rule.now.expression = text.into();
+        rule
+    };
+
+    // What the form cannot show stays as it is.
+    let shown = order("checked").await.draft.parts;
+    let shown: Vec<_> = shown
+        .iter()
+        .map(|part| (&*part.now.name, part.now.fixed.is_some()))
+        .collect();
+    assert_eq!(
+        shown,
+        [("", false), ("by name", false), ("note_text", true)]
+    );
+    rowdeo_testkit::order(&*session, &path("metrics"))
+        .await
+        .map(drop)
+        .unwrap_err();
+    let mut wanted = order(&first).await;
+    assert!(wanted.draft.parts.is_empty());
+    let nothing = review(&wanted).await.unwrap_err().to_string();
+    assert_eq!(nothing, "Nothing changed.");
+    wanted.draft.parts.push(rule("{ a: { $gt: 0 } }"));
+    let mut unique = part(PartKind::Index, "", &["a", "b.c"]);
+    unique.now.unique = true;
+    wanted.draft.parts.push(unique);
+    let done = does(&wanted).await;
+    assert!(done.error.is_none() && done.count == 2, "{done:?}");
+    let refused = format!("{}.insertOne({{ a: -1 }})", quoted(&first));
+    run(&mut client, &refused).await.unwrap_err();
+
+    let mut wanted = order(&first).await;
+    let parts = &mut wanted.draft.parts;
+    let own = parts
+        .iter_mut()
+        .find(|part| part.now.kind == PartKind::Check);
+    own.unwrap().now.expression = "{ a: { $gte: 0 } }".into();
+    let index = parts.iter().find(|part| part.now.name == "a_1_b.c_1");
+    assert!(index.unwrap().now.unique);
+    let done = does(&wanted).await;
+    assert!(done.error.is_none(), "{done:?}");
+
+    // What was done before an error stays, and is counted.
+    run(
+        &mut client,
+        &format!("{}.insertOne({{ _id: 2, a: 3, d: 1 }})", quoted(&first)),
+    )
+    .await
+    .unwrap();
+    run(
+        &mut client,
+        &format!("{}.insertOne({{ _id: 3, a: 4, d: 1 }})", quoted(&first)),
+    )
+    .await
+    .ok();
+    let mut wanted = order(&first).await;
+    wanted
+        .draft
+        .parts
+        .retain(|part| part.now.kind != PartKind::Check);
+    let mut unique = part(PartKind::Index, "only", &["d"]);
+    unique.now.unique = true;
+    wanted.draft.parts.push(unique);
+    let work = review(&wanted).await.unwrap();
+    assert!(!work.all_or_nothing);
+    let done = does(&wanted).await;
+    assert!(done.error.is_some() && done.count == 1, "{done:?}");
+    let left = order(&first).await.draft.parts;
+    assert!(left.iter().all(|part| part.now.kind != PartKind::Check));
+
+    for bad in ["{}", "{ a: 1 }) db.x.drop(", "1", "{ a: { $nope: 1 } }"] {
+        let mut wanted = order(&first).await;
+        wanted.draft.parts.push(rule(bad));
+        match review(&wanted).await {
+            Err(_) => {}
+            // Only the server knows its operators.
+            Ok(_) => assert!(does(&wanted).await.error.is_some(), "{bad}"),
+        }
+    }
+
+    // A guarded connection refuses.
+    let mut wanted = order(&first).await;
+    wanted.draft.parts.push(part(PartKind::Index, "no", &["b"]));
+    let work = review(&wanted).await.unwrap();
+    let reader = self::session(port, true).await;
+    let done = design::run(&MongoDriver, editor, &*reader, &wanted, &work.statements).await;
+    assert!(done.unwrap().error.is_some());
+    assert_eq!(order(&first).await.state, wanted.state);
+
+    let wanted = Order {
+        path: path(&second),
+        create: true,
+        draft: Draft {
+            columns: vec![],
+            parts: vec![
+                rule("{ a: { $type: \"int\" } }"),
+                part(PartKind::Index, "both", &["a", "b"]),
+            ],
+        },
+        state: String::new(),
+    };
+    let done = does(&wanted).await;
+    assert!(done.error.is_none() && done.count == 2, "{done:?}");
+    let made = order(&second).await.draft.parts;
+    assert_eq!(
+        made[1]
+            .now
+            .columns
+            .iter()
+            .map(|c| c.descending)
+            .collect::<Vec<_>>(),
+        [false, true]
+    );
+    review(&wanted).await.unwrap_err();
+    for name in [&first, &second] {
+        session.act(&path(name), &Action::Drop, "").await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn changes_and_makes_collections() {
+    check_design(REPLICA_SET).await;
+}
+
+#[tokio::test]
+async fn mongodb_8_changes_and_makes_collections() {
+    check_design(MONGODB_8).await;
+}
+
+#[tokio::test]
+async fn mongodb_7_changes_and_makes_collections() {
+    check_design(MONGODB_7).await;
+}
+
+#[tokio::test]
+async fn percona_changes_and_makes_collections() {
+    check_design(PERCONA).await;
 }

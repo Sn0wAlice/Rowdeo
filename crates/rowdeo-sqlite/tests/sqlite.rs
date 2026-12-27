@@ -11,8 +11,9 @@ use std::{
 };
 
 use rowdeo_core::{
-    Batch, Canceller, Cell, Change, Column, ConnectConfig, Driver, Editing, Error, Execution,
-    Exploration, ExploreQuery, NodeKind, READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls,
+    Action, Batch, Canceller, Cell, Change, Column, ConnectConfig, Driver, Editing, Error,
+    Execution, Exploration, ExploreQuery, NodeKind, READ_ONLY_REFUSAL, Secret, Session, Sort,
+    TableQuery, Tls, action,
     backup::{Copied, Copying},
     explore::{Measure, Scope},
 };
@@ -1234,4 +1235,206 @@ async fn explains_statements() {
     // SQLite gives no number at all.
     assert_eq!(plan.weight, None);
     assert!(plan.steps[0].name.contains("plans"), "{plan:?}");
+}
+
+#[tokio::test]
+async fn renames_empties_and_drops() {
+    let folder = Folder::new();
+    let site = rowdeo_testkit::Site {
+        config: config(&folder.path("test.db"), false),
+        parent: &[],
+        prefix: "",
+        table: "(id INTEGER PRIMARY KEY, name text)",
+    };
+    rowdeo_testkit::check_actions(&SqliteDriver, "sqlite", site).await;
+}
+
+#[tokio::test]
+async fn changes_and_makes_tables() {
+    let folder = Folder::new();
+    let site = rowdeo_testkit::Site {
+        config: config(&folder.path("test.db"), false),
+        parent: &[],
+        prefix: "",
+        table: "(id INTEGER PRIMARY KEY, name text)",
+    };
+    rowdeo_testkit::check_design(
+        &SqliteDriver,
+        "sqlite",
+        site,
+        ["INTEGER", "NUMERIC", "TEXT"],
+    )
+    .await;
+}
+
+/// SQLite deletes the rows of a table before it drops it, and the keys then do what they say.
+#[tokio::test]
+async fn an_action_never_reaches_other_tables() {
+    let folder = Folder::new();
+    let other = folder.other();
+    let create = |on_delete: &str| {
+        let sql = format!(
+            "DROP TABLE IF EXISTS child; DROP TABLE IF EXISTS parent;
+            CREATE TABLE parent (id INTEGER PRIMARY KEY); INSERT INTO parent VALUES (1);
+            CREATE TABLE child (id REFERENCES Parent {on_delete}); INSERT INTO child VALUES (1);"
+        );
+        other.execute_batch(&sql).unwrap();
+    };
+    let session = folder.connect(false).await;
+    let act = async |action: &Action| {
+        let path = ["parent".to_owned()];
+        let seen = action::review(&*session, &path, NodeKind::Table, action).await?;
+        let (sql, state) = (&seen.plan.sql, &seen.state);
+        action::run(&*session, &path, NodeKind::Table, action, sql, state).await
+    };
+    for on_delete in ["ON DELETE CASCADE", "ON DELETE SET NULL", ""] {
+        create(on_delete);
+        for action in [Action::Empty, Action::Drop] {
+            act(&action).await.unwrap_err();
+            let sql = "SELECT count(*) FROM child JOIN parent USING (id)";
+            let left: i64 = other.query_row(sql, [], |row| row.get(0)).unwrap();
+            assert_eq!(left, 1, "{action:?} {on_delete}");
+        }
+    }
+}
+
+/// What the review says of the views.
+#[tokio::test]
+async fn views_follow_a_new_name_but_not_a_drop() {
+    let folder = Folder::new();
+    let other = folder.other();
+    let sql = "CREATE TABLE old (id INTEGER PRIMARY KEY); INSERT INTO old VALUES (1);
+        CREATE TABLE child (id REFERENCES old); CREATE VIEW seen AS SELECT id FROM old;";
+    other.execute_batch(sql).unwrap();
+    let session = folder.connect(false).await;
+    let act = async |name: &str, action: &Action| {
+        let path = [name.to_owned()];
+        let seen = action::review(&*session, &path, NodeKind::Table, action).await?;
+        let (sql, state) = (&seen.plan.sql, &seen.state);
+        action::run(&*session, &path, NodeKind::Table, action, sql, state).await
+    };
+    let count = |sql: &str| other.query_row(sql, [], |row| row.get::<_, i64>(0));
+    let rename = Action::Rename { name: "new".into() };
+    act("old", &rename).await.unwrap();
+    assert_eq!(count("SELECT count(*) FROM seen").unwrap(), 1);
+    let keys = "SELECT count(*) FROM pragma_foreign_key_list('child') WHERE \"table\" = 'new'";
+    assert_eq!(count(keys).unwrap(), 1);
+    act("new", &Action::Drop).await.unwrap();
+    count("SELECT count(*) FROM seen").unwrap_err();
+}
+
+/// What `ALTER TABLE` cannot do goes through a new table. Nothing around it may be lost.
+#[tokio::test]
+async fn makes_a_table_again_and_loses_nothing() {
+    let folder = Folder::new();
+    let other = folder.other();
+    let sql = "
+        PRAGMA foreign_keys = OFF;
+        CREATE TABLE parent (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, -- the key
+            name TEXT COLLATE NOCASE, /* kept */
+            size INT CHECK (size > 0),
+            twice AS (size * 2) STORED,
+            note -- no type
+        );
+        INSERT INTO parent (id, name, size, note) VALUES (1, 'a', 1, x'00ff'), (7, 'B', 2, 1.5);
+        DELETE FROM parent WHERE id = 7;
+        INSERT INTO parent (id, name, size) VALUES (3, 'c', 3);
+        CREATE TABLE child (id REFERENCES parent ON DELETE CASCADE);
+        INSERT INTO child VALUES (1), (3);
+        CREATE TABLE log (text);
+        CREATE INDEX by_name ON parent (name) WHERE size > 1;
+        CREATE TRIGGER told AFTER INSERT ON parent BEGIN INSERT INTO log VALUES (new.name); END;
+        CREATE VIEW seen AS SELECT id, twice FROM parent;
+        CREATE TABLE plain (a, b); INSERT INTO plain (rowid, a) VALUES (5, 'x');
+        CREATE TABLE gone (id REFERENCES missing (id)); INSERT INTO gone VALUES (1);";
+    other.execute_batch(sql).unwrap();
+    let session = folder.connect(false).await;
+    let session = &*session;
+    let order = async |name: &str| {
+        let path = [name.to_owned()];
+        rowdeo_testkit::order(session, &path).await.unwrap()
+    };
+    let apply =
+        async |order| rowdeo_testkit::reshape(&SqliteDriver, "sqlite", session, order).await;
+    let get = |sql: &str| {
+        other
+            .query_row(sql, [], |row| row.get::<_, String>(0))
+            .unwrap()
+    };
+
+    let mut wanted = order("parent").await;
+    let name = &mut wanted.draft.columns[1].now;
+    assert_eq!(name.type_name, "TEXT COLLATE NOCASE");
+    (name.nullable, name.default) = (false, Some("upper('x')".into()));
+    let (work, done) = apply(&wanted).await.unwrap();
+    assert!(done.error.is_none(), "{done:?} {work:#?}");
+    assert!(work.notes[0].contains("its 2 rows"), "{:?}", work.notes);
+    let rows = "SELECT group_concat(id || name || size || twice || ifnull(hex(note), '-') || typeof(note)) FROM parent";
+    assert_eq!(get(rows), "1a1200FFblob,3c36null");
+    // Nothing was deleted elsewhere, and the view, the trigger and the index work.
+    assert_eq!(
+        get("SELECT '' || count(*) FROM child JOIN parent USING (id)"),
+        "2"
+    );
+    assert_eq!(get("SELECT '' || count(*) FROM seen"), "2");
+    other
+        .execute_batch("INSERT INTO parent (size) VALUES (4)")
+        .unwrap();
+    assert_eq!(get("SELECT text FROM log ORDER BY rowid DESC LIMIT 1"), "X");
+    // Not 4: that number was used.
+    assert_eq!(get("SELECT '' || max(id) FROM parent"), "8");
+    let made = get("SELECT sql FROM sqlite_schema WHERE name = 'parent'");
+    for kept in [
+        "-- the key",
+        "/* kept */",
+        "-- no type",
+        "CHECK (size > 0)",
+        "AUTOINCREMENT",
+    ] {
+        // A line that changes is written again, without its comments.
+        assert!(
+            made.contains(kept) || kept.contains("kept"),
+            "{kept}: {made}"
+        );
+    }
+    assert!(get("SELECT sql FROM sqlite_schema WHERE name = 'by_name'").contains("size > 1"));
+    let target = get("SELECT \"table\" FROM pragma_foreign_key_list('child')");
+    assert_eq!(target, "parent");
+    let file: String = get("PRAGMA integrity_check");
+    assert_eq!(file, "ok");
+
+    // A row without a key keeps its number.
+    let mut wanted = order("plain").await;
+    wanted.draft.columns[1].now.type_name = "INT".into();
+    let (_, done) = apply(&wanted).await.unwrap();
+    assert!(done.error.is_none(), "{done:?}");
+    assert_eq!(get("SELECT rowid || a FROM plain"), "5x");
+
+    // A value that breaks the new table: all is as it was.
+    let mut wanted = order("plain").await;
+    wanted.draft.columns[1].now.nullable = false;
+    let (_, done) = apply(&wanted).await.unwrap();
+    assert!(done.error.is_some() && done.count == 0);
+    assert_eq!(order("plain").await.state, wanted.state);
+    assert_eq!(get("SELECT rowid || a FROM plain"), "5x");
+
+    // A key that others refer to.
+    let mut wanted = order("parent").await;
+    wanted.draft.columns.remove(0);
+    wanted
+        .draft
+        .parts
+        .retain(|part| part.now.columns.iter().all(|c| c.name != "id"));
+    let (_, done) = apply(&wanted).await.unwrap();
+    assert!(done.error.is_some());
+    assert_eq!(order("parent").await.state, wanted.state);
+
+    // A new name and a rebuild at once would lose what the views call the column.
+    let mut wanted = order("plain").await;
+    wanted.draft.columns[0].now.name = "z".into();
+    wanted.draft.columns[0].now.type_name = "INT".into();
+    apply(&wanted).await.unwrap_err();
+    let names = "SELECT '' || count(*) FROM sqlite_schema WHERE name LIKE 'rowdeo%'";
+    assert_eq!(get(names), "0");
 }

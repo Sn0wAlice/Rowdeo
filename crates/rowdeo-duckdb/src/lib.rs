@@ -1,10 +1,12 @@
 //! DuckDB driver: its databases, and the data files it reads.
 
+mod action;
 mod backup;
 pub mod combine;
 pub mod compare;
 mod connection;
 pub mod data;
+mod design;
 mod edit;
 mod explore;
 mod import;
@@ -19,11 +21,14 @@ mod source;
 use std::{path::Path, sync::Arc};
 
 use rowdeo_core::{
-    ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Container, Dialect,
-    Driver, Editing, Error, Execution, Exploration, ExploreQuery, Filters, Import, ImportPlan,
-    ImportTable, Kind, Node, Place, Product, Relation, Result, Search, Session, Shape, Syntax,
-    TableQuery, Target, Way, async_trait,
+    ALL_ROWS, Action, Actions, Address, Applied, Capabilities, Cell, Change, Changes,
+    ConnectConfig, Container, Design, Dialect, Driver, Editing, Error, Execution, Exploration,
+    ExploreQuery, Filters, Import, ImportPlan, ImportTable, Kind, Node, NodeKind, Place, Planned,
+    Product, Relation, Result, Search, Session, Shape, Syntax, TableQuery, Target, Way, Work,
+    async_trait,
     backup::{Contents, Copied, Copying, Place as Where},
+    design::carry_out,
+    finish,
     lex::parameter_names,
     search::Holds,
     split_statements,
@@ -49,6 +54,8 @@ const DATABASE: Capabilities = Capabilities {
     restore: true,
     new_table: Some(Container::Schema),
     transactions: true,
+    actions: action::ACTIONS,
+    editor: design::EDITOR,
 };
 
 const DATA: Capabilities = Capabilities {
@@ -58,6 +65,8 @@ const DATA: Capabilities = Capabilities {
     restore: false,
     new_table: None,
     transactions: false,
+    actions: Actions::NONE,
+    editor: None,
     ..DATABASE
 };
 
@@ -269,6 +278,44 @@ impl Session for DuckDbSession {
             statement = statement.replacen('*', &format!("{}, *", introspect::ROWID), 1);
         }
         Ok((Box::new(connection), statement))
+    }
+
+    async fn plan_action(
+        &self,
+        path: &[String],
+        kind: NodeKind,
+        action: &Action,
+    ) -> Result<Planned> {
+        let [schema, relation] = path else {
+            return Err(Error::Unsupported("this is not a table".into()));
+        };
+        Ok(action::plan(schema, relation, kind, action))
+    }
+
+    async fn act(&self, _path: &[String], _action: &Action, sql: &str) -> Result<()> {
+        finish(&mut self.connect()?, sql).await
+    }
+
+    async fn design(&self, path: &[String]) -> Result<Design> {
+        let sql = self.definition(path).await?.unwrap_or_default();
+        design::read(&sql, path.first().map_or("main", String::as_str))
+    }
+
+    async fn plan_design(
+        &self,
+        path: &[String],
+        _known: &Design,
+        changes: &Changes,
+        create: bool,
+    ) -> Result<Work> {
+        let [schema, relation] = path else {
+            return Err(Error::Unsupported("this is not a table".into()));
+        };
+        design::plan(schema, relation, changes, create)
+    }
+
+    async fn reshape(&self, _path: &[String], _changes: &Changes, work: &Work) -> Result<Applied> {
+        carry_out(&mut self.connect()?, work).await
     }
 
     async fn filters(&self, path: &[String]) -> Result<Filters> {

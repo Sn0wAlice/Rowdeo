@@ -64,6 +64,8 @@ On a read-write connection, double-click a cell to change it. Add, duplicate or 
 
 Most databases save all the changes or none, and need a primary key to update and delete. [What each one allows](https://github.com/Sn0wAlice/Rowdeo/wiki/Edit-Rows#what-each-database-allows)
 
+Right-click a table in the tree to [change its columns, keys and indexes](https://github.com/Sn0wAlice/Rowdeo/wiki/Edit-Structure) in a form, to [rename, empty or drop it](https://github.com/Sn0wAlice/Rowdeo/wiki/Table-Actions) the same way, or to generate its `CREATE`, `INSERT` and other scripts.
+
 ## Query, then draw the result
 
 Run a whole `.sql` file or just the selection. Tables, columns, keywords and enum values are suggested as you type, and any result becomes a [chart](https://github.com/Sn0wAlice/Rowdeo/wiki/Charts).

@@ -1,7 +1,9 @@
 //! SQL Server driver.
 
+mod action;
 mod client;
 mod definition;
+mod design;
 mod edit;
 mod execution;
 mod explore;
@@ -17,10 +19,10 @@ use std::{sync::Arc, time::Duration};
 use client::Client;
 use execution::SqlServerExecution;
 use rowdeo_core::{
-    ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Dialect, Driver,
-    Editing, Error, Execution, Exploration, ExploreQuery, Filters, Kind, Node, Place, Product,
-    Relation, Result, Search, Session, Syntax, TableQuery, Target, async_trait,
-    import::hexadecimal,
+    ALL_ROWS, Action, Address, Applied, Capabilities, Cell, Change, Changes, ConnectConfig, Design,
+    Dialect, Driver, Editing, Error, Execution, Exploration, ExploreQuery, Filters, Kind, Node,
+    NodeKind, Place, Planned, Product, Relation, Result, Search, Session, Syntax, TableQuery,
+    Target, Work, async_trait, import::hexadecimal,
 };
 use tokio::{
     sync::{Mutex, MutexGuard},
@@ -70,6 +72,8 @@ const PRODUCTS: &[Product] = &[Product {
         restore: false,
         new_table: None,
         transactions: true,
+        actions: action::ACTIONS,
+        editor: design::EDITOR,
     },
 }];
 
@@ -224,6 +228,48 @@ impl Session for SqlServerSession {
             query.offset, query.limit
         ));
         Ok((Box::new(reader), statement))
+    }
+
+    async fn plan_action(
+        &self,
+        path: &[String],
+        kind: NodeKind,
+        action: &Action,
+    ) -> Result<Planned> {
+        action::plan(Path::of(path)?, kind, action)
+    }
+
+    async fn act(&self, path: &[String], _action: &Action, sql: &str) -> Result<()> {
+        // Only a cursor is held to reading, and this is none.
+        if self.connector.config.read_only {
+            return Err(Error::Unsupported("this connection is read-only".into()));
+        }
+        let path = Path::of(path)?;
+        let mut client = self.connector.connect(Some(path.database)).await?;
+        action::run(&mut client, sql).await
+    }
+
+    async fn design(&self, path: &[String]) -> Result<Design> {
+        design::read(&mut *self.browse().await?, Path::of(path)?).await
+    }
+
+    async fn plan_design(
+        &self,
+        path: &[String],
+        _known: &Design,
+        changes: &Changes,
+        create: bool,
+    ) -> Result<Work> {
+        design::plan(&mut *self.browse().await?, Path::of(path)?, changes, create).await
+    }
+
+    async fn reshape(&self, path: &[String], _changes: &Changes, work: &Work) -> Result<Applied> {
+        // As in `act`.
+        if self.connector.config.read_only {
+            return Err(Error::Unsupported("this connection is read-only".into()));
+        }
+        let database = Path::of(path)?.database;
+        design::run(self.connector.connect(Some(database)).await?, work).await
     }
 
     async fn filters(&self, path: &[String]) -> Result<Filters> {

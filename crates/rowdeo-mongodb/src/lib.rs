@@ -1,12 +1,14 @@
 //! MongoDB driver, with a client of its own. Documents become rows, and statements are written as
 //! in the MongoDB shell.
 
+mod action;
 mod address;
 mod certificate;
 mod client;
 mod command;
 mod connect;
 mod describe;
+mod design;
 mod edit;
 mod execution;
 mod explore;
@@ -23,11 +25,11 @@ use std::sync::Arc;
 
 use bson::{Document, doc};
 use rowdeo_core::{
-    ALL_ROWS, Address, Applied, Capabilities, Cell, Change, Column, ConnectConfig, Container,
-    Driver, Editing, Effect, Error, Execution, Exploration, ExploreQuery, Filters, Import,
-    ImportPlan, ImportTable, Kind, Language, Node, NodeKind, Product, Relation, Result, Search,
-    Session, Shape as Held, Syntax, TableQuery, Target, async_trait, cluster::Pasted, filter::Test,
-    keep::Kept, relations,
+    ALL_ROWS, Action, Address, Applied, Capabilities, Cell, Change, Changes, Column, ConnectConfig,
+    Container, Design, Driver, Editing, Effect, Error, Execution, Exploration, ExploreQuery,
+    Filters, Import, ImportPlan, ImportTable, Kind, Language, Node, NodeKind, Planned, Product,
+    Relation, Result, Search, Session, Shape as Held, Syntax, TableQuery, Target, Work,
+    async_trait, cluster::Pasted, filter::Test, keep::Kept, relations,
 };
 use tokio::sync::Mutex;
 
@@ -73,6 +75,8 @@ const fn product(id: &'static str, name: &'static str) -> Product {
             restore: false,
             new_table: Some(Container::Database),
             transactions: false,
+            actions: action::ACTIONS,
+            editor: design::EDITOR,
         },
     }
 }
@@ -309,6 +313,41 @@ impl Session for MongoSession {
         let (execution, exploration) =
             explore::explore(client, table_path(&query.path)?, query).await?;
         Ok((Box::new(execution), exploration))
+    }
+
+    async fn plan_action(
+        &self,
+        path: &[String],
+        kind: NodeKind,
+        action: &Action,
+    ) -> Result<Planned> {
+        let (_, collection) = table_path(path)?;
+        Ok(action::plan(collection, kind, action))
+    }
+
+    async fn act(&self, path: &[String], action: &Action, _sql: &str) -> Result<()> {
+        let mut client = self.connector.connect().await?;
+        action::run(&mut client, table_path(path)?, action).await
+    }
+
+    async fn design(&self, path: &[String]) -> Result<Design> {
+        let mut client = self.connector.connect().await?;
+        design::read(&mut client, table_path(path)?).await
+    }
+
+    async fn plan_design(
+        &self,
+        path: &[String],
+        _known: &Design,
+        changes: &Changes,
+        create: bool,
+    ) -> Result<Work> {
+        design::plan(table_path(path)?.1, changes, create)
+    }
+
+    async fn reshape(&self, path: &[String], changes: &Changes, work: &Work) -> Result<Applied> {
+        let mut client = self.connector.connect().await?;
+        design::run(&mut client, table_path(path)?, changes, work).await
     }
 
     async fn filters(&self, path: &[String]) -> Result<Filters> {

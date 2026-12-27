@@ -1,7 +1,9 @@
 //! PostgreSQL, and the databases that speak its protocol.
 
+mod action;
 mod backup;
 mod definition;
+mod design;
 mod edit;
 mod execution;
 mod explore;
@@ -17,10 +19,10 @@ mod search;
 use std::{collections::HashMap, error::Error as _, path::Path, sync::Arc, time::Duration};
 
 use rowdeo_core::{
-    ALL_ROWS, Applied, Cell, Change, ConnectConfig, Dialect, Driver, Editing, Error, Execution,
-    Exploration, ExploreQuery, Filters, Import, ImportPlan, ImportTable, Kind, Node, Place,
-    Product, READ_ONLY_REFUSAL, Relation, Result, Search, Session, Shape, Syntax, TableQuery,
-    Target, Tls, Way, async_trait,
+    ALL_ROWS, Action, Applied, Cell, Change, Changes, ConnectConfig, Design, Dialect, Driver,
+    Editing, Error, Execution, Exploration, ExploreQuery, Filters, Import, ImportPlan, ImportTable,
+    Kind, Node, NodeKind, Place, Planned, Product, READ_ONLY_REFUSAL, Relation, Result, Search,
+    Session, Shape, Syntax, TableQuery, Target, Tls, Way, Work, async_trait,
     backup::{Contents, Copied, Copying, Place as Where},
     explore::Scope,
     import::hexadecimal,
@@ -300,6 +302,42 @@ impl Session for PostgresSession {
         }
         let browsing = self.browse(database).await?;
         definition::read(&browsing.client, schema, relation).await
+    }
+
+    async fn plan_action(
+        &self,
+        path: &[String],
+        kind: NodeKind,
+        action: &Action,
+    ) -> Result<Planned> {
+        let [_, schema, relation] = table_path(path)?;
+        action::plan(schema, relation, kind, action)
+    }
+
+    async fn act(&self, path: &[String], _action: &Action, sql: &str) -> Result<()> {
+        let [database, ..] = table_path(path)?;
+        action::run(&self.connector, database, sql).await
+    }
+
+    async fn design(&self, path: &[String]) -> Result<Design> {
+        let path = table_path(path)?;
+        let browsing = self.browse(&path[0]).await?;
+        design::read(&browsing.client, path).await
+    }
+
+    async fn plan_design(
+        &self,
+        path: &[String],
+        _known: &Design,
+        changes: &Changes,
+        create: bool,
+    ) -> Result<Work> {
+        design::plan(table_path(path)?, changes, create)
+    }
+
+    async fn reshape(&self, path: &[String], _changes: &Changes, work: &Work) -> Result<Applied> {
+        let [database, ..] = table_path(path)?;
+        design::run(&self.connector, database, work).await
     }
 
     async fn filters(&self, path: &[String]) -> Result<Filters> {

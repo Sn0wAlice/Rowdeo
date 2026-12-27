@@ -33,6 +33,10 @@ export interface Product {
     newTable: "connection" | "database" | "schema" | null;
     /** A transaction can stay open while the user thinks. */
     transactions: boolean;
+    /** The kinds of nodes that accept each action. */
+    actions: Record<Action["type"], Node["kind"][]>;
+    /** What the form of a table offers, or null when Rowdeo cannot change the tables. */
+    editor: TableEditor | null;
   };
   syntax: Syntax;
   /** The DNS records that list the servers of a host. Null when a connection has only one. */
@@ -913,3 +917,124 @@ export type ToPlan =
   | { type: "cancelled" };
 
 export type FromPlan = { type: "ready" } | { type: "cancel" } | { type: "measure" };
+
+/** What can be done to a whole table or view (`Action` in rowdeo-core). */
+export type Action = { type: "rename"; name: string } | { type: "empty" } | { type: "drop" };
+
+/** What the user reviews. Both `sql` and `state` go back with `act`, which refuses if they changed. */
+export interface ActionReview {
+  sql: string;
+  notes: string[];
+  state: string;
+}
+
+export type PartKind = "primary" | "unique" | "foreign" | "check" | "index";
+
+/** `Editor` in rowdeo-core. */
+export interface TableEditor {
+  /** Tables have declared columns. */
+  columns: boolean;
+  /** A column says whether it accepts NULL. Otherwise its type does. */
+  nullable: boolean;
+  /** The server can number the rows in a new column. */
+  automatic: boolean;
+  /** And start or stop doing it in a column that exists. */
+  automaticLater: boolean;
+  /** The parts of a new table, then those that can change later. */
+  create: PartKind[];
+  alter: PartKind[];
+  uniqueIndex: boolean;
+  descending: boolean;
+  /** Empty when there is no choice. */
+  methods: string[];
+  rules: string[];
+  types: string[];
+}
+
+/** `Field` in rowdeo-core. Types and default values are SQL. */
+export interface DesignColumn {
+  name: string;
+  typeName: string;
+  nullable: boolean;
+  default: string | null;
+  automatic: boolean;
+  /** SQL that makes it from other columns: it can only be renamed or dropped. */
+  computed: string | null;
+  /** SQL of what else it has, which stays as it is. */
+  other: string | null;
+}
+
+/** A key, a check or an index (`Part` in rowdeo-core). Only the fields of its kind are used. */
+export interface DesignPart {
+  kind: PartKind;
+  name: string;
+  columns: { name: string; descending: boolean }[];
+  unique: boolean;
+  method: string;
+  /** The table that a foreign key refers to, and its columns. */
+  to: string[];
+  others: string[];
+  onDelete: string;
+  onUpdate: string;
+  expression: string;
+  /** Its SQL, when it has what the form does not show: it can only stay or go. */
+  fixed: string | null;
+}
+
+export interface Design {
+  columns: DesignColumn[];
+  parts: DesignPart[];
+}
+
+/** `was`: its place in the `Design` that the form was filled with, or null when it is new. */
+export interface DesignDraft {
+  columns: ({ was: number | null } & DesignColumn)[];
+  parts: ({ was: number | null } & DesignPart)[];
+}
+
+/** What the user reviews. The statements go back with `reshape`, which refuses if they changed. */
+export interface DesignReview {
+  statements: string[];
+  notes: string[];
+  /** What the table will not hold any more. */
+  lost: string[];
+  allOrNothing: boolean;
+}
+
+export interface Reshaped {
+  /** The first statements, done for good. */
+  applied: number;
+  error: string | null;
+  /** The connection was: nobody knows what became of the last statement. */
+  lost: boolean;
+}
+
+export type ToDesign =
+  | {
+      type: "open";
+      connection: string;
+      language: Language;
+      editor: TableEditor;
+      create: boolean;
+      /** Of the table, or of what will hold the new one. */
+      path: string[];
+      design: Design;
+      /** What just happened, if anything did. */
+      message: { text: string; failed: boolean } | null;
+    }
+  /** The table that a foreign key will refer to. */
+  | { type: "picked"; part: number; path: string[] }
+  | { type: "columns"; path: string[]; names: string[] }
+  | ({ type: "review" } & DesignReview)
+  | { type: "refused"; message: string };
+
+export type FromDesign =
+  | { type: "ready" }
+  /** Throws away what was changed. */
+  | { type: "reload" }
+  /** `part`: its key in the form. */
+  | { type: "pick"; part: number }
+  | { type: "columns"; path: string[] }
+  | { type: "review"; name: string; draft: DesignDraft }
+  | { type: "apply" }
+  | { type: "openTable" };

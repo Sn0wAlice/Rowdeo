@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Cell, Column, Driver, Error, Result};
+use crate::{Cell, Column, Driver, Error, Language, Result, Session};
 
 /// Longer statements are refused by some servers.
 const ROWS_PER_INSERT: usize = 500;
@@ -195,6 +195,116 @@ pub fn update(
     Ok(sql)
 }
 
+/// A statement to start from.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Template {
+    pub name: &'static str,
+    pub sql: String,
+}
+
+/// The statements that make the table or the view at `path`, then some on its columns. Those of the
+/// other languages are not written.
+pub async fn starters(
+    driver: &dyn Driver,
+    session: &dyn Session,
+    path: &[String],
+    writable: bool,
+) -> Result<Vec<Template>> {
+    let mut all = vec![];
+    if let Some(sql) = session.definition(path).await? {
+        all.push(Template {
+            name: "CREATE",
+            sql,
+        });
+    }
+    if matches!(driver.syntax().language, Language::Sql) {
+        let columns = session.introspect(path).await?.into_iter();
+        let columns = columns.map(|node| Column {
+            name: node.name,
+            type_name: node.detail.unwrap_or_default(),
+        });
+        let columns: Vec<_> = columns.collect();
+        let target = session.target(path).await?;
+        let parameters = !session.parameters("SELECT :a").is_empty();
+        all.extend(templates(driver, &target, &columns, writable, parameters));
+    }
+    Ok(all)
+}
+
+/// Statements on every column of a table, or only the one that reads it when it is not `writable`.
+/// With `parameters`, the values are `:name`, which Rowdeo asks for. Otherwise a comment holds their
+/// place: the server refuses the statement until the user fills it in.
+pub fn templates(
+    driver: &dyn Driver,
+    target: &Target,
+    columns: &[Column],
+    writable: bool,
+    parameters: bool,
+) -> Vec<Template> {
+    let value = |name: &str| {
+        if !parameters {
+            let known = columns.iter().find(|column| column.name == name);
+            let type_name = known.map_or("value", |column| &column.type_name);
+            return format!("/* {} */", type_name.replace("*/", "").replace("/*", ""));
+        }
+        let is_plain = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        if is_plain {
+            return format!(":{name}");
+        }
+        let at = columns.iter().position(|column| column.name == name);
+        format!(":value_{}", at.map_or(0, |at| at + 1))
+    };
+    let lines = |parts: Vec<String>| parts.join(",\n    ");
+    let quoted = |columns: &[&Column]| {
+        let names = columns.iter().map(|column| driver.quote(&column.name));
+        lines(names.collect())
+    };
+    let equal = |name: &str| format!("{} = {}", target.column(driver, name), value(name));
+
+    let table = &target.name;
+    let all: Vec<_> = columns.iter().collect();
+    let mut templates = vec![];
+    let mut add = |name, sql| templates.push(Template { name, sql });
+    if !all.is_empty() {
+        let sql = format!("SELECT\n    {}\nFROM {table};\n", quoted(&all));
+        add("SELECT", sql);
+    }
+    if !writable {
+        return templates;
+    }
+    let written = all.iter().filter(|column| target.is_writable(&column.name));
+    let written: Vec<_> = written.copied().collect();
+    if !written.is_empty() {
+        let values = written.iter().map(|column| value(&column.name)).collect();
+        let before = target.before_values.as_deref();
+        let before = before.map_or(String::new(), |sql| format!("{sql} "));
+        let sql = format!(
+            "INSERT INTO {table} (\n    {}\n)\n{before}VALUES (\n    {}\n);\n",
+            quoted(&written),
+            lines(values)
+        );
+        add("INSERT", sql);
+    }
+    // Without a key, nothing tells which row the user means.
+    if target.key.is_empty() {
+        return templates;
+    }
+    let row = target.key.iter().map(|name| equal(name));
+    let row = row.collect::<Vec<_>>().join("\n    AND ");
+    let set = written.iter().map(|column| &column.name);
+    let set: Vec<_> = set
+        .filter(|name| !target.key.contains(name))
+        .map(|name| equal(name))
+        .collect();
+    if !set.is_empty() {
+        let sql = format!("UPDATE {table}\nSET\n    {}\nWHERE {row};\n", lines(set));
+        add("UPDATE", sql);
+    }
+    add("DELETE", format!("DELETE FROM {table}\nWHERE {row};\n"));
+    templates
+}
+
 /// What goes after IN: each value once, without NULL, which IN never finds.
 pub fn list(driver: &dyn Driver, columns: &[Column], rows: &[Vec<Cell>]) -> Result<String> {
     let [column] = columns else {
@@ -360,6 +470,39 @@ mod tests {
         assert!(update(&Fake, &target, &all[1..], &rows).is_err());
         target.key.clear();
         assert!(update(&Fake, &target, &all, &rows).is_err());
+    }
+
+    #[test]
+    fn writes_statements_to_fill_in() {
+        let target = Target {
+            name: "t".into(),
+            key: vec!["id".into()],
+            computed: vec!["sum".into()],
+            ..Target::default()
+        };
+        let all = columns(&["id", "a b", "sum"]);
+        let sql = |writable, parameters| {
+            let all = templates(&Fake, &target, &all, writable, parameters);
+            let all = all.into_iter().map(|template| template.sql);
+            all.map(|sql| sql.split_whitespace().collect::<Vec<_>>().join(" "))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            sql(true, true),
+            [
+                "SELECT \"id\", \"a b\", \"sum\" FROM t;",
+                "INSERT INTO t ( \"id\", \"a b\" ) VALUES ( :id, :value_2 );",
+                "UPDATE t SET \"a b\" = :value_2 WHERE \"id\" = :id;",
+                "DELETE FROM t WHERE \"id\" = :id;",
+            ]
+        );
+        assert_eq!(sql(true, false)[3], "DELETE FROM t WHERE \"id\" = /* t */;");
+        assert_eq!(sql(false, true).len(), 1);
+        let keyless = Target {
+            key: vec![],
+            ..target.clone()
+        };
+        assert_eq!(templates(&Fake, &keyless, &all, true, true).len(), 2);
     }
 
     #[test]

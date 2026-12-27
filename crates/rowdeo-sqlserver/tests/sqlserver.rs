@@ -1233,3 +1233,118 @@ fn keeps_scripts_without_their_secrets() {
     let long = keep(&format!("SELECT '{}'", "a".repeat(100_000)));
     assert!(!long.whole && long.text.len() < 100);
 }
+
+#[tokio::test]
+async fn renames_empties_and_drops() {
+    let site = rowdeo_testkit::Site {
+        config: config(false),
+        parent: &["demo", "scratch"],
+        prefix: "scratch.",
+        table: "(id int PRIMARY KEY, name nvarchar(50))",
+    };
+    rowdeo_testkit::check_actions(&SqlServerDriver, "sqlserver", site).await;
+}
+
+#[tokio::test]
+async fn changes_and_makes_tables() {
+    let site = rowdeo_testkit::Site {
+        config: config(false),
+        parent: &["demo", "scratch"],
+        prefix: "scratch.",
+        table: "(id int PRIMARY KEY, name nvarchar(50))",
+    };
+    rowdeo_testkit::check_design(
+        &SqlServerDriver,
+        "sqlserver",
+        site,
+        ["int", "bigint", "nvarchar(50)"],
+    )
+    .await;
+}
+
+/// What the form does not show stays as it is, or the driver refuses.
+#[tokio::test]
+async fn keeps_what_the_form_does_not_show() {
+    let session = connect(false).await;
+    let session = &*session;
+    let mut execution = session.open().await.unwrap();
+    let [table, parent] = ["t", "p"].map(|name| format!("shape_{name}_{}", std::process::id()));
+    let sql = |text: &str| text.replace("$t", &table).replace("$p", &parent);
+    for text in [
+        "CREATE TABLE scratch.$p (id int PRIMARY KEY)",
+        "INSERT INTO scratch.$p VALUES (1)",
+        "CREATE TABLE scratch.$t (
+            id int IDENTITY(10, 5) PRIMARY KEY,
+            p int CONSTRAINT away_$t REFERENCES scratch.$p (id) ON DELETE CASCADE,
+            name nvarchar(20) COLLATE Latin1_General_BIN2 NOT NULL CONSTRAINT df_$t DEFAULT N'a,)''b',
+            twice AS (p * 2) PERSISTED,
+            few int SPARSE NULL,
+            hidden varchar(20) MASKED WITH (FUNCTION = 'default()') NULL,
+            amount decimal(10, 2) NULL,
+            CONSTRAINT more_$t CHECK (amount > 0))",
+        "CREATE INDEX partly ON scratch.$t (name) INCLUDE (amount) WHERE amount > 1",
+        "CREATE INDEX back ON scratch.$t (p DESC, amount)",
+        "INSERT INTO scratch.$t (p, amount) VALUES (1, 2.5)",
+    ] {
+        run(&mut execution, &sql(text)).await.unwrap();
+    }
+    let path = ["demo", "scratch", &table].map(String::from);
+    let order = async || rowdeo_testkit::order(session, &path).await.unwrap();
+    let apply = async |order: &_| {
+        rowdeo_testkit::reshape(&SqlServerDriver, "sqlserver", session, order).await
+    };
+    let mut wanted = order().await;
+    let parts = wanted.draft.parts.iter();
+    let fixed: Vec<_> = parts
+        .filter(|part| part.now.fixed.is_some())
+        .map(|part| &*part.now.name)
+        .collect();
+    assert_eq!(fixed, ["partly"]);
+    assert!(wanted.draft.columns[3].now.computed.is_some());
+    let mut parts = wanted.draft.parts.iter();
+    let key = parts.find(|part| part.now.kind == rowdeo_core::PartKind::Foreign);
+    assert_eq!(key.unwrap().now.to, ["demo", "scratch", &parent]);
+
+    // Its filter and its index hold the column, and its default would hold its type.
+    wanted.draft.columns[2].now.type_name = "nvarchar(30) COLLATE Latin1_General_BIN2".into();
+    let (work, done) = apply(&wanted).await.unwrap();
+    assert!(work.all_or_nothing);
+    assert!(done.error.is_none(), "{done:?} {work:#?}");
+    let name = &order().await.draft.columns[2].now;
+    assert_eq!(name.type_name, "nvarchar(30) COLLATE Latin1_General_BIN2");
+    let kept = sql("SELECT count(*) FROM sys.default_constraints WHERE name = 'df_$t'");
+    let kept = run(&mut execution, &kept).await.unwrap().1;
+    assert_eq!(kept[0][0].as_deref(), Some("1"));
+
+    // The server would silently show what is masked.
+    for at in [4, 5] {
+        let mut wanted = order().await;
+        wanted.draft.columns[at].now.type_name = "nvarchar(40)".into();
+        let refused = apply(&wanted).await.map(drop).unwrap_err().to_string();
+        assert!(refused.contains("would forget it"), "{refused}");
+    }
+
+    // After an error in the middle, all is as it was.
+    let mut wanted = order().await;
+    wanted.draft.columns[2].now.name = "la]b'el".into();
+    wanted.draft.columns[4].now.default = Some("1".into());
+    wanted.draft.columns[6].now.type_name = "decimal(2, 1)".into();
+    let (work, done) = apply(&wanted).await.unwrap();
+    assert!(work.statements.len() > 3 && done.error.is_some() && done.count == 0);
+    assert_eq!(order().await.state, wanted.state);
+
+    // No other statement gets in, though the language needs nothing between two of them.
+    let mut wanted = order().await;
+    let bad = sql("int DROP TABLE scratch.$p");
+    wanted.draft.columns[6].now.type_name = bad;
+    apply(&wanted).await.map(drop).unwrap_err();
+    let mut wanted = order().await;
+    wanted.draft.columns[6].now.default = Some(sql("1 DROP TABLE scratch.$p"));
+    let (_, done) = apply(&wanted).await.unwrap();
+    assert!(done.error.is_some() && done.count == 0);
+    for name in [&table, &parent] {
+        run(&mut execution, &format!("DROP TABLE scratch.{name}"))
+            .await
+            .unwrap();
+    }
+}

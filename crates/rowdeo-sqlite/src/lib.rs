@@ -1,6 +1,8 @@
 //! SQLite driver: files, and the libSQL server.
 
+mod action;
 mod backup;
+mod design;
 mod edit;
 mod explore;
 mod file;
@@ -15,10 +17,10 @@ mod value;
 use std::{path::Path, sync::Arc, time::Duration};
 
 use rowdeo_core::{
-    ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Container, Dialect,
-    Driver, Editing, Error, Execution, Exploration, ExploreQuery, Filters, Import, ImportPlan,
-    ImportTable, Kind, Node, Product, Relation, Result, Search, Session, Shape, TableQuery, Target,
-    Way, async_trait,
+    ALL_ROWS, Action, Actions, Address, Applied, Capabilities, Cell, Change, Changes,
+    ConnectConfig, Container, Design, Dialect, Driver, Editing, Error, Execution, Exploration,
+    ExploreQuery, Filters, Import, ImportPlan, ImportTable, Kind, Node, NodeKind, Planned, Product,
+    Relation, Result, Search, Session, Shape, TableQuery, Target, Way, Work, async_trait,
     backup::{Contents, Copied, Copying, Place as Where},
     import::hexadecimal,
     lex::parameter_names,
@@ -46,6 +48,8 @@ const CAPABILITIES: Capabilities = Capabilities {
     restore: true,
     new_table: Some(Container::Connection),
     transactions: true,
+    actions: action::ACTIONS,
+    editor: design::EDITOR,
 };
 
 const POCKETBASE: &str = "pocketbase";
@@ -72,6 +76,8 @@ const PRODUCTS: &[Product] = &[
         capabilities: Capabilities {
             // It only knows the tables that it made.
             new_table: None,
+            actions: Actions::NONE,
+            editor: None,
             ..CAPABILITIES
         },
     },
@@ -267,6 +273,49 @@ impl Session for SqliteSession {
     async fn definition(&self, path: &[String]) -> Result<Option<String>> {
         let mut connection = self.connector.connect().await?;
         introspect::definition(&mut *connection, table_name(path)?).await
+    }
+
+    async fn plan_action(
+        &self,
+        path: &[String],
+        kind: NodeKind,
+        action: &Action,
+    ) -> Result<Planned> {
+        let mut connection = self.connector.connect().await?;
+        action::plan(&mut *connection, table_name(path)?, kind, action).await
+    }
+
+    async fn act(&self, path: &[String], _action: &Action, sql: &str) -> Result<()> {
+        table_name(path)?;
+        action::run(&mut *self.connector.connect().await?, sql).await
+    }
+
+    async fn design(&self, path: &[String]) -> Result<Design> {
+        let mut connection = self.connector.connect().await?;
+        design::read(&mut *connection, table_name(path)?).await
+    }
+
+    async fn plan_design(
+        &self,
+        path: &[String],
+        known: &Design,
+        changes: &Changes,
+        create: bool,
+    ) -> Result<Work> {
+        let mut connection = self.connector.connect().await?;
+        design::plan(
+            &mut *connection,
+            table_name(path)?,
+            known,
+            changes,
+            create,
+            matches!(self.connector, Connector::Server(_)),
+        )
+        .await
+    }
+
+    async fn reshape(&self, _path: &[String], _changes: &Changes, work: &Work) -> Result<Applied> {
+        design::run(&mut *self.connector.connect().await?, work).await
     }
 
     async fn filters(&self, path: &[String]) -> Result<Filters> {
