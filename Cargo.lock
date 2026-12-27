@@ -2034,6 +2034,8 @@ dependencies = [
  "base64 0.23.1",
  "bson",
  "chrono",
+ "md-5",
+ "percent-encoding",
  "rowdeo-core",
  "rowdeo-testkit",
  "rustls",

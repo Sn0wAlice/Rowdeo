@@ -86,6 +86,7 @@ fn config(file: &str, read_only: bool) -> ConnectConfig {
         database: None,
         tls: Tls::Disable,
         read_only,
+        cluster: Default::default(),
     }
 }
 

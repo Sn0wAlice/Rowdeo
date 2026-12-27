@@ -33,6 +33,7 @@ fn config(port: u16, read_only: bool) -> ConnectConfig {
         database: Some("demo".into()),
         tls: Tls::Disable,
         read_only,
+        cluster: Default::default(),
     }
 }
 

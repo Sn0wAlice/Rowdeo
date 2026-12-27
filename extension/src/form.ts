@@ -33,13 +33,20 @@ export function openConnectionForm(
       return;
     }
     if (message.type === "browse") {
-      const [file] = (await vscode.window.showOpenDialog({ title: "Choose the database" })) ?? [];
+      const { field } = message;
+      const title = field === "file" ? "Choose the database" : "Choose the certificate";
+      const [file] = (await vscode.window.showOpenDialog({ title })) ?? [];
       if (file) {
-        post({ type: "file", path: file.fsPath });
+        post({ type: "file", field, path: file.fsPath });
       }
       return;
     }
     try {
+      if (message.type === "address") {
+        const { driver, text } = message;
+        post({ type: "address", address: await connections.address(driver, text) });
+        return;
+      }
       if (message.type === "test") {
         const { serverVersion, gap } = await connections.test(
           message.connection,

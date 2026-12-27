@@ -62,6 +62,7 @@ impl Server {
                 None => Tls::Disable,
             },
             read_only: false,
+            cluster: Default::default(),
         }
     }
 

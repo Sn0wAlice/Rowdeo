@@ -90,7 +90,15 @@ impl Execution for MongoExecution {
                 (Some(cursor).filter(|cursor| cursor.id != 0), documents)
             }
             Answer::Count => {
-                let count = number_of(answer.get("n")).unwrap_or(0);
+                // Nothing to count gives no document.
+                let count = match answer.contains_key("cursor") {
+                    true => opened(answer)?
+                        .1
+                        .first()
+                        .and_then(|one| number_of(one.get("n"))),
+                    false => number_of(answer.get("n")),
+                };
+                let count = count.unwrap_or(0);
                 (None, vec![doc! { "count": count }])
             }
             Answer::Values(field) => {

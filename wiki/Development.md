@@ -25,6 +25,8 @@ The other databases start one at a time, by their name in the `compose.yml` of `
 
 The backups of PostgreSQL need no tool on your computer: set `rowdeo.postgres.toolsFolder` to the full path of `testdata/postgres/tools`, whose scripts run those of the test image. `testdata/postgres/linux.sh 16 17 18` tests them on Linux with these versions, with TLS and settings that must be ignored. For MySQL and MariaDB, use `testdata/mysql/tools` the same way, and `testdata/mysql/linux.sh mysql:8.4.13 mariadb:11.4`.
 
+`testdata/mongodb/linux.sh` tests MongoDB on Linux with a replica set of three members, TLS, client certificates and elections. It takes 2.5 GB of memory, and removes everything at the end.
+
 ## Check
 
 ```bash

@@ -28,6 +28,7 @@ fn config() -> ConnectConfig {
         database: None,
         tls: Tls::Disable,
         read_only: false,
+        cluster: Default::default(),
     }
 }
 

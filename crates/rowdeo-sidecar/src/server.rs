@@ -354,6 +354,13 @@ struct KeepParams {
     sql: String,
 }
 
+/// The text may hold a password.
+#[derive(Deserialize)]
+struct AddressParams {
+    product: String,
+    text: String,
+}
+
 #[derive(Deserialize)]
 struct LayoutParams {
     /// Each database reads SQL its own way.
@@ -633,6 +640,7 @@ impl Server {
             "relations" => rpc::params(params).and_then(|p| self.relations(p)),
             "definition" => rpc::params(params).and_then(|p| self.definition(p)),
             "remember" => rpc::params(params).and_then(|p| self.remember(&p)),
+            "address" => rpc::params(params).and_then(|p| self.address(&p)),
             "layout" => rpc::params(params).and_then(|p| self.layout(&p)),
             "filters" => rpc::params(params).and_then(|p| self.filters(p)),
             "compose" => rpc::params(params).and_then(|p| self.compose(p)),
@@ -682,6 +690,7 @@ impl Server {
             driver.products().iter().map(|product| {
                 let mut product = json!(product);
                 product["syntax"] = json!(driver.syntax());
+                product["service"] = json!(driver.service());
                 product
             })
         });
@@ -1022,6 +1031,12 @@ impl Server {
     fn remember(&self, params: &KeepParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
         let kept = keep::keep(&params.sql, self.driver(&params.product)?.as_ref());
         Ok(async move { Ok(json!(kept)) }.boxed())
+    }
+
+    /// Connects to nothing.
+    fn address(&self, params: &AddressParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let read = json!(self.driver(&params.product)?.address(&params.text)?);
+        Ok(async move { Ok(read) }.boxed())
     }
 
     /// Needs no connection, and runs nothing.

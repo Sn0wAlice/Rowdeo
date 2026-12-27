@@ -33,6 +33,8 @@ export interface Product {
     transactions: boolean;
   };
   syntax: Syntax;
+  /** The DNS records that list the servers of a host. Null when a connection has only one. */
+  service: string | null;
 }
 
 /** `mongodb`: as in its shell. */
@@ -72,6 +74,27 @@ export interface Connection {
   database?: string;
   tls: "verify" | "disable";
   readOnly: boolean;
+  /** Only for a product with a `service`. The host is then a list, or a name when `srv`. */
+  cluster?: Cluster;
+}
+
+export interface Cluster {
+  /** The DNS says which servers the host stands for. */
+  srv: boolean;
+  replicaSet: string;
+  authDatabase: string;
+  /** Path of a file with a certificate and its key. */
+  certificate: string;
+}
+
+/** An address that the user pasted, cut by the driver. */
+export interface Pasted extends Cluster {
+  user: string;
+  password: string;
+  host: string;
+  port: number | null;
+  database: string;
+  notes: string[];
 }
 
 export interface Column {
@@ -229,7 +252,8 @@ export interface FormValues {
 
 export type ToForm =
   | { type: "edit"; products: Product[]; connection: Connection | undefined }
-  | { type: "file"; path: string }
+  | { type: "file"; field: "file" | "certificate"; path: string }
+  | { type: "address"; address: Pasted }
   | { type: "result"; ok: boolean; message: string };
 
 /** What the user chose in the import page. */
@@ -498,7 +522,11 @@ export type ToBackup =
 export type FromBackup = { type: "ready" | "copy" | "cancel" | "reveal" | "add" };
 
 export type FromForm =
-  { type: "ready" } | { type: "browse" } | ({ type: "save" | "test" } & FormValues);
+  | { type: "ready" }
+  | { type: "browse"; field: "file" | "certificate" }
+  /** It may hold a password. */
+  | { type: "address"; driver: string; text: string }
+  | ({ type: "save" | "test" } & FormValues);
 
 /** Answer of the sidecar to `fetch`. */
 export interface Batch {
