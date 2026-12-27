@@ -1,7 +1,7 @@
 // The filters of the columns, and how they go in the WHERE field. No page and no SQL here: the
 // driver writes the conditions, and this is tested alone.
 
-import type { FilterColumn, Test } from "../src/messages.ts";
+import type { FilterColumn, Language, Test } from "../src/messages.ts";
 
 /** Days counted from today, both included. */
 const PERIODS = {
@@ -107,6 +107,8 @@ export class Where {
   /** What the user wrote, or what came from somewhere else. */
   #base = "";
   #conditions = new Map<string, Condition>();
+  /** Objects of MongoDB are joined in another way than SQL. */
+  language: Language = "sql";
 
   get text(): string {
     const conditions = [...this.#conditions.values()].map(({ sql }) => sql);
@@ -115,6 +117,10 @@ export class Where {
     }
     // ponytail: on one line, like the filters of Explore, so a comment at the end hides what
     // follows. The server then reports the open parenthesis.
+    if (this.language === "mongodb") {
+      const all = this.#base.trim() === "" ? conditions : [this.#base.trim(), ...conditions];
+      return all.length === 1 ? (all[0] ?? "") : `{ $and: [${all.join(", ")}] }`;
+    }
     const base = this.#base.trim() === "" ? [] : [`(${this.#base})`];
     return [...base, ...conditions].join(" AND ");
   }

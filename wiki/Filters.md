@@ -1,6 +1,6 @@
 # Filter rows
 
-A [table tab](Browse-Tables#the-table-tab) has one filter: the text after `WHERE`. On MongoDB it is [an object](MongoDB#the-table-tab), and columns have no filter of their own yet. Write it yourself, let the columns write it for you, or do both. The server filters, so the whole table is searched. **Rows**, [**Explore**](Explore-Tables) and [**Export…**](Export-Rows) all use it.
+A [table tab](Browse-Tables#the-table-tab) has one filter: the text after `WHERE`. On MongoDB it is [an object](MongoDB#the-table-tab). Write it yourself, let the columns write it for you, or do both. The server filters, so the whole table is searched. **Rows**, [**Explore**](Explore-Tables) and [**Export…**](Export-Rows) all use it.
 
 ## Filter a column
 
@@ -30,7 +30,9 @@ Each condition is added to the text of the `WHERE` field with `AND`, and what yo
 
 Once you change the text yourself, Rowdeo no longer knows which part belongs to which column. The funnels empty, your text stays as it is, and the next filter of a column is added to it.
 
-Do not end your text with a `--` comment: it would hide the conditions that follow.
+Do not end your text with a `--` comment, or `//` on MongoDB: it would hide the conditions that follow.
+
+On MongoDB, conditions are joined with `$and` instead.
 
 ## Save a filter
 

@@ -8,6 +8,10 @@ const FILES: Record<Language, string> = { sql: "sql", mongodb: "rowdeo-mongodb" 
 export const isQuery = (document: vscode.TextDocument): boolean =>
   Object.values(FILES).includes(document.languageId);
 
+/** What this file is written in. SQL when Rowdeo does not know. */
+export const languageOf = (document: vscode.TextDocument): Language =>
+  document.languageId === FILES.mongodb ? "mongodb" : "sql";
+
 export const openQuery = async (
   language: Language,
   content: string,

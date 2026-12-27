@@ -113,7 +113,7 @@ pub async fn describe(session: &dyn Session, path: &[String]) -> Result<(Vec<Sub
     Ok((filters.subjects, filters.day.is_some()))
 }
 
-/// SQL that can go next to AND.
+/// SQL that can go next to AND, or an object in the language of MongoDB.
 pub async fn condition(
     driver: &dyn Driver,
     session: &dyn Session,
@@ -139,6 +139,9 @@ pub async fn condition(
         type_name,
         ..
     } = subject;
+    if let Some(written) = driver.condition(column, type_name, test) {
+        return written;
+    }
     // What goes after the column, for a value and for the others.
     let equal = |value: &String, one: &str, several: &str| {
         let values = match filters.values {

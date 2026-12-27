@@ -1,9 +1,11 @@
-// Suggestions of the SQL editor: feeds `complete.ts` with what the servers say.
+// Suggestions of the editor: feeds `complete.ts` and `completeMongodb.ts` with what the servers say.
 
 import * as vscode from "vscode";
 import { complete, type Catalog, type Suggestion } from "./complete.ts";
+import { completeMongodb } from "./completeMongodb.ts";
 import type { Connections } from "./connections.ts";
 import type { Connection, Node, Syntax } from "./messages.ts";
+import { languageOf } from "./languages.ts";
 import type { Sidecar } from "./sidecar.ts";
 
 /** After that, a table created meanwhile shows up without a refresh. */
@@ -31,6 +33,7 @@ const STANDARD: Syntax = {
 
 export class Completion implements vscode.CompletionItemProvider {
   static readonly triggers = [".", "'", '"', "`", "["];
+  static readonly mongodbTriggers = [".", "'", '"', "$"];
 
   readonly #sidecar: Sidecar;
   readonly #connections: Connections;
@@ -56,7 +59,8 @@ export class Completion implements vscode.CompletionItemProvider {
     position: vscode.Position,
   ): Promise<vscode.CompletionItem[]> {
     const sql = document.getText();
-    const { start, end, items } = await complete(
+    const suggest = languageOf(document) === "mongodb" ? completeMongodb : complete;
+    const { start, end, items } = await suggest(
       sql,
       document.offsetAt(position),
       await this.catalog(this.#connectionOf(document.uri)),

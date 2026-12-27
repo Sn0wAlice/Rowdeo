@@ -86,7 +86,7 @@ PGlite was left out because it ignores cancellation, and immudb because `SELECT 
 
 This is the plan, not what works today: that is in `PRODUCTS`. The databases that are not SQL come after these. They need a decision first on what a query, a filter and a table are for them.
 
-`crates/rowdeo-mongodb` is the first of them. `Syntax::language` tells the interface what is written in the editor and in the filter, and to leave out what only means something in SQL. Statements and filters stay texts, which the driver reads itself. `check` writes SQL, so the tests of that crate ask the same things in its language. FerretDB and DocumentDB were left out: they ignore what keeps a connection read-only.
+`crates/rowdeo-mongodb` is the first of them. `Syntax::language` tells the interface what is written in the editor and in the filter, and to leave out what only means something in SQL. Statements and filters stay texts, which the driver reads itself. `check` writes SQL, so the tests of that crate ask the same things in its language. Where a filter is not SQL, `Driver::condition` writes the one of a column and of a link, and `Driver::keep` says what the history may hold, with `keep::sort_out`. FerretDB and DocumentDB were left out: they ignore what keeps a connection read-only.
 
 ## Done when
 

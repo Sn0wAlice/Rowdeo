@@ -71,8 +71,36 @@ demo.mixed.insertMany([
   { _id: 2001, n: "text" },
 ]);
 
+// Links that only the names and the types suggest.
+const ada = ObjectId("65a0000000000000000000a1");
+const alan = ObjectId("65a0000000000000000000a2");
+demo.authors.insertMany([
+  { _id: ada, name: "Ada", countryId: 1 },
+  { _id: alan, name: "Alan", countryId: 2 },
+]);
+demo.countries.insertMany([
+  { _id: 1, name: "France" },
+  { _id: Long("2"), name: "Peru" },
+]);
+demo.books.insertMany([
+  { _id: "b1", author: ada, tags: ["red", "Blue"], publisher_id: "p" },
+  { _id: "b2", author: ada, tags: [], publisher_id: 1 },
+  { _id: "b3", author: alan },
+]);
+demo.reviews.insertOne({ _id: UUID("00112233-4455-6677-8899-aabbccddeeff"), book_id: "b1" });
+
+demo.createCollection("checked", {
+  validator: { $jsonSchema: { required: ["name"], properties: { name: { bsonType: "string" } } } },
+  validationLevel: "moderate",
+});
+demo.checked.createIndex({ name: 1, at: -1 }, { unique: true, name: "by name" });
+demo.checked.createIndex({ note: "text" });
+
 demo.createCollection("empty");
 demo.createView("paid", "orders", [{ $match: { status: "paid" } }]);
+demo.createView("recent", "orders", [
+  { $match: { at: { $gte: ISODate("2025-01-02") }, status: { $not: /^CAN/i } } },
+]);
 demo.createCollection("metrics", { timeseries: { timeField: "at", metaField: "host" } });
 demo.metrics.insertMany([
   { at: ISODate("2025-01-01T00:00:00Z"), host: "a", load: 0.5 },

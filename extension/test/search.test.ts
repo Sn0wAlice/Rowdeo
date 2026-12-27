@@ -184,7 +184,7 @@ test("the summary says what was read and what was not", () => {
   );
   assert.equal(
     summary(progress, "done", counts),
-    "1,200 tables searched, found in 1 table. 1 not read in full: see the end of the list. 2 columns left out: binary, true or false, or of the server itself.",
+    "1,200 tables searched, found in 1 table. 1 not read in full: see the end of the list. 2 columns left out: binary, nested, true or false, or of the server itself.",
   );
   assert.equal(
     summary({ ...progress, unread: 0 }, "stopped", { ...counts, found: 0, left: 0 }),

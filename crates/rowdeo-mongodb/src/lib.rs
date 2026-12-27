@@ -3,7 +3,10 @@
 
 mod client;
 mod command;
+mod describe;
 mod execution;
+mod find;
+mod keep;
 mod lex;
 mod parse;
 mod scram;
@@ -13,9 +16,9 @@ use std::sync::Arc;
 
 use bson::{Document, doc};
 use rowdeo_core::{
-    ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Driver, Editing, Error,
-    Execution, Kind, Language, Node, NodeKind, Product, Result, Session, Syntax, TableQuery,
-    Target, async_trait,
+    ALL_ROWS, Address, Applied, Capabilities, Cell, Change, Column, ConnectConfig, Driver, Editing,
+    Error, Execution, Filters, Kind, Language, Node, NodeKind, Product, Relation, Result, Search,
+    Session, Syntax, TableQuery, Target, async_trait, filter::Test, keep::Kept, relations,
 };
 use tokio::sync::Mutex;
 
@@ -49,7 +52,7 @@ const fn product(id: &'static str, name: &'static str) -> Product {
             locks: false,
             replication: true,
             explore: false,
-            search: false,
+            search: true,
             builder: false,
             import: false,
             listen: false,
@@ -98,6 +101,14 @@ impl Driver for MongoDriver {
         })
     }
 
+    fn condition(&self, column: &str, type_name: &str, test: &Test) -> Option<Result<String>> {
+        Some(find::condition(column, type_name, test))
+    }
+
+    fn keep(&self, script: &str) -> Option<Kept> {
+        Some(keep::keep(script))
+    }
+
     async fn connect(
         &self,
         _product: &'static Product,
@@ -118,8 +129,10 @@ impl Driver for MongoDriver {
             (Some(version), _) => format!("Percona Server for MongoDB {version}"),
             (None, version) => format!("MongoDB {}", version.unwrap_or("of an unknown version")),
         };
+        let major = known("version").and_then(|version| version.split('.').next()?.parse().ok());
         Ok(Arc::new(MongoSession {
             connector,
+            major: major.unwrap_or(0),
             version,
             database,
             browsing: Mutex::new(client),
@@ -130,6 +143,7 @@ impl Driver for MongoDriver {
 struct MongoSession {
     connector: Connector,
     version: String,
+    major: u32,
     database: String,
     /// Connection used by the tree view.
     browsing: Mutex<Client>,
@@ -144,8 +158,8 @@ impl MongoSession {
         client.catalog(database, catalog).await
     }
 
-    /// The fields of the first documents: nothing declares those of a collection.
-    async fn fields(&self, database: &str, collection: &str) -> Result<Vec<Node>> {
+    /// The first documents: nothing declares the fields of a collection.
+    async fn sample(&self, database: &str, collection: &str) -> Result<Vec<Document>> {
         let command =
             doc! { "find": collection, "limit": SAMPLE as i32, "batchSize": SAMPLE as i32 };
         let mut client = self.browsing.lock().await;
@@ -156,6 +170,17 @@ impl MongoSession {
         while cursor.id != 0 {
             documents.extend(client.more(&mut cursor, SAMPLE as i32).await?);
         }
+        Ok(documents)
+    }
+
+    async fn columns(&self, path: &[String]) -> Result<Vec<Column>> {
+        let (database, collection) = table_path(path)?;
+        let documents = self.sample(database, collection).await?;
+        Ok(Table::new(&documents, false).columns)
+    }
+
+    async fn fields(&self, database: &str, collection: &str) -> Result<Vec<Node>> {
+        let documents = self.sample(database, collection).await?;
         let read = documents.len();
         let columns = Table::new(&documents, false).columns.into_iter();
         let nodes = columns.map(|column| {
@@ -225,6 +250,37 @@ impl Session for MongoSession {
         Ok((Box::new(execution), statement))
     }
 
+    async fn filters(&self, path: &[String]) -> Result<Filters> {
+        Ok(find::filters(self.columns(path).await?))
+    }
+
+    async fn search(&self, path: &[String], text: &str) -> Result<Search> {
+        Ok(find::search(text, self.columns(path).await?, self.major))
+    }
+
+    /// Only guesses: nothing is ever declared.
+    async fn relations(&self, path: &[String]) -> Result<Vec<Relation>> {
+        let (database, collection) = table_path(path)?;
+        let found = self.catalog(database, Catalog::Collections(None)).await?;
+        // A view would only repeat its collection, and may be slow to read.
+        let others = found
+            .iter()
+            .filter(|one| matches!(one.get_str("type"), Ok("collection")));
+        let others = others.filter_map(|one| one.get_str("name").ok());
+        let others = others.filter(|name| *name != collection && !name.starts_with("system."));
+        let all: Vec<_> = [collection].into_iter().chain(others).collect();
+        // The tree view does not wait for it.
+        let mut client = self.connector.connect().await?;
+        let identifiers = describe::identifiers(&mut client, database, &all).await?;
+        Ok(relations::relations(path, &[], &identifiers))
+    }
+
+    async fn definition(&self, path: &[String]) -> Result<Option<String>> {
+        let (database, collection) = table_path(path)?;
+        let mut client = self.connector.connect().await?;
+        describe::definition(&mut client, database, collection).await
+    }
+
     async fn target(&self, path: &[String]) -> Result<Target> {
         let (database, collection) = table_path(path)?;
         Ok(Target {
@@ -259,18 +315,17 @@ fn select(collection: &str, query: &TableQuery, has_key: bool) -> Result<String>
     let mut statement = format!("db.getCollection({}).find({filter})", quoted(collection));
     let mut order = vec![];
     if let Some(sort) = &query.sort {
-        // The server would look for `b` inside `a`, and refuses the others.
-        if sort.column.contains('.') || sort.column.starts_with('$') || sort.column.is_empty() {
-            return Err(Error::Unsupported(format!(
-                "MongoDB cannot sort by \"{}\": the name of this field has a dot, starts with $, or is empty.",
-                sort.column
-            )));
-        }
         if sort.column == value::OTHERS {
             return Err(Error::Unsupported(
                 "This column holds what the others do not have: it is not a field to sort by."
                     .into(),
             ));
+        }
+        if !find::is_plain(&sort.column) {
+            return Err(Error::Unsupported(format!(
+                "MongoDB cannot sort by \"{}\": the name of this field has a dot, starts with $, or is empty.",
+                sort.column
+            )));
         }
         let direction = if sort.descending { -1 } else { 1 };
         order.push(format!("{}: {direction}", quoted(&sort.column)));

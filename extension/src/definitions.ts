@@ -1,10 +1,12 @@
-// Goes to where a name of a SQL file is defined. For a table or a view, that is a document that
+// Goes to where a name of a query file is defined. For a table or a view, that is a document that
 // cannot be edited, with the statements that make it.
 
 import * as vscode from "vscode";
 import { define } from "./complete.ts";
+import { defineMongodb } from "./completeMongodb.ts";
 import type { Completion } from "./completion.ts";
 import type { Connections } from "./connections.ts";
+import { languageOf } from "./languages.ts";
 import type { Connection } from "./messages.ts";
 import type { Sidecar } from "./sidecar.ts";
 
@@ -53,7 +55,8 @@ export class Definitions
     position: vscode.Position,
   ): Promise<vscode.Location | undefined> {
     const connection = this.#connectionOf(document.uri);
-    const found = await define(
+    const isMongodb = languageOf(document) === "mongodb";
+    const found = await (isMongodb ? defineMongodb : define)(
       document.getText(),
       document.offsetAt(position),
       await this.#completion.catalog(connection),
@@ -72,7 +75,7 @@ export class Definitions
     const target: Target = { connection: connection.id, path };
     const uri = vscode.Uri.from({
       scheme: SCHEME,
-      path: `/${(path.at(-1) ?? "").replaceAll("/", "_")}.sql`,
+      path: `/${(path.at(-1) ?? "").replaceAll("/", "_")}.${isMongodb ? "mongo" : "sql"}`,
       query: JSON.stringify(target),
     });
     if ((await this.#read(target)) === undefined) {
@@ -85,14 +88,16 @@ export class Definitions
 
   async provideTextDocumentContent(uri: vscode.Uri): Promise<string> {
     const target = JSON.parse(uri.query) as Target;
+    const comment = uri.path.endsWith(".mongo") ? "//" : "--";
     // VS Code opens its tabs again when it starts: that is no reason to connect.
     return this.#connections.isConnected(target.connection)
-      ? ((await this.#read(target)) ?? "-- This is not in the database any more.\n")
-      : "-- Connect to this database, then go to the definition again.\n";
+      ? ((await this.#read(target, comment)) ??
+          `${comment} This is not in the database any more.\n`)
+      : `${comment} Connect to this database, then go to the definition again.\n`;
   }
 
   /** `undefined` when there is none. An error is the text of the document, or nobody would see it. */
-  async #read({ connection, path }: Target): Promise<string | undefined> {
+  async #read({ connection, path }: Target, comment = "--"): Promise<string | undefined> {
     try {
       const { sessionId } = await this.#connections.open(connection);
       const params = { sessionId, path };
@@ -100,7 +105,7 @@ export class Definitions
       return sql ?? undefined;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      return message.replaceAll(/^/gm, "-- ") + "\n";
+      return message.replaceAll(/^/gm, `${comment} `) + "\n";
     }
   }
 }

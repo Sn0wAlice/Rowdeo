@@ -22,29 +22,46 @@ pub struct Kept {
 }
 
 pub fn keep(script: &str, driver: &dyn Driver) -> Kept {
-    if script.len() > LONGEST {
-        let text = "-- Not kept: too long".into();
-        return Kept { text, whole: false };
+    if let Some(kept) = driver.keep(script) {
+        return kept;
     }
     let dialect = driver.dialect();
+    let private =
+        |statement: &str| holds_secret(statement, dialect).then(|| label(statement, dialect));
+    let hides = |text: &str| hides(text, dialect);
+    sort_out(script, &driver.split(script), "--", hides, private)
+}
+
+/// The same for any language. `comment` starts one, `hides` tells whether a comment between two
+/// statements may hold a secret, and `private` names the statements to leave out.
+pub fn sort_out<L: std::fmt::Display>(
+    script: &str,
+    statements: &[&str],
+    comment: &str,
+    hides: impl Fn(&str) -> bool,
+    private: impl Fn(&str) -> Option<L>,
+) -> Kept {
+    if script.len() > LONGEST {
+        let text = format!("{comment} Not kept: too long");
+        return Kept { text, whole: false };
+    }
     let (mut parts, mut whole, mut at) = (vec![], true, 0);
-    for statement in driver.split(script) {
+    for statement in statements {
         let start = statement.as_ptr().addr() - script.as_ptr().addr();
         // `GO 3` gives the same statement three times.
         if start < at {
             continue;
         }
-        whole &= !hides(&script[at..start], dialect);
+        whole &= !hides(&script[at..start]);
         at = start + statement.len();
-        if holds_secret(statement, dialect) {
+        if let Some(label) = private(statement) {
             whole = false;
-            let label = label(statement, dialect);
-            parts.push(format!("-- {label}: not kept, it may hold a secret"));
+            parts.push(format!("{comment} {label}: not kept, it may hold a secret"));
         } else {
             parts.push(format!("{};", statement.trim().trim_end_matches(';')));
         }
     }
-    whole &= !hides(&script[at..], dialect);
+    whole &= !hides(&script[at..]);
     let text = if whole {
         script.to_owned()
     } else {
@@ -343,13 +360,14 @@ fn is_value(code: &[Token<'_>], at: usize, dialect: Dialect) -> bool {
     }
 }
 
-fn names_secret(text: &str) -> bool {
+/// Whether a word such as `password` is in it.
+pub fn names_secret(text: &str) -> bool {
     let text = text.to_lowercase();
     SECRETS.iter().any(|word| text.contains(word))
 }
 
 /// Whether it holds a known kind of key, or an address with a password or parameters.
-fn is_key(text: &str) -> bool {
+pub fn is_key(text: &str) -> bool {
     let address = |(at, _): (usize, &str)| {
         let rest = &text[at + 3..];
         let end = rest.find(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '`'));

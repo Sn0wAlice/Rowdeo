@@ -57,6 +57,22 @@ test("keeps what the user wrote", () => {
   assert.equal(where.with("C", "c", undefined), " ");
 });
 
+test("joins the objects of MongoDB", () => {
+  const where = new Where();
+  where.language = "mongodb";
+  assert.equal(where.with("", "a", condition("{ a: 1 }")), "{ a: 1 }");
+  assert.equal(
+    where.with("{ a: 1 }", "b", condition("{ b: 2 }")),
+    "{ $and: [{ a: 1 }, { b: 2 }] }",
+  );
+  assert.equal(where.with(where.text, "a", undefined), "{ b: 2 }");
+  // What the user wrote is one of the conditions, whatever it holds.
+  const own = "{ $or: [{ a: 1 }, { b: 1 }] }";
+  const text = where.with(own, "a", condition("{ a: 3 }"));
+  assert.equal(text, `{ $and: [${own}, { a: 3 }] }`);
+  assert.equal(where.with(text, "a", undefined), own);
+});
+
 test("keeps the filters of each table apart", async () => {
   const stored = new Map<string, unknown>();
   const filters = new SavedFilters({

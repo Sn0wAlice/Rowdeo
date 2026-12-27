@@ -108,9 +108,9 @@ export function outcome({ end, rows, affected, ms }: Ran): string {
   return [parts.join(", ") || "Done", duration(ms)].join(", ");
 }
 
-/** The start of a SQL text, on one line, without the comments above it. */
+/** The start of a query, on one line, without the comments above it. */
 export function firstLine(text: string): string {
-  const code = text.replace(/^(\s+|--[^\n]*(\n|$)|\/\*[\s\S]*?\*\/)+/, "");
+  const code = text.replace(/^(\s+|(--|\/\/)[^\n]*(\n|$)|\/\*[\s\S]*?\*\/)+/, "");
   const line = (code || text).replaceAll(/\s+/g, " ").trim();
   return line.length > 80 ? `${line.slice(0, 79)}…` : line;
 }

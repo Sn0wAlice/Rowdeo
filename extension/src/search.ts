@@ -288,7 +288,7 @@ export function summary(
   }
   if (unread > 0) {
     facts.push(
-      `${count(unread, "column")} left out: binary, true or false, or of the server itself`,
+      `${count(unread, "column")} left out: binary, nested, true or false, or of the server itself`,
     );
   }
   return `${facts.join(". ")}.`;

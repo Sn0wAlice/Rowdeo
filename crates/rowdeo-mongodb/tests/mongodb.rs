@@ -8,6 +8,8 @@ use std::{sync::Arc, time::Duration};
 use rowdeo_core::{
     ALL_ROWS, Cell, Column, ConnectConfig, Driver, Editing, Error, Node, NodeKind,
     READ_ONLY_REFUSAL, Result, Secret, Session, Sort, TableQuery, Tls,
+    filter::{self, Test},
+    relations,
 };
 use rowdeo_mongodb::MongoDriver;
 use rowdeo_testkit::{CONTRACT, connect, run};
@@ -526,4 +528,259 @@ fn every_product_can_enforce_read_only() {
             .iter()
             .all(|product| product.read_only)
     );
+}
+
+async fn filtered(session: &Arc<dyn Session>, collection: &str, filter: String) -> Vec<Vec<Cell>> {
+    let mut query = page(collection);
+    query.filter = filter;
+    let found = table(session, &query).await;
+    found.unwrap_or_else(|error| panic!("{error}: {}", query.filter))
+}
+
+/// What every server must find.
+async fn check_finding(port: u16) {
+    let session = session(port, true).await;
+    filters(&session).await;
+    search(&session).await;
+    links(&session).await;
+    defines(&session).await;
+}
+
+async fn filters(session: &Arc<dyn Session>) {
+    let contract_path = path("contract");
+    let equal = |value: &str| Test::Equal {
+        value: value.into(),
+    };
+    let contains = |text: &str| Test::Contains { text: text.into() };
+    let (large, name) = (CONTRACT[2].0, CONTRACT[2].1.unwrap());
+    for (column, test, expected) in [
+        ("_id", equal(large), &[2][..]),
+        (
+            "_id",
+            Test::Between {
+                from: Some("2".into()),
+                to: Some(large.into()),
+            },
+            &[1, 2],
+        ),
+        ("name", equal(name), &[2]),
+        ("name", Test::Different { value: name.into() }, &[0, 1]),
+        ("name", contains("aDA"), &[0]),
+        ("name", contains(name), &[2]),
+        ("name", contains("."), &[]),
+        ("name", Test::Null, &[1]),
+        ("name", Test::Filled, &[0, 2]),
+    ] {
+        let one = filter::condition(&MongoDriver, &**session, &contract_path, column, &test);
+        let one = one.await.unwrap();
+        // Alone, and next to another one, as in the interface.
+        for filter in [
+            one.clone(),
+            format!("{{ $and: [{{ _id: {{ $gt: 0 }} }}, {one}] }}"),
+        ] {
+            let found = filtered(session, "contract", filter.clone()).await;
+            let expected: Vec<_> = expected
+                .iter()
+                .map(|row| contract()[*row].clone())
+                .collect();
+            assert_eq!(found, expected, "{filter}");
+        }
+    }
+
+    // Each value of any type is found by the filters of its column.
+    for collection in ["types", "mixed", "books", "metrics"] {
+        let mut query = page(collection);
+        query.limit = 4;
+        let (mut execution, statement) = session.open_table(&query).await.unwrap();
+        let (columns, rows) = run(&mut execution, &statement).await.unwrap();
+        query.limit = 100;
+        let place = path(collection);
+        let (subjects, days) = filter::describe(&**session, &place).await.unwrap();
+        assert!(days);
+        for (index, column) in columns.iter().enumerate() {
+            let Some(subject) = subjects.iter().find(|one| one.name == column.name) else {
+                assert!(
+                    ["dot.ted", "$dollar"].contains(&&*column.name),
+                    "{}",
+                    column.name
+                );
+                continue;
+            };
+            let mut tests = vec![];
+            for row in &rows {
+                match row[index].clone() {
+                    None => tests.extend([(Test::Null, row, true), (Test::Filled, row, false)]),
+                    Some(value) => {
+                        tests.extend([(Test::Null, row, false), (Test::Filled, row, true)]);
+                        if subject.equals {
+                            let same = value.clone();
+                            tests.push((Test::Equal { value: same }, row, true));
+                            tests.push((Test::Different { value }, row, false));
+                        }
+                    }
+                }
+            }
+            for (test, row, expected) in tests {
+                let written =
+                    filter::condition(&MongoDriver, &**session, &place, &column.name, &test);
+                query.filter = written.await.unwrap();
+                let found = table(session, &query).await.unwrap();
+                // The rows may show other columns once they are fewer: their key is enough.
+                let found = found.iter().any(|one| one[0] == row[0]);
+                assert_eq!(found, expected, "{} {}", column.name, query.filter);
+            }
+        }
+    }
+
+    let at = path("orders");
+    let period = |from: &str, before: &str| Test::Period {
+        from: Some(from.into()),
+        before: Some(before.into()),
+    };
+    let count = async |column: &str, test: Test| {
+        let filter = filter::condition(&MongoDriver, &**session, &at, column, &test);
+        let filter = filter.await.unwrap();
+        filtered(session, "orders", filter).await.len()
+    };
+    assert_eq!(count("at", period("2025-01-02", "2025-01-04")).await, 48);
+    let far = Test::Days {
+        from: 36_000,
+        before: 36_001,
+    };
+    assert_eq!(count("at", far).await, 0);
+    let long_ago = Test::Days {
+        from: -36_000,
+        before: 1,
+    };
+    assert_eq!(count("at", long_ago).await, 1000);
+    // In a list, a text is found without its quotes.
+    let (books, test) = (path("books"), equal("red"));
+    let red = filter::condition(&MongoDriver, &**session, &books, "tags", &test);
+    let red = filtered(session, "books", red.await.unwrap()).await;
+    assert_eq!(red.len(), 1);
+}
+
+async fn search(session: &Arc<dyn Session>) {
+    let version = session.server_version();
+    let major: u32 = version
+        .rsplit(' ')
+        .next()
+        .and_then(|version| version.split('.').next()?.parse().ok())
+        .unwrap();
+    // The last one is after the documents that give the columns.
+    for (collection, text, expected) in [
+        ("contract", "aDA", 1),
+        ("contract", "É🦀</b> 'Q' \"d\" \\ ` ;--", 1),
+        ("contract", "4740993", 1),
+        ("contract", ".*", 0),
+        ("contract", "$name", 0),
+        ("types", "65a000000000000000000001", 1),
+        ("types", "2024-02-29 12:34:56.123+00", 1),
+        ("types", "1950-01-01 00:00:00+00", 1),
+        ("types", "02-29 12:3", 1),
+        ("types", "1e300", 1),
+        ("types", "7.0", 1),
+        ("types", "1.10", 1),
+        ("types", "é🦀\n\"Q\"", 1),
+        ("types", "00112233-4455", usize::from(major >= 8)),
+        ("types", "b.c", usize::from(major >= 9)),
+        ("books", "BLUE", usize::from(major >= 9)),
+        ("mixed", "\u{c9}", 1),
+    ] {
+        let search = session.search(&path(collection), text).await.unwrap();
+        let filter = search.filter.unwrap();
+        let found = filtered(session, collection, filter.clone()).await;
+        assert_eq!(found.len(), expected, "{text}: {filter}");
+    }
+    let unread = session.search(&path("types"), "x").await.unwrap().unread;
+    let nested = unread.iter().any(|name| name == "nested");
+    assert_eq!(nested, major < 9);
+    assert_eq!(unread.iter().any(|name| name == "uuid"), major < 8);
+    let empty = session.search(&path("empty"), "x").await.unwrap();
+    assert_eq!(empty.filter, None);
+}
+
+async fn links(session: &Arc<dyn Session>) {
+    let mut found = vec![];
+    for collection in ["books", "authors", "countries", "reviews", "contract"] {
+        for relation in session.relations(&path(collection)).await.unwrap() {
+            assert!(relation.guessed);
+            found.push(format!(
+                "{collection}.{} {} {}.{}",
+                relation.columns[0],
+                if relation.incoming { "<" } else { ">" },
+                relation.path[1],
+                relation.others[0]
+            ));
+        }
+    }
+    assert_eq!(
+        found,
+        [
+            "books.author > authors._id",
+            "books._id < reviews.book_id",
+            "authors.countryId > countries._id",
+            "authors._id < books.author",
+            "countries._id < authors.countryId",
+            "reviews.book_id > books._id",
+        ]
+    );
+    let author = Column {
+        name: "_id".into(),
+        type_name: "objectId".into(),
+    };
+    let filter = relations::condition(&MongoDriver, &[author], &[some("65a0000000000000000000a1")]);
+    let ada = filtered(session, "authors", filter.unwrap()).await;
+    assert_eq!(ada.len(), 1);
+}
+
+async fn defines(session: &Arc<dyn Session>) {
+    let define = async |name: &str| session.definition(&path(name)).await.unwrap();
+    assert_eq!(define("nowhere").await, None);
+    assert_eq!(
+        define("odd \"name\".x").await.unwrap(),
+        "db.createCollection(\"odd \\\"name\\\".x\")\n"
+    );
+    assert_eq!(
+        define("paid").await.unwrap(),
+        "db.createView(\"paid\", \"orders\", [{\"$match\":{\"status\":\"paid\"}}])\n"
+    );
+    // Values as the shell reads them: it takes `{"$date": …}` for an ordinary object.
+    let recent = define("recent").await.unwrap();
+    for part in [
+        "ISODate(\"2025-01-02T00:00:00Z\")",
+        "RegExp(\"^CAN\", \"i\")",
+    ] {
+        assert!(recent.contains(part), "no {part} in {recent}");
+    }
+    let checked = define("checked").await.unwrap();
+    for part in [
+        "\"validationLevel\": \"moderate\"",
+        "\"bsonType\":\"string\"",
+        "createIndex({\"name\":1,\"at\":-1}, {\"name\":\"by name\",\"unique\":true})",
+        "\"weights\": {\"note\":1}",
+    ] {
+        assert!(checked.contains(part), "no {part} in {checked}");
+    }
+    assert!(define("metrics").await.unwrap().contains("\"timeField\":"));
+}
+
+#[tokio::test]
+async fn finds_in_mongodb_9() {
+    check_finding(REPLICA_SET).await;
+}
+
+#[tokio::test]
+async fn finds_in_mongodb_8() {
+    check_finding(MONGODB_8).await;
+}
+
+#[tokio::test]
+async fn finds_in_mongodb_7() {
+    check_finding(MONGODB_7).await;
+}
+
+#[tokio::test]
+async fn finds_in_percona_9() {
+    check_finding(PERCONA).await;
 }

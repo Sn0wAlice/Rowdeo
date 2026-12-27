@@ -4,7 +4,7 @@ Two views under your connections. **History** fills itself with what you run. **
 
 ## The history
 
-Each run of a SQL file gets a line when it ends: its query, how it ended, its rows, its time and its connection. While a query runs, it is at the top, with a button to cancel it.
+Each run of a query file gets a line when it ends: its query, how it ended, its rows, its time and its connection. While a query runs, it is at the top, with a button to cancel it.
 
 - Choose a line to open its query in a new file.
 - **Run Again** opens it, then runs it on its connection, exactly as from the editor: a [missing `WHERE`](Run-Queries#a-forgotten-where) is still asked about, and so are the [parameters](Run-Queries#parameters).
@@ -25,6 +25,8 @@ Rowdeo leaves out a statement when:
 - it holds a value and a word such as `password`, `token`, `secret` or `api_key`;
 - it calls or creates something that reads elsewhere with a value, such as `s3(…)`, `dblink(…)`, `OPENROWSET(…)` or `ENGINE = Kafka`;
 - it holds an address with a password or parameters, or a known kind of key.
+
+On MongoDB, only the queries that Rowdeo reads are kept. Names such as `password` are looked for at every level of the objects, in the names of collections and in comments.
 
 **This lowers the risk, and protects nothing.** It reads words, so it misses secrets that nothing announces: `INSERT INTO users VALUES ('ada', 'hunter2')` is kept, and so is `SELECT login('ada', 'hunter2')`. All the personal data that you write in a query is kept too. [Turn the history off](#turn-it-off-or-clear-it) if that matters on your computer.
 
