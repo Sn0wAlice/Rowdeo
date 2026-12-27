@@ -32,8 +32,7 @@ jobs:
           # The oldest Ubuntu there is: the binary needs its glibc (2.35) or a newer one.
           - { target: linux-x64, os: ubuntu-22.04 }
           - { target: linux-arm64, os: ubuntu-22.04-arm }
-          - { target: darwin-x64, os: macos-15-intel }
-          # On Intel too: GitHub often has no arm64 Mac left. It cannot be started there.
+          # On an Intel Mac: GitHub often has no arm64 one left. It cannot be started there.
           - { target: darwin-arm64, os: macos-15-intel, rust: aarch64-apple-darwin }
           - { target: win32-x64, os: windows-2022 }
           - { target: win32-arm64, os: windows-11-arm }
@@ -63,6 +62,8 @@ jobs:
         with:
           key: ${{ matrix.target }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Starting a failed build again is then faster.
+          cache-on-failure: true
       - run: npm ci
       - run: npm run package -- --pre-release
         env:
@@ -70,10 +71,22 @@ jobs:
           AWS_LC_SYS_PREBUILT_NASM: 1
       # Before the checks: the package is kept even if they fail.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        continue-on-error: true
         with:
           name: ${{ matrix.target }}
           path: extension/*.vsix
           if-no-files-found: error
+      # The network of GitHub sometimes fails, which must not lose the whole build.
+      - if: steps.upload.outcome == 'failure'
+        run: sleep 60
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.upload.outcome == 'failure'
+        with:
+          name: ${{ matrix.target }}
+          path: extension/*.vsix
+          if-no-files-found: error
+          overwrite: true
       # The binary of the package itself, not the one of the build folder.
       - env:
           TARGET: ${{ matrix.target }}
