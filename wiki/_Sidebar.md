@@ -21,6 +21,7 @@
 - [Export rows](Export-Rows)
 - [Import rows](Import-Rows)
 - [Compare tables](Compare-Tables)
+- [Join or stack](Join-or-Stack)
 - [Shortcuts and settings](Shortcuts-and-Settings)
 
 **Databases**

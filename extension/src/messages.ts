@@ -255,14 +255,17 @@ export type FromImport =
   | { type: "import" }
   | { type: "openTable" };
 
-/** What is compared: a table or the result of a query. */
-export interface ComparedSide {
+/** A table, a file or the result of a query, for a page that reads several ones. */
+export interface RowSource {
   name: string;
   connection: string;
   readOnly: boolean;
   columns: Column[];
   /** Names of columns. Empty when nothing tells the rows apart. */
   key: string[];
+}
+
+export interface ComparedSide extends RowSource {
   /** What Rowdeo can do to make it like the other side: `script` is SQL that runs elsewhere. */
   sync: "write" | "script" | null;
 }
@@ -333,6 +336,49 @@ export type FromCompare =
   /** What was reviewed: run it, or open it in an editor. */
   | { type: "write" | "script" };
 
+export interface CombinedSource extends RowSource {
+  /** Whether the first line of a CSV file holds the names. Null for the others. */
+  header: boolean | null;
+}
+
+/** Which rows of a join stay when the other source has none for them. */
+export type Keep = "matched" | "left" | "right" | "all";
+
+/** How rows go together, as the sidecar takes it. Columns are given by their index. */
+export type Combination =
+  | {
+      type: "join";
+      keep: Keep;
+      /** Columns that are the same in the rows that go together. */
+      on: { left: number; right: number }[];
+      columns: { name: string; source: number; column: number }[];
+    }
+  | {
+      type: "stack";
+      /** `from`: the column of each source, or null when it has none. */
+      columns: { name: string; from: (number | null)[] }[];
+      distinct: boolean;
+      /** Name of a column that says which source a row comes from. */
+      origin: string | null;
+    };
+
+export type ToCombine =
+  | { type: "sources"; sources: CombinedSource[] }
+  /** Rows read so far, by source. */
+  | { type: "progress"; rows: number[] }
+  /** The rows are in the results view. */
+  | { type: "done" }
+  | { type: "cancelled" }
+  | { type: "refused"; message: string };
+
+export type FromCombine =
+  | { type: "ready" }
+  | { type: "add" }
+  | { type: "remove"; source: number }
+  | { type: "header"; source: number; header: boolean }
+  | { type: "combine"; how: Combination }
+  | { type: "cancel" };
+
 export type FromForm =
   { type: "ready" } | { type: "browse" } | ({ type: "save" | "test" } & FormValues);
 
@@ -359,7 +405,14 @@ export interface Statement {
 }
 
 export type ToResults =
-  | { type: "start"; connection: string; readOnly: boolean; maxRows: number }
+  | {
+      type: "start";
+      connection: string;
+      readOnly: boolean;
+      maxRows: number;
+      /** A query gave the rows: it can run again. */
+      compares: boolean;
+    }
   /** What will run, once the user has answered every question. */
   | { type: "script"; statements: Statement[] }
   | {

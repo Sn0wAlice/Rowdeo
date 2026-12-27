@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import type { Connections } from "./connections.ts";
+import { pickDataFile } from "./dataFile.ts";
 import { count } from "./export.ts";
 import { errorMessage, showError } from "./form.ts";
 import type {
@@ -21,12 +22,6 @@ const SAMPLE_ROWS = 1000;
 const SHOWN_ROWS = 20;
 /** Characters of a value in the page. */
 const SHOWN_TEXT = 200;
-
-/** By the end of their name (`open` in rowdeo-duckdb/src/data.rs). */
-const EXTENSIONS = [
-  ...["csv", "tsv", "txt", "tab", "gz", "xlsx", "xlsm", "xlsb", "xls", "ods"],
-  ...["parquet", "pq", "avro", "arrow", "feather", "ipc"],
-];
 
 /** Where the rows come from. */
 interface Source {
@@ -84,50 +79,13 @@ export class Imports {
       { title: `Import into ${name}`, placeHolder: "Where are the rows?" },
     );
     if (picked) {
-      const source = await (picked.file ? this.#pickFile() : this.#pickTable(into));
+      const source = await (picked.file
+        ? pickDataFile(this.#sidecar, "Choose a file to import", "Import")
+        : this.#pickTable(into));
       if (source) {
         this.#show(source, into);
       }
     }
-  }
-
-  async #pickFile(): Promise<Source | undefined> {
-    const [file] =
-      (await vscode.window.showOpenDialog({
-        title: "Choose a file to import",
-        openLabel: "Import",
-        filters: { "Data files": EXTENSIONS },
-      })) ?? [];
-    if (!file) {
-      return undefined;
-    }
-    if (file.scheme !== "file") {
-      throw new Error("Choose a file of this computer: Rowdeo cannot read this one.");
-    }
-    return this.#openFile(file.fsPath, file.path.split("/").at(-1) ?? "");
-  }
-
-  async #openFile(file: string, name: string, header: boolean | null = null): Promise<Source> {
-    interface Opened {
-      sessionId: string;
-      product: string;
-      tables: { name: string; columns: Column[] }[];
-      header: boolean | null;
-    }
-    const opened = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Window, title: `Reading ${name}…` },
-      () => this.#sidecar.request<Opened>("openFile", { file, header }),
-    );
-    const { sessionId, product } = opened;
-    return {
-      name,
-      sessionId,
-      product,
-      tables: opened.tables.map((table) => ({ path: [table.name], columns: table.columns })),
-      header: opened.header,
-      reopen: (header) => this.#openFile(file, name, header),
-      close: () => this.#sidecar.request("disconnect", { sessionId }),
-    };
   }
 
   async #pickTable(into: Destination): Promise<Source | undefined> {

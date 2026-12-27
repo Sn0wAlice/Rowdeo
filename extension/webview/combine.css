@@ -1,0 +1,134 @@
+@import "./base.css";
+
+body {
+  box-sizing: border-box;
+  padding: 32px 24px 48px;
+}
+form {
+  max-width: 760px;
+}
+h1 {
+  margin: 0 0 8px;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 26px;
+}
+h2 {
+  margin: 0 0 8px;
+  font-size: inherit;
+  font-weight: 600;
+}
+.muted {
+  color: var(--muted);
+}
+.modes {
+  display: flex;
+  gap: 4px;
+  margin-left: -6px;
+}
+.hint {
+  margin: 8px 0 24px;
+}
+[inert] {
+  opacity: 0.6;
+}
+section {
+  margin-bottom: 24px;
+}
+section h2:not(:first-child) {
+  margin-top: 24px;
+}
+
+ol {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  min-height: 30px;
+  border-top: 1px solid var(--line);
+}
+.name {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.writes {
+  margin-left: 8px;
+  color: var(--muted);
+}
+.writes svg {
+  vertical-align: -3px;
+}
+
+.pairs > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.pairs .select {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.keep {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+.picks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px 24px;
+}
+fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+legend {
+  padding: 0;
+}
+fieldset .check {
+  min-height: 24px;
+}
+fieldset > .check {
+  margin-left: 24px;
+}
+.check span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.stack > .check {
+  margin-top: 8px;
+}
+
+.scroller {
+  overflow-x: auto;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+th {
+  padding: 4px 12px 6px 0;
+  color: var(--muted);
+  font-weight: inherit;
+  text-align: left;
+}
+td {
+  min-width: 120px;
+  padding: 4px 12px 4px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.buttons {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+}

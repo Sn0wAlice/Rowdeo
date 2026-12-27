@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { AnswerCache } from "./cache.ts";
 import { Comparisons } from "./compare.ts";
+import { Combinations } from "./combine.ts";
 import { Completion } from "./completion.ts";
 import { addressOf, Connections } from "./connections.ts";
 import { chooseButtons } from "./gridTools.ts";
@@ -17,6 +18,7 @@ import { ByTable } from "./byTable.ts";
 import { SavedFilters } from "./filters.ts";
 import { SearchView } from "./searchView.ts";
 import { Sidecar } from "./sidecar.ts";
+import { Sources } from "./sources.ts";
 import { TableTabs } from "./table.ts";
 import { welcomeView } from "./welcome.ts";
 import { ConnectionTree, ICONS, type Element } from "./tree.ts";
@@ -164,13 +166,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
   };
 
-  const comparisons = new Comparisons(
-    { extensionUri, sidecar: started, connections },
-    connectionOf,
-    newQuery,
-  );
+  const services = { extensionUri, sidecar: started, connections };
+  const sources = new Sources(services, connectionOf);
+  const comparisons = new Comparisons(services, sources, newQuery);
   const results = new ResultsView(extensionUri, started, connections, (connection, sql) =>
     comparisons.start({ connection, sql, name: "Query result" }),
+  );
+
+  const combinations = new Combinations(services, sources, (queryId, name) =>
+    results.take(queryId, name),
   );
 
   const testConnection = async (connection: Connection): Promise<void> => {
@@ -257,6 +261,24 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       return (
         query &&
         comparisons.start({
+          connection: query[0],
+          sql: query[1].sql,
+          name: query[1].uri.path.split("/").at(-1) ?? "Query",
+        })
+      );
+    }),
+    command("combine", (element?: Element) =>
+      combinations.start(
+        element?.type === "node"
+          ? { connection: element.connection, path: element.path, kind: element.node.kind }
+          : undefined,
+      ),
+    ),
+    command("combineQuery", async () => {
+      const query = await queryToRun();
+      return (
+        query &&
+        combinations.start({
           connection: query[0],
           sql: query[1].sql,
           name: query[1].uri.path.split("/").at(-1) ?? "Query",

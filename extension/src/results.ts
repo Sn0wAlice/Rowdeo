@@ -7,7 +7,14 @@ import { exportHeld } from "./export.ts";
 import { errorMessage, showError } from "./form.ts";
 import { chooseButtons, chooseColumn, gridButtons, onButtons } from "./gridTools.ts";
 import { prepare, type Source } from "./launch.ts";
-import type { Batch, Connection, FromResults, GridCommand, ToResults } from "./messages.ts";
+import type {
+  Batch,
+  Connection,
+  FromResults,
+  GridCommand,
+  Statement,
+  ToResults,
+} from "./messages.ts";
 import { openLink } from "./openLink.ts";
 import { SidecarError, type Sidecar } from "./sidecar.ts";
 import { webviewHtml, webviewRoot } from "./webview.ts";
@@ -19,9 +26,19 @@ interface Run {
   queryId: string;
   /** The sidecar knows the query: there is something to cancel. */
   sent: boolean;
-  source: Source;
+  /** `undefined` for rows that were combined. */
+  source: Source | undefined;
   /** Closes the question on screen. */
   stop: AbortController;
+}
+
+/** What the rows of a run come from. */
+interface From {
+  name: string;
+  /** Id of a `Product`. */
+  product: string;
+  readOnly: boolean;
+  last: { connection: Connection; source: Source } | undefined;
 }
 
 /** The results view of the bottom panel: one run at a time. */
@@ -136,17 +153,18 @@ export class ResultsView implements vscode.WebviewViewProvider {
     view.webview.html = webviewHtml(view.webview, root, "grid");
   }
 
-  async run(connection: Connection, source: Source): Promise<void> {
+  /** Makes room for new rows. Undefined when the user keeps those that are coming. */
+  async #begin(queryId: string, from: From): Promise<Run | undefined> {
     if (this.#run) {
       const replace = "Cancel It and Run";
       const question = "Rowdeo is still running a query.";
       if ((await vscode.window.showWarningMessage(question, replace)) !== replace) {
-        return;
+        return undefined;
       }
       await this.cancel();
     }
     const stop = new AbortController();
-    const run: Run = { queryId: randomUUID(), sent: false, source, stop };
+    const run: Run = { queryId, sent: false, source: from.last?.source, stop };
     this.#run = run;
     if (this.#view) {
       this.#view.show(true);
@@ -154,14 +172,40 @@ export class ResultsView implements vscode.WebviewViewProvider {
       await vscode.commands.executeCommand(`${ResultsView.id}.focus`, { preserveFocus: true });
     }
     await this.#ready.promise;
-    this.#product = connection.driver;
-    this.#last = { connection, source };
+    this.#product = from.product;
+    this.#last = from.last;
     this.#post({
       type: "start",
-      connection: connection.name,
-      readOnly: connection.readOnly,
+      connection: from.name,
+      readOnly: from.readOnly,
+      compares: from.last !== undefined,
       maxRows: vscode.workspace.getConfiguration("rowdeo").get("results.maxRows", 1_000_000),
     });
+    return run;
+  }
+
+  /** Shows the rows of a query that is open already, and that Rowdeo made itself. */
+  async take(queryId: string, name: string): Promise<void> {
+    const from = { name, product: "duckdb", readOnly: true, last: undefined };
+    const run = await this.#begin(queryId, from);
+    if (!run || this.#run !== run) {
+      await this.#sidecar.request("cancel", { queryId });
+      return;
+    }
+    run.sent = true;
+    const statement: Statement = { line: 1, text: name, warning: null, counts: false };
+    this.#post({ type: "script", statements: [statement] });
+    this.#post({ type: "opened" });
+  }
+
+  async run(connection: Connection, source: Source): Promise<void> {
+    const { name, driver, readOnly } = connection;
+    const from = { name, product: driver, readOnly, last: { connection, source } };
+    const run = await this.#begin(randomUUID(), from);
+    if (!run) {
+      return;
+    }
+    const { stop } = run;
     try {
       const [sidecar, connections] = [this.#sidecar, this.#connections];
       const launch = await prepare(sidecar, connections, connection, source, stop.signal);
@@ -246,7 +290,7 @@ export class ResultsView implements vscode.WebviewViewProvider {
         : {
             type: "error",
             message: errorMessage(error),
-            line: line === undefined ? null : line + run.source.linesBefore,
+            line: line === undefined || !run.source ? null : line + run.source.linesBefore,
           },
     );
   }

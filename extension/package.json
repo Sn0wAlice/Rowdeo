@@ -72,7 +72,7 @@
     "package": "node scripts/package.ts",
     "build:dev": "cargo build -p rowdeo-sidecar && npm run build:webview && npm run build:extension -- --define:DEV=true --sourcemap",
     "build:extension": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node22 --external:vscode --outfile=dist/extension.js",
-    "build:webview": "esbuild webview/form.ts webview/form.css webview/grid.ts webview/grid.css webview/table.ts webview/table.css webview/document.ts webview/document.css webview/import.ts webview/import.css webview/compare.ts webview/compare.css webview/welcome.ts webview/welcome.css --bundle --loader:.svg=text --format=iife --target=chrome140 --minify --outdir=dist/webview"
+    "build:webview": "esbuild webview/form.ts webview/form.css webview/grid.ts webview/grid.css webview/table.ts webview/table.css webview/document.ts webview/document.css webview/import.ts webview/import.css webview/compare.ts webview/compare.css webview/combine.ts webview/combine.css webview/welcome.ts webview/welcome.css --bundle --loader:.svg=text --format=iife --target=chrome140 --minify --outdir=dist/webview"
   },
   "devDependencies": {
     "@types/node": "22.20.8",
@@ -180,6 +180,16 @@
       {
         "command": "rowdeo.compareQuery",
         "title": "Compare Query With…",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.combine",
+        "title": "Join or Stack…",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.combineQuery",
+        "title": "Join or Stack Query…",
         "category": "Rowdeo"
       },
       {
@@ -408,6 +418,11 @@
           "group": "2_export@3"
         },
         {
+          "command": "rowdeo.combine",
+          "when": "view == rowdeo.connections && viewItem =~ /^(table|view|materializedView)\\b/",
+          "group": "2_export@4"
+        },
+        {
           "command": "rowdeo.importRows",
           "when": "view == rowdeo.connections && viewItem =~ /:import\\b/",
           "group": "2_export@2"
@@ -450,6 +465,11 @@
           "command": "rowdeo.compareQuery",
           "when": "editorLangId == sql",
           "group": "navigation@3"
+        },
+        {
+          "command": "rowdeo.combineQuery",
+          "when": "editorLangId == sql",
+          "group": "navigation@4"
         }
       ],
       "commandPalette": [
@@ -471,6 +491,10 @@
         },
         {
           "command": "rowdeo.compareQuery",
+          "when": "editorLangId == sql"
+        },
+        {
+          "command": "rowdeo.combineQuery",
           "when": "editorLangId == sql"
         },
         {

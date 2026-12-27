@@ -1,13 +1,8 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
-import type { Connections } from "./connections.ts";
-import { confirmWrites } from "./documents.ts";
 import { excerpt, excerpts } from "./excerpt.ts";
 import { errorMessage, showError } from "./form.ts";
-import { askParameters, type Launch } from "./launch.ts";
 import type {
-  Batch,
-  Column,
   ColumnPair,
   ComparedSide,
   Connection,
@@ -16,197 +11,63 @@ import type {
   DifferenceKind,
   Editing,
   FromCompare,
-  Node,
   SideName,
   SyncCounts,
   SyncSettings,
-  Target,
   ToCompare,
 } from "./messages.ts";
-import { pickTable, sampleTable } from "./pick.ts";
-import { SidecarError, type Sidecar } from "./sidecar.ts";
+import { SidecarError } from "./sidecar.ts";
+import {
+  nameOf,
+  type QuerySource,
+  type Services,
+  type Sources,
+  type TableSource,
+} from "./sources.ts";
 import { webviewHtml, webviewRoot } from "./webview.ts";
 
-const PROGRESS_MS = 500;
-
-/** Where the rows of a side come from. A query runs again for each comparison. */
-export type Source =
-  | { connection: Connection; path: string[]; kind: Node["kind"] }
-  | {
-      connection: Connection;
-      sql: string;
-      name: string;
-      /** Asked once for the page. */
-      parameters?: Launch["parameters"];
-    };
-
-interface Services {
-  extensionUri: vscode.Uri;
-  sidecar: Sidecar;
-  connections: Connections;
-}
-
-const nameOf = (source: Source): string => ("path" in source ? source.path.join(".") : source.name);
+type Compared = TableSource | QuerySource;
 
 export class Comparisons {
   readonly #services: Services;
-  readonly #connectionOf: (uri: vscode.Uri) => Connection | undefined;
+  readonly #sources: Sources;
   /** Opens SQL in an editor, for a connection. */
   readonly #openSql: (connection: Connection, sql: string) => Promise<void>;
 
   constructor(
     services: Services,
-    connectionOf: (uri: vscode.Uri) => Connection | undefined,
+    sources: Sources,
     openSql: (connection: Connection, sql: string) => Promise<void>,
   ) {
     this.#services = services;
-    this.#connectionOf = connectionOf;
+    this.#sources = sources;
     this.#openSql = openSql;
   }
 
   /** Asks for the other side, then opens the page. */
-  async start(left: Source): Promise<void> {
-    const title = `Compare ${nameOf(left)} with`;
+  async start(left: Compared): Promise<void> {
     // Not with itself.
-    const queries = this.#queries().filter(
-      ({ sql, connection }) =>
-        !("sql" in left && left.sql.trim() === sql.trim() && left.connection.id === connection.id),
-    );
-    const table = { label: "A Table…", description: "Of any connection", query: undefined };
-    const picked = await vscode.window.showQuickPick(
-      [
-        table,
-        ...queries.map((query) => ({
-          label: query.name,
-          description: `Query on ${query.connection.name}`,
-          query,
-        })),
-      ],
-      {
-        title,
-        placeHolder:
-          queries.length > 0
-            ? "Choose a table, or an open SQL file"
-            : "To compare with a query, open its SQL file and choose its connection first",
-      },
-    );
-    if (!picked) {
-      return;
+    const right = await this.#sources.pick(`Compare ${nameOf(left)} with`, left);
+    if (right && (await this.#sources.prepare([left, right]))) {
+      this.#show({ left, right });
     }
-    const { extensionUri, sidecar, connections } = this.#services;
-    const right: Source | undefined =
-      picked.query ?? (await pickTable(extensionUri, sidecar, connections, title));
-    if (!right) {
-      return;
-    }
-    const writing = [];
-    for (const source of [left, right]) {
-      if ("sql" in source && (await this.#canWrite(source.connection))) {
-        writing.push({ name: source.connection.name, sql: source.sql });
-      }
-    }
-    if (writing.length > 0 && !(await confirmWrites(writing))) {
-      return;
-    }
-    for (const source of [left, right]) {
-      if ("sql" in source) {
-        const { connection, sql } = source;
-        const parameters = await askParameters(sidecar, connections, connection, sql);
-        if (!parameters) {
-          return;
-        }
-        source.parameters = parameters;
-      }
-    }
-    this.#show({ left, right });
   }
 
-  /** The open SQL files that have a connection. */
-  #queries(): { connection: Connection; sql: string; name: string }[] {
-    return vscode.workspace.textDocuments.flatMap((document) => {
-      const connection = this.#connectionOf(document.uri);
-      const sql = document.getText();
-      if (document.languageId !== "sql" || document.isClosed || !connection || !sql.trim()) {
-        return [];
-      }
-      return [{ connection, sql, name: document.uri.path.split("/").at(-1) ?? "Query" }];
-    });
-  }
-
-  /** Nothing can keep a query from writing there. */
-  async #canWrite({ driver }: Connection): Promise<boolean> {
-    const products = await this.#services.connections.products();
-    return products.find(({ id }) => id === driver)?.readOnly !== true;
-  }
-
-  /** A query runs where the server refuses writes, even on a read-write connection. */
-  async #withSession<T>(source: Source, use: (sessionId: string) => Promise<T>): Promise<T> {
+  async #describe(source: Compared): Promise<ComparedSide> {
     const { sidecar, connections } = this.#services;
-    const { connection } = source;
-    if ("path" in source || connection.readOnly || (await this.#canWrite(connection))) {
-      return use(await connections.session(connection.id));
+    const about = await this.#sources.describe(source);
+    let sync: ComparedSide["sync"] = null;
+    if ("path" in source && source.kind === "table") {
+      const { connection, path } = source;
+      const sessionId = await connections.session(connection.id);
+      // A connection can only be read-only where Rowdeo can also write.
+      const editing = await sidecar.request<Editing>("editing", { sessionId, path });
+      sync = connection.readOnly ? "script" : editing.insert ? "write" : null;
     }
-    const sessionId = await connections.openReadOnly(connection.id);
-    try {
-      return await use(sessionId);
-    } finally {
-      sidecar.request("disconnect", { sessionId }).catch(() => undefined);
-    }
+    return { ...about, sync };
   }
 
-  async #describe(source: Source): Promise<ComparedSide> {
-    const { sidecar } = this.#services;
-    const { connection } = source;
-    const about = {
-      name: nameOf(source),
-      connection: connection.name,
-      readOnly: connection.readOnly,
-    };
-    if ("sql" in source) {
-      const columns = await this.#withSession(source, (id) => this.#columns(id, source));
-      return { ...about, columns, key: [], sync: null };
-    }
-    const { path, kind } = source;
-    return this.#withSession(source, async (sessionId) => {
-      const params = { sessionId, path };
-      const sample = await sampleTable(sidecar, sessionId, path, 1);
-      const target = await sidecar.request<Target>("target", params);
-      const columns = sample.columns.filter(({ name }) => name !== target.rowid);
-      const has = (name: string): boolean => columns.some((column) => column.name === name);
-      let sync: ComparedSide["sync"] = null;
-      if (kind === "table") {
-        // A connection can only be read-only where Rowdeo can also write.
-        const editing = await sidecar.request<Editing>("editing", params);
-        sync = connection.readOnly ? "script" : editing.insert ? "write" : null;
-      }
-      return { ...about, columns, key: target.key.every(has) ? target.key : [], sync };
-    });
-  }
-
-  /** Of the result of a query, which is stopped after its first row. */
-  async #columns(
-    sessionId: string,
-    { sql, parameters }: Extract<Source, { sql: string }>,
-  ): Promise<Column[]> {
-    const { sidecar } = this.#services;
-    const queryId = randomUUID();
-    await sidecar.request("query", { sessionId, queryId, sql, parameters });
-    try {
-      for (;;) {
-        const batch = await sidecar.request<Batch>("fetch", { queryId, maxRows: 1 });
-        if (batch.columns?.length) {
-          return batch.columns;
-        }
-        if (batch.done) {
-          throw new Error("This query returns no rows to compare.");
-        }
-      }
-    } finally {
-      sidecar.request("cancel", { queryId }).catch(() => undefined);
-    }
-  }
-
-  #show(sources: Record<SideName, Source>): void {
+  #show(sources: Record<SideName, Compared>): void {
     const { extensionUri, sidecar } = this.#services;
     const root = webviewRoot(extensionUri);
     const panel = vscode.window.createWebviewPanel(
@@ -225,19 +86,16 @@ export class Comparisons {
 
     let sides: Record<SideName, ComparedSide> | undefined;
     let pairs: ColumnPair[] = [];
-    /** What the sidecar has open: a comparison, and its queries until they are read. */
-    let current: { compareId: string; queries: string[]; stopped: boolean } | undefined;
+    /** What the sidecar has open. */
+    let current: { compareId: string; stop: AbortController } | undefined;
     // What runs is what was reviewed.
     let reviewed: { settings: SyncSettings; sql: string } | undefined;
 
     const release = (): void => {
       if (current) {
-        const { compareId, queries } = current;
-        current.stopped = true;
+        const { compareId, stop } = current;
         current = undefined;
-        for (const queryId of queries) {
-          sidecar.request("cancel", { queryId }).catch(() => undefined);
-        }
+        stop.abort();
         sidecar.request("closeComparison", { compareId }).catch(() => undefined);
       }
     };
@@ -255,56 +113,36 @@ export class Comparisons {
         return;
       }
       pairs = chosen;
-      const [left, right] = [randomUUID(), randomUUID()];
-      const own = { compareId: randomUUID(), queries: [left, right], stopped: false };
+      const own = { compareId: randomUUID(), stop: new AbortController() };
+      const { signal } = own.stop;
       current = own;
-      const read = (queryId: string): Promise<number> =>
-        sidecar.request<{ rows: number }>("progress", { queryId }).then(({ rows }) => rows);
-      const timer = setInterval(() => {
-        Promise.all([read(left), read(right)]).then(
-          ([left, right]) => {
+      const { left, right } = sides;
+      try {
+        const found = await this.#sources.read(
+          [sources.left, sources.right],
+          signal,
+          ([left = 0, right = 0]) => {
             post({ type: "progress", left, right });
           },
-          () => undefined,
-        );
-      }, PROGRESS_MS);
-      const { columns } = sides.left;
-      const others = sides.right.columns;
-      try {
-        const found = await this.#withSession(sources.left, (leftSession) =>
-          this.#withSession(sources.right, async (rightSession) => {
-            await Promise.all([
-              this.#open(sources.left, leftSession, left),
-              this.#open(sources.right, rightSession, right),
-            ]);
-            if (own.stopped) {
-              // Asked before the sidecar knew the queries.
-              for (const queryId of own.queries) {
-                await sidecar.request("cancel", { queryId });
-              }
-              return undefined;
-            }
-            return sidecar.request<DifferenceCounts>("compare", {
+          ([leftId, rightId]) =>
+            sidecar.request<DifferenceCounts>("compare", {
               compareId: own.compareId,
-              left: { queryId: left, columns },
-              right: { queryId: right, columns: others },
+              left: { queryId: leftId, columns: left.columns },
+              right: { queryId: rightId, columns: right.columns },
               pairs,
-            });
-          }),
+            }),
         );
-        own.queries = [];
-        post(found && !own.stopped ? { type: "found", ...found } : { type: "cancelled" });
+        post(found && !signal.aborted ? { type: "found", ...found } : { type: "cancelled" });
       } catch (error) {
         const cancelled = error instanceof SidecarError && error.kind === "cancelled";
-        if (!own.stopped) {
+        const { aborted } = signal;
+        if (!aborted) {
           release();
         }
-        if (!cancelled && !own.stopped) {
+        if (!cancelled && !aborted) {
           throw error;
         }
         post({ type: "cancelled" });
-      } finally {
-        clearInterval(timer);
       }
     };
     const differences = async (kind: DifferenceKind, offset: number): Promise<void> => {
@@ -404,17 +242,6 @@ export class Comparisons {
       release();
     });
     panel.webview.html = webviewHtml(panel.webview, root, "compare");
-  }
-
-  #open(source: Source, sessionId: string, queryId: string): Promise<unknown> {
-    const { sidecar } = this.#services;
-    if ("sql" in source) {
-      const { sql, parameters } = source;
-      return sidecar.request("query", { sessionId, queryId, sql, parameters });
-    }
-    // Without a limit.
-    const table = { path: source.path, filter: "", sort: null, limit: 0, offset: 0 };
-    return sidecar.request("table", { sessionId, queryId, table });
   }
 }
 
