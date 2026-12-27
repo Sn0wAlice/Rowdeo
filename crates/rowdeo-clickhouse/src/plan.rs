@@ -1,7 +1,7 @@
 //! Reads the answer to `EXPLAIN json = 1`. The server estimates neither rows nor costs, and only
 //! explains what reads.
 
-use rowdeo_core::plan::{Answer, Plan, Step, Way, facts, words};
+use rowdeo_core::plan::{Answer, How, Plan, Reads, Step, Way, facts, words};
 use serde_json::Value;
 
 pub fn ways(statement: &str) -> Vec<Way> {
@@ -26,6 +26,24 @@ fn step(node: &Value) -> Option<Step> {
             .into_iter()
             .flatten()
     };
+    let target = node
+        .get("Description")
+        .map(words)
+        .filter(|text| !text.is_empty());
+    // Each index only sees what the one before it left.
+    let mut indexes = list("Indexes").filter_map(|index| {
+        let count = |name| index.get(name).map(words);
+        Some((count("Initial Granules")?, count("Selected Granules")?))
+    });
+    let first = indexes.next();
+    let last = indexes.next_back().or_else(|| first.clone());
+    let reads = match (&target, first, last) {
+        (Some(table), Some((all, _)), Some((_, left))) => {
+            let part = How::Part(format!("{left} of {all} granules"));
+            Reads::new(table, part, None)
+        }
+        _ => None,
+    };
     let mut told = facts(
         node,
         &["Node Type", "Node Id", "Description", "Plans", "Indexes"],
@@ -47,10 +65,8 @@ fn step(node: &Value) -> Option<Step> {
         Some((format!("Index {name}"), parts.join(", ")))
     }));
     Some(Step {
-        target: node
-            .get("Description")
-            .map(words)
-            .filter(|text| !text.is_empty()),
+        target,
+        reads,
         facts: told,
         steps: list("Plans").filter_map(step).collect(),
         ..Step::new(node.get("Node Type").map(words)?)

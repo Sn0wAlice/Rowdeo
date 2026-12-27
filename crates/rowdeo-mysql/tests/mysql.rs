@@ -7,7 +7,7 @@ use rowdeo_core::{
     Batch, Cell, Change, Column, ConnectConfig, Driver, Editing, Error, Execution, Exploration,
     ExploreQuery, NodeKind, READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls, Transaction,
     explore::Scope,
-    plan::{self, Weight},
+    plan::{self, How, Reads, Weight},
 };
 use rowdeo_mysql::MysqlDriver;
 use rowdeo_testkit::{Parts, check_filters, part, read_exploration, run_with};
@@ -1135,6 +1135,38 @@ async fn explains_statements(server: Server) {
     assert!(!planned.unwrap().steps.is_empty());
 }
 
+async fn a_plan_says_how_a_table_is_read(server: Server) {
+    let columns = "id int PRIMARY KEY, x int, y int, KEY by_x (x))";
+    let (session, _) = scratch(&server, "reads", columns).await;
+    let mut execution = session.open().await.unwrap();
+    let table = "scratch.`edit ``reads`";
+    let digits = "(SELECT 0 d UNION SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4
+        UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9)";
+    for sql in [
+        format!(
+            "INSERT INTO {table} SELECT n, n, n FROM
+            (SELECT a.d * 100 + b.d * 10 + c.d AS n FROM {digits} a, {digits} b, {digits} c) numbers"
+        ),
+        format!("ANALYZE TABLE {table}"),
+    ] {
+        run(&mut execution, &sql).await.unwrap();
+    }
+    for (what, how, index) in [
+        ("* FROM t WHERE y = 5", How::Table, None),
+        ("x FROM t", How::WholeIndex, Some("by_x")),
+        ("* FROM t WHERE x = 5", How::Index, Some("by_x")),
+        ("* FROM t WHERE x < 5", How::Index, Some("by_x")),
+    ] {
+        let sql = format!(
+            "SELECT {}",
+            what.replace("FROM t", &format!("FROM {table} AS t"))
+        );
+        let reads = rowdeo_testkit::reads(&*session, &sql, false).await;
+        let wanted = Reads::new("t", how, index.map(str::to_owned));
+        assert_eq!(Some(reads), wanted, "{what}");
+    }
+}
+
 async fn keeps_a_transaction_open(server: Server) {
     // Not the table of the contract, which another test reads at the same time.
     let session = server.connect(false).await;
@@ -1483,6 +1515,7 @@ macro_rules! server {
 
 server! { mysql, 55500, heavy: any(),
     explains_statements()
+    a_plan_says_how_a_table_is_read()
     values_are_never_part_of_the_sql()
     keeps_a_transaction_open()
     keeps_the_common_contract()
@@ -1520,6 +1553,7 @@ server! { mysql, 55500, heavy: any(),
 
 server! { mariadb, 55501, heavy: any(),
     explains_statements()
+    a_plan_says_how_a_table_is_read()
     values_are_never_part_of_the_sql()
     keeps_a_transaction_open()
     keeps_the_common_contract()

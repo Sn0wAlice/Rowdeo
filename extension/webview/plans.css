@@ -1,0 +1,52 @@
+@import "./plan.css";
+
+.changes {
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+.change {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 2px 8px;
+  width: 100%;
+  height: auto;
+  padding: 4px 8px;
+  color: inherit;
+  background: none;
+  border-color: transparent;
+  line-height: inherit;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+button.change:enabled:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+.change b {
+  font-weight: 600;
+}
+.left-out,
+.made {
+  margin: 8px 0 18px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.made {
+  margin-top: 0;
+}
+.halves {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 28px 24px;
+}
+.halves > section {
+  min-width: 0;
+}
+h3 {
+  margin: 0 0 8px;
+  font-size: inherit;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
