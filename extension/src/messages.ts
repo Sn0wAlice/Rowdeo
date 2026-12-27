@@ -271,7 +271,14 @@ export interface ImportSettings {
 
 export type ToImport =
   /** `into`: the table, or what the new one goes into. `columns`: those that can get values. */
-  | { type: "open"; into: string; connection: string; create: boolean; columns: Column[] }
+  | {
+      type: "open";
+      into: string;
+      connection: string;
+      language: Language;
+      create: boolean;
+      columns: Column[];
+    }
   | {
       type: "source";
       name: string;
@@ -283,7 +290,7 @@ export type ToImport =
       columns: Column[];
       /** The first ones. */
       rows: (string | null)[][];
-      /** Of the same columns in the new table. */
+      /** Of the same columns in a new table, or in documents. */
       types: string[];
     }
   | { type: "review"; sql: string; allOrNothing: boolean }
@@ -663,7 +670,8 @@ export interface ExploreRequest {
 
 /** Answer of the sidecar to `explore` (`Exploration` in rowdeo-core). */
 export interface Exploration {
-  scope: { type: "whole" } | { type: "sample" | "first"; rows: number };
+  /** `among`: the filter was only applied to the first rows. */
+  scope: { type: "whole" } | { type: "sample" | "first" | "among"; rows: number };
   /** Rows of the table without the filter, as the server estimates them. */
   total: number | null;
   columns: { name: string; typeName: string; measure: "number" | "time" | "value" | "other" }[];

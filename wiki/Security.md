@@ -8,7 +8,7 @@
 - **TLS is verified by default,** with no silent fallback to an unencrypted connection.
 - **A pasted [MongoDB address](MongoDB#connecting) is never kept.** Its password goes to the secret storage. An option that would weaken the connection is refused, and one that Rowdeo does not use is shown.
 - **The DNS is not trusted.** The servers it lists for a [`mongodb+srv` address](MongoDB#atlas-and-other-mongodbsrv-addresses) must be in the domain of that address, and each one must have a certificate for its own name.
-- **Edited values and [parameters](Run-Queries#parameters) are sent apart from the SQL,** never pasted into it. Queries and edits for MongoDB are sent as values and never run as JavaScript. The values you type for a query stay in memory.
+- **Edited values and [parameters](Run-Queries#parameters) are sent apart from the SQL,** never pasted into it. Queries, edits and imports for MongoDB are sent as values and never run as JavaScript. What an import that failed removes [can only be its own](MongoDB#importing). The values you type for a query stay in memory.
 - **Content from the database is displayed as text.** It cannot become part of the page, and the pages load nothing from the internet.
 - **The results of [documents](Documents#the-last-results-stay) stay out of your project,** in the storage of the extension, and a document never runs a query by itself.
 - **Values never go from one connection to another without your agreement.** [Linked blocks](Documents#between-two-connections) of a document can do that: Rowdeo first shows the connections, the columns and the queries, and asks again when any of them changes.

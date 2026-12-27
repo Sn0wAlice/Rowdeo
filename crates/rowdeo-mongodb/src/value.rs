@@ -5,6 +5,8 @@ use chrono::{Datelike, SecondsFormat};
 use rowdeo_core::{Cell, Column, Kind};
 use serde_json::Value as Json;
 
+use crate::import::CUT;
+
 /// What the first documents do not have, when there are more documents than those.
 pub const OTHERS: &str = "(other fields)";
 /// Of a column whose values do not all have the same type: they are written as JSON, which tells
@@ -46,7 +48,7 @@ pub fn kind(type_name: &str) -> Kind {
         "int" | "long" | "decimal" | NUMBER => Kind::Number,
         "double" => Kind::Float,
         "bool" => Kind::Boolean,
-        "date" => Kind::Timestamp,
+        "date" | CUT => Kind::Timestamp,
         _ => Kind::Text,
     }
 }
@@ -60,7 +62,7 @@ fn is_uuid(binary: &bson::Binary) -> bool {
 }
 
 /// The type of the column says the rest.
-fn text(value: &Bson) -> String {
+pub fn text(value: &Bson) -> String {
     match value {
         Bson::String(text) => text.clone(),
         // Always with a dot or an exponent, unlike the other numbers.
@@ -286,7 +288,7 @@ impl Table {
     }
 }
 
-fn common(known: &'static str, new: &'static str) -> &'static str {
+pub fn common<'a>(known: &'a str, new: &'a str) -> &'a str {
     match (known, new) {
         _ if known == new => known,
         (_, "null") => known,

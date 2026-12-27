@@ -1,5 +1,7 @@
 //! Rows written into a table from a file or another database, batch by batch.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{Cell, Column, Error, Kind, Result, Target, async_trait, script::is_plain_number};
@@ -57,6 +59,14 @@ pub struct ImportPlan {
     pub all_or_nothing: bool,
 }
 
+/// The rows that an import leaves behind after an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Left {
+    pub rows: usize,
+    /// There may be more otherwise: the answer of the server was lost.
+    pub is_exact: bool,
+}
+
 /// An import on its own server connection. Nothing is written before `begin`.
 #[async_trait]
 pub trait Import: Send {
@@ -69,6 +79,16 @@ pub trait Import: Send {
     async fn commit(&mut self) -> Result<()>;
     /// Takes back what can be, after an error or a cancellation.
     async fn undo(&mut self) -> Result<()>;
+    /// What stays once `undo` is over. `None` when only the calls of `write` that worked are known.
+    fn left(&self) -> Option<Left> {
+        None
+    }
+    /// The cells of the next rows, by row and column, that are nothing at all rather than NULL.
+    fn leave_out(&mut self, _cells: HashSet<(usize, usize)>) {}
+    /// These rows as the user reviews them, for a database without SQL.
+    fn review(&self, _rows: &[Vec<Cell>]) -> Option<Result<String>> {
+        None
+    }
 }
 
 /// What the values of a column need, whatever the database. The driver gives a type for it.

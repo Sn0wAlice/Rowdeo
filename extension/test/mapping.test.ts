@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { matchColumns, tableName } from "../webview/mapping.ts";
+import { fieldType, matchColumns, tableName } from "../webview/mapping.ts";
 
 test("puts each column in the one with its name", () => {
   assert.deepEqual(
@@ -9,6 +9,15 @@ test("puts each column in the one with its name", () => {
   );
   // One column of the source goes to one place.
   assert.deepEqual(matchColumns(["a", "A"], ["a"]), [0, -1]);
+});
+
+test("keeps the type that a field has, when its documents agree", () => {
+  const known = [
+    { name: "a", typeName: "int" },
+    { name: "b", typeName: "mixed" },
+  ];
+  const types = ["a", "b", "c"].map((name) => fieldType(name, "long", known));
+  assert.deepEqual(types, ["int", "long", "long"]);
 });
 
 test("names a table after its file", () => {

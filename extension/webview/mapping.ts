@@ -1,5 +1,7 @@
 // Which column of the source goes where.
 
+import type { Column } from "../src/messages.ts";
+
 const simple = (name: string): string => name.toLowerCase().replaceAll(/[\s_-]/g, "");
 
 /** For each column of the table, the index of the source column with its name, or -1. */
@@ -20,6 +22,12 @@ export function matchColumns(table: string[], source: string[]): number[] {
     });
   }
   return found;
+}
+
+/** The type of a field of a collection: the one that its documents have, if they agree. */
+export function fieldType(name: string, proposed: string, known: Column[]): string {
+  const type = known.find((column) => column.name === name)?.typeName;
+  return type === undefined || ["number", "mixed", "null"].includes(type) ? proposed : type;
 }
 
 /** `Sales 2024.csv.gz` makes `Sales 2024`. */

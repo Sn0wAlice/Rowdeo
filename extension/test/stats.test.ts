@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Exploration, Part } from "../src/messages.ts";
-import { coverage, findings, label, lookOf, share, statsOf } from "../webview/stats.ts";
+import { coverage, findings, label, lookOf, makeup, share, statsOf } from "../webview/stats.ts";
 
 const total = (name: string, count: number): Part => [name, null, null, String(count), null];
 const value = (text: string, count: number): Part => ["value", text, null, String(count), "f"];
@@ -30,6 +30,8 @@ test("never presents some rows as all of them", () => {
   assert.match(of(sample, 12, true), /^Sample: 12 matching rows among about 100K read/);
   const first = { type: "first", rows: 100 } as const;
   assert.match(of(first, 100), /^Only the first 100 rows, out of/);
+  const among = { type: "among", rows: 100_000 } as const;
+  assert.match(of(among, 0, true), /^0 matching rows among the first 100K rows, out of/);
   // The server had no more: these are all the rows.
   assert.equal(of(first, 99), "All 99 rows");
 });
@@ -62,6 +64,18 @@ test("draws what tells the most", () => {
   const unique = statsOf([total("filled", 99), total("distinct", 99), value("a", 1)]);
   assert.equal(lookOf(column("email", "value"), unique), "none");
   assert.equal(lookOf(column("doc", "other"), statsOf([total("rows", 1)])), "none");
+});
+
+test("says what a field is when it is not the same everywhere", () => {
+  const type = (name: string, count: number): Part => ["type", name, null, String(count), null];
+  const of = (...parts: Part[]): string => makeup(statsOf([total("rows", 200), ...parts]));
+  assert.equal(of(), "");
+  assert.equal(of(type("string", 200)), "");
+  assert.equal(
+    of(type("string", 98), type("missing", 100), type("null", 2), total("empty", 4)),
+    "missing 50% · null 1% · empty 2%",
+  );
+  assert.equal(of(type("int", 150), type("string", 50)), "int 75% · string 25%");
 });
 
 test("finds a peak, a breakdown and a correlation, and only clear ones", () => {

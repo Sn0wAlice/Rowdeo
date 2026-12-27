@@ -9,6 +9,8 @@ import { ICONS } from "./tree.ts";
 export interface Sample {
   columns: Column[];
   rows: (string | null)[][];
+  /** As in `Batch`. */
+  missing: Batch["missing"];
 }
 
 export interface PickedTable {
@@ -76,10 +78,14 @@ export async function sampleTable(
   const queryId = randomUUID();
   const table = { path, filter: "", sort: null, limit, offset: 0 };
   await sidecar.request("table", { sessionId, queryId, table });
-  const sample: Sample = { columns: [], rows: [] };
+  const sample: Sample = { columns: [], rows: [], missing: [] };
   for (let done = false; !done;) {
     const batch = await sidecar.request<Batch>("fetch", { queryId, maxRows: limit });
     sample.columns = batch.columns ?? sample.columns;
+    const before = sample.rows.length;
+    sample.missing.push(
+      ...batch.missing.map(([row, column]): [number, number] => [before + row, column]),
+    );
     sample.rows.push(...batch.rows);
     ({ done } = batch);
   }
