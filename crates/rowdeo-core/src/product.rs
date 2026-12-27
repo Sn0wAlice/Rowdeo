@@ -55,6 +55,8 @@ pub struct Capabilities {
     pub explore: bool,
     /// `Session::search` works.
     pub search: bool,
+    /// The queries of `compose` were run on a real server.
+    pub builder: bool,
     /// `Session::import` works.
     pub import: bool,
     /// `Session::listen` works.

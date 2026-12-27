@@ -21,6 +21,7 @@ export interface Product {
     planningRuns: boolean;
     explore: boolean;
     search: boolean;
+    builder: boolean;
     import: boolean;
     listen: boolean;
     backup: boolean;
@@ -392,6 +393,65 @@ export type FromCombine =
   | { type: "header"; source: number; header: boolean }
   | { type: "combine"; how: Combination }
   | { type: "cancel" };
+
+/** What to show or to sort by (`Value` in rowdeo-core). */
+export type DraftValue =
+  { type: "rows" } | { type: "column"; table: number; column: string; summary: Summary | null };
+
+export type Summary = "count" | "distinct" | "sum" | "average" | "smallest" | "largest";
+
+/** Columns that must be equal: `here` in the joined table, `there` in the one of index `to`. */
+export interface DraftPair {
+  here: string;
+  to: number;
+  there: string;
+}
+
+/** What the query builder asks for (`Draft` in rowdeo-core). */
+export interface Draft {
+  tables: { path: string[]; join: { keepAll: boolean; on: DraftPair[] } | null }[];
+  columns: DraftValue[];
+  conditions: { table: number; column: string; test: Test }[];
+  sorts: { value: DraftValue; descending: boolean }[];
+  limit: number | null;
+}
+
+export interface Composed {
+  sql: string;
+  notes: string[];
+}
+
+export interface BuilderTable {
+  path: string[];
+  /** `filter` is null when nothing can be asked of the column. */
+  columns: (Column & { filter: FilterColumn | null })[];
+  days: boolean;
+}
+
+export interface BuilderJoin {
+  on: DraftPair[];
+  /** Also the rows that match nothing in the new table. */
+  keepAll: boolean;
+  /** Nothing declares it: the user always sees that. */
+  guessed: boolean;
+}
+
+export type ToBuilder =
+  | { type: "open"; connection: string; readOnly: boolean }
+  | { type: "table"; table: BuilderTable; join: BuilderJoin | null }
+  /** The user chose no table. */
+  | { type: "kept" }
+  | ({ type: "composed"; id: number } & Composed)
+  | { type: "refused"; id: number; message: string }
+  | { type: "filter"; id: number; filter: string | null; error: string }
+  | { type: "failed"; message: string };
+
+export type FromBuilder =
+  | { type: "ready" }
+  | { type: "add"; paths: string[][] }
+  | { type: "compose"; id: number; draft: Draft }
+  | { type: "filter"; id: number; path: string[]; column: string; test: Test }
+  | { type: "run" | "edit"; draft: Draft };
 
 /** What a backup would be (`Contents` in rowdeo-core). */
 export interface Contents {

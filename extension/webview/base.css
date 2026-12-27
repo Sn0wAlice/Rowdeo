@@ -246,6 +246,12 @@ dialog h2 {
   font-size: 14px;
   font-weight: 600;
 }
+dialog .buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+}
 /* The setting of the system, then the one of VS Code. */
 @media (prefers-reduced-motion: reduce) {
   * {

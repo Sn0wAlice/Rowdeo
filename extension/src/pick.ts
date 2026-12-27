@@ -17,21 +17,25 @@ export interface PickedTable {
   kind: Node["kind"];
 }
 
-/** Walks down the tree of a connection, one list at a time. */
+/** Walks down the tree of a connection, one list at a time. Nothing to ask when `among` has one. */
 export async function pickTable(
   extensionUri: vscode.Uri,
   sidecar: Sidecar,
   connections: Connections,
   title: string,
+  among?: Connection[],
 ): Promise<PickedTable | undefined> {
-  const picked = await vscode.window.showQuickPick(
-    connections.list().map((connection) => ({
-      label: connection.name,
-      iconPath: driverIcon(extensionUri, connection.driver),
-      connection,
-    })),
-    { title, placeHolder: "Choose a connection" },
-  );
+  const [only] = among?.length === 1 ? among : [];
+  const picked = only
+    ? { connection: only }
+    : await vscode.window.showQuickPick(
+        (among ?? connections.list()).map((connection) => ({
+          label: connection.name,
+          iconPath: driverIcon(extensionUri, connection.driver),
+          connection,
+        })),
+        { title, placeHolder: "Choose a connection" },
+      );
   if (!picked) {
     return undefined;
   }

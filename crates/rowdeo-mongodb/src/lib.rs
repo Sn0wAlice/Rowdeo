@@ -50,6 +50,7 @@ const fn product(id: &'static str, name: &'static str) -> Product {
             replication: true,
             explore: false,
             search: false,
+            builder: false,
             import: false,
             listen: false,
             backup: false,

@@ -38,6 +38,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     replication: false,
     explore: true,
     search: true,
+    builder: true,
     import: true,
     listen: false,
     backup: true,

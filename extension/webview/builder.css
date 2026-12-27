@@ -1,0 +1,261 @@
+@import "./base.css";
+@import "./filter.css";
+
+/* The SQL never leaves the screen: next to the choices, or below them when there is no room. */
+body {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(320px, 38%);
+}
+main {
+  overflow: auto;
+  padding: 24px 24px 48px;
+}
+aside {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  box-sizing: border-box;
+  overflow: auto;
+  padding: 24px;
+  border-left: 1px solid var(--line);
+}
+@media (max-width: 860px) {
+  body {
+    grid-template: minmax(0, 1fr) minmax(0, max-content) / minmax(0, 1fr);
+  }
+  aside {
+    max-height: 45vh;
+    padding: 12px 24px;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+}
+h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 26px;
+}
+h2 {
+  margin: 0 0 8px;
+  font-size: inherit;
+  font-weight: 600;
+}
+.muted {
+  color: var(--muted);
+}
+.about {
+  margin: 4px 0 16px;
+}
+.writes {
+  margin-left: 8px;
+}
+.writes svg {
+  vertical-align: -3px;
+}
+section {
+  margin-bottom: 28px;
+}
+.hint {
+  margin: 0 0 8px;
+}
+ol,
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.square {
+  flex: none;
+  width: 22px;
+}
+
+.canvas {
+  position: relative;
+  margin-bottom: 12px;
+}
+.cards {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 24px 72px;
+}
+article {
+  box-sizing: border-box;
+  width: 240px;
+  border: 1px solid var(--vscode-widget-border, var(--vscode-contrastBorder, var(--line)));
+  border-radius: var(--radius);
+}
+article header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 0 4px 0 10px;
+  border-bottom: 1px solid var(--line);
+}
+article header span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+article h3 {
+  display: block;
+  overflow: hidden;
+  margin: 0;
+  font-size: inherit;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+article ul {
+  max-height: 260px;
+  overflow: auto;
+  padding: 4px 0;
+}
+article li {
+  display: flex;
+  align-items: center;
+  padding: 0 8px 0 10px;
+  user-select: none;
+}
+article li:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+article .check {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+}
+article .check .name,
+article small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+article .check .name {
+  flex: none;
+  max-width: 75%;
+}
+article small {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+}
+article li button svg {
+  width: 14px;
+  height: 14px;
+}
+article li button {
+  opacity: 0.55;
+}
+article li:hover button,
+article li button:focus-visible,
+article li button.on {
+  opacity: 1;
+}
+article li button.on {
+  color: var(--vscode-textLink-foreground);
+}
+.dragging li,
+.dragging .check {
+  cursor: grabbing;
+}
+article li.over {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+.links {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.links path {
+  fill: none;
+  stroke: var(--vscode-focusBorder);
+  stroke-width: 1.5;
+}
+.links .guessed {
+  stroke-dasharray: 4 4;
+}
+
+section > ol {
+  max-width: 640px;
+}
+section > ol > li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  border-top: 1px solid var(--line);
+}
+section > ol:not(:empty) {
+  margin-bottom: 8px;
+}
+section > ol .name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.columns .select {
+  width: 140px;
+}
+.sorts .select {
+  flex: 1;
+  min-width: 0;
+}
+.joins > ol > li {
+  flex-direction: column;
+  align-items: stretch;
+  padding: 8px 0;
+}
+.pair,
+.settings {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.settings {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.pair .select {
+  flex: 1;
+  min-width: 0;
+}
+#limit {
+  width: 140px;
+}
+
+pre {
+  flex: 0 1 auto;
+  min-height: 60px;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  background: var(--vscode-textCodeBlock-background);
+  border: 1px solid var(--vscode-contrastBorder, transparent);
+  border-radius: var(--radius);
+  font-family: var(--code);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.buttons {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+.notes {
+  display: grid;
+  gap: 8px;
+}
+.notes:empty {
+  display: none;
+}

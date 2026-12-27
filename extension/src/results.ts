@@ -7,7 +7,7 @@ import { exportHeld } from "./export.ts";
 import type { Ended } from "./historyView.ts";
 import { errorMessage, showError } from "./form.ts";
 import { chooseButtons, chooseColumn, gridButtons, onButtons } from "./gridTools.ts";
-import { prepare, type Source } from "./launch.ts";
+import { prepare, type Script } from "./launch.ts";
 import type {
   Batch,
   Connection,
@@ -29,7 +29,7 @@ interface Run {
   /** The sidecar knows the query: there is something to cancel. */
   sent: boolean;
   /** `undefined` for rows that were combined. */
-  source: Source | undefined;
+  source: Script | undefined;
   statements: Statement[];
   /** The connection, when its auto-commit is off. */
   manual: Connection | undefined;
@@ -52,7 +52,7 @@ interface From {
   /** Id of a `Product`. */
   product: string;
   readOnly: boolean;
-  last: { connection: Connection; source: Source } | undefined;
+  last: { connection: Connection; source: Script } | undefined;
 }
 
 /** The results view of the bottom panel: one run at a time. */
@@ -72,7 +72,7 @@ export class ResultsView implements vscode.WebviewViewProvider {
   /** Who waits for the rows of an export. */
   #taken: ((rows: string | null | undefined) => void) | undefined;
   /** What gave the rows on screen. */
-  #last: { connection: Connection; source: Source } | undefined;
+  #last: { connection: Connection; source: Script } | undefined;
   readonly #compare: (connection: Connection, sql: string) => Promise<void>;
   readonly #started: (connection: Connection, sql: string) => (ended: Ended) => void;
   /** Id of the `Product` that the rows on screen come from. */
@@ -227,7 +227,7 @@ export class ResultsView implements vscode.WebviewViewProvider {
     this.#post({ type: "opened" });
   }
 
-  async run(connection: Connection, source: Source): Promise<void> {
+  async run(connection: Connection, source: Script): Promise<void> {
     const { name, driver, readOnly } = connection;
     const from = { name, product: driver, readOnly, last: { connection, source } };
     const run = await this.#begin(randomUUID(), from);
@@ -373,7 +373,7 @@ export class ResultsView implements vscode.WebviewViewProvider {
         : {
             type: "error",
             message: errorMessage(error),
-            line: line === undefined || !run.source ? null : line + run.source.linesBefore,
+            line: line === undefined || !run.source?.uri ? null : line + run.source.linesBefore,
           },
     );
   }
@@ -403,7 +403,7 @@ export class ResultsView implements vscode.WebviewViewProvider {
 
   /** The text may have changed since it ran: VS Code keeps to the lines that exist. */
   async #goTo(line: number): Promise<void> {
-    if (this.#last) {
+    if (this.#last?.source.uri) {
       const start = new vscode.Position(line - 1, 0);
       const selection = new vscode.Range(start, start);
       await vscode.window.showTextDocument(this.#last.source.uri, { selection });

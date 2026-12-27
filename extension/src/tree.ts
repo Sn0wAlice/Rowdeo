@@ -13,6 +13,7 @@ const NOTHING: Can = {
   planningRuns: false,
   explore: false,
   search: false,
+  builder: false,
   import: false,
   listen: false,
   backup: false,
@@ -109,10 +110,11 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
       const item = new vscode.TreeItem(connection.name, Collapsed);
       // A new id after each disconnection folds the item. Left open, it would reconnect.
       item.id = `${connection.id}:${String(this.#connections.timesClosed(connection.id))}`;
-      const { search, backup, newTable } = await this.#can(connection);
+      const { search, builder, backup, newTable } = await this.#can(connection);
       item.contextValue = [
         `connection:${connected ? "on" : "off"}`,
         ...(search ? ["search"] : []),
+        ...(builder ? ["builder"] : []),
         ...(backup && connection.file ? ["backup"] : []),
         // Into a new file, or a new database of the server.
         ...(backup && (connection.file || !connection.readOnly) ? ["restore"] : []),
@@ -128,12 +130,13 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
     }
     const { node } = element;
     const item = new vscode.TreeItem(node.name, node.kind === "column" ? None : Collapsed);
-    const { explore, search, import: canImport, listen, backup, newTable } = element.can;
+    const { explore, search, builder, import: canImport, listen, backup, newTable } = element.can;
     const writable = !element.connection.readOnly;
     // The menu shows what each word allows.
     item.contextValue = [
       node.kind,
       ...(explore && node.kind in GROUPS ? ["explore"] : []),
+      ...(builder && node.kind in GROUPS ? ["builder"] : []),
       ...(search && (node.kind === "database" || node.kind === "schema") ? ["search"] : []),
       ...(listen && node.kind === "database" ? ["listen"] : []),
       ...(backup && !element.connection.file && node.kind === "database" ? ["backup"] : []),

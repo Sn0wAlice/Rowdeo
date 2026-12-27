@@ -51,6 +51,9 @@ article h3 .open {
   height: var(--control);
 }
 .filterer label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   height: auto;
   flex: none;
   color: inherit;

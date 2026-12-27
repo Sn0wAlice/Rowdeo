@@ -61,6 +61,7 @@ const PRODUCTS: &[Product] = &[Product {
         replication: true,
         explore: true,
         search: true,
+        builder: true,
         import: true,
         listen: false,
         backup: false,
@@ -105,6 +106,12 @@ impl Driver for ClickHouseDriver {
 
     fn quote(&self, name: &str) -> String {
         quote(name)
+    }
+
+    fn unmatched(&self) -> Option<&'static str> {
+        Some(
+            "Where nothing matches, ClickHouse gives 0 or an empty text rather than NULL, unless the column is Nullable. A count counts them too.",
+        )
     }
 
     fn kind(&self, type_name: &str) -> Kind {
