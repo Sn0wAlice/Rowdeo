@@ -371,7 +371,7 @@ impl Session for MysqlSession {
 
     async fn definition(&self, path: &[String]) -> Result<Option<String>> {
         // Not checked on these servers yet. Remove a name once its `shows_definitions` passes.
-        if matches!(self.product, "tidb" | "singlestore" | "doris" | "starrocks") {
+        if matches!(self.product, "singlestore" | "doris" | "starrocks") {
             return Ok(None);
         }
         let (database, table) = table_path(path)?;

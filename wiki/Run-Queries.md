@@ -45,7 +45,7 @@ Tables need the connection of the file to be open. As for suggestions, this neve
 
 | Database | Where the definition of a table comes from |
 |---|---|
-| MySQL, MariaDB, ClickHouse, DuckDB | The server writes it |
+| MySQL, MariaDB, TiDB, ClickHouse, DuckDB | The server writes it |
 | SQLite, libSQL, PocketBase | The text that made it, with its indexes and triggers |
 | PostgreSQL | Rowdeo writes it from the catalog: columns, constraints, indexes, triggers. Comments, privileges, policies and other options are not in it |
 | SQL Server | Rowdeo writes it from the catalog: columns, constraints, indexes. Triggers, permissions, partitions and other options are not in it |
