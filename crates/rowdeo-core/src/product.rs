@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use crate::{ConnectConfig, Container, Error, Result, Tls};
+use crate::{Actions, ConnectConfig, Container, Editor, Error, Result, Tls};
 
 /// A database the user can choose in the connection form. A driver has one for each database that
 /// speaks its protocol. The form is built from this, and nothing else in the extension knows it.
@@ -72,6 +72,11 @@ pub struct Capabilities {
     /// A transaction can stay open while the user thinks: `Execution::transaction` works, and the
     /// server neither ignores it nor forgets it after a moment.
     pub transactions: bool,
+    /// What `Session::plan_action` does to a whole table or view, on a read-write connection.
+    pub actions: Actions,
+    /// What the form of `Session::design` offers, on a read-write connection. A new table goes where
+    /// `new_table` says.
+    pub editor: Option<Editor>,
 }
 
 impl Product {

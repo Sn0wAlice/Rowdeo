@@ -1,5 +1,7 @@
 //! ClickHouse driver, over the native protocol.
 
+mod action;
+mod design;
 mod edit;
 mod execution;
 mod explore;
@@ -18,11 +20,12 @@ use std::{
 use futures_util::StreamExt;
 use nativeclick::{Client, ClientOptions, NativeclickError, block::Block};
 use rowdeo_core::{
-    Address, Applied, Capabilities, Cell, Change, ConnectConfig, Container, Dialect, Driver,
-    Editing, Error, Execution, Exploration, ExploreQuery, Filters, Gap, Import, ImportPlan,
-    ImportTable, Kind, Node, Place, Product, READ_ONLY_REFUSAL, Relation, Result, Search, Session,
-    Shape, Syntax, TableQuery, Target, Tls, Way, async_trait, layout::layout, number_after,
-    search::Holds, split_statements, tls_config,
+    Action, Address, Applied, Capabilities, Cell, Change, Changes, ConnectConfig, Container,
+    Design, Dialect, Driver, Editing, Error, Execution, Exploration, ExploreQuery, Filters, Gap,
+    Import, ImportPlan, ImportTable, Kind, Node, NodeKind, Place, Planned, Product,
+    READ_ONLY_REFUSAL, Relation, Result, Search, Session, Shape, Syntax, TableQuery, Target, Tls,
+    Way, Work, async_trait, design::carry_out, finish, layout::layout, number_after, search::Holds,
+    split_statements, tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{net::TcpStream, sync::Mutex, time::timeout};
@@ -69,6 +72,8 @@ const PRODUCTS: &[Product] = &[Product {
         restore: false,
         new_table: Some(Container::Database),
         transactions: false,
+        actions: action::ACTIONS,
+        editor: design::EDITOR,
     },
 }];
 
@@ -271,6 +276,40 @@ impl Session for ClickHouseSession {
         let sql = introspect::definition(&self.browse().await?.client, database, table).await?;
         // The server gives it on one line.
         Ok(sql.map(|sql| format!("{};\n", layout(&sql, DIALECT, false, "    "))))
+    }
+
+    async fn plan_action(
+        &self,
+        path: &[String],
+        kind: NodeKind,
+        action: &Action,
+    ) -> Result<Planned> {
+        let (database, table) = table_path(path)?;
+        Ok(action::plan(database, table, kind, action))
+    }
+
+    async fn act(&self, _path: &[String], _action: &Action, sql: &str) -> Result<()> {
+        finish(&mut *self.open().await?, sql).await
+    }
+
+    async fn design(&self, path: &[String]) -> Result<Design> {
+        let (database, table) = table_path(path)?;
+        design::read(&self.browse().await?.client, database, table).await
+    }
+
+    async fn plan_design(
+        &self,
+        path: &[String],
+        _known: &Design,
+        changes: &Changes,
+        create: bool,
+    ) -> Result<Work> {
+        let client = &self.browse().await?.client;
+        design::plan(client, table_path(path)?, changes, create).await
+    }
+
+    async fn reshape(&self, _path: &[String], _changes: &Changes, work: &Work) -> Result<Applied> {
+        carry_out(&mut *self.open().await?, work).await
     }
 
     async fn filters(&self, path: &[String]) -> Result<Filters> {

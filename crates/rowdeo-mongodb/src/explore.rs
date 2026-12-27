@@ -669,7 +669,7 @@ fn parts(field: &Field, filter: &str, found: &Document) -> Vec<Vec<Cell>> {
             };
             let test = low.1.zip(high.1);
             let test = test.map(|(low, high)| format!("{{ $gte: {low}, $lt: {high} }}"));
-            let filter = test.and_then(&narrowed);
+            let filter = test.and_then(narrowed);
             add(
                 "bin",
                 Some(low.0),
@@ -698,7 +698,7 @@ fn parts(field: &Field, filter: &str, found: &Document) -> Vec<Vec<Cell>> {
             Some(text),
             None,
             Some(count(one)),
-            filter.and_then(&narrowed),
+            filter.and_then(narrowed),
         );
     }
     rows

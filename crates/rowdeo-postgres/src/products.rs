@@ -1,9 +1,11 @@
 //! The databases that speak the PostgreSQL protocol, and all that sets them apart. The rest of the
 //! driver never asks which one it talks to.
 
-use rowdeo_core::{Address, Capabilities, Container, Product, filter::shifted};
+use rowdeo_core::{Actions, Address, Capabilities, Container, Product, filter::shifted};
 
 use crate::{
+    action::ACTIONS,
+    design::EDITOR,
     explore::{self, Column},
     questdb,
 };
@@ -43,6 +45,8 @@ pub const PRODUCTS: &[Product] = &[
             restore: cfg!(unix),
             new_table: Some(Container::Schema),
             transactions: true,
+            actions: ACTIONS,
+            editor: EDITOR,
         },
     },
     Product {
@@ -68,6 +72,8 @@ pub const PRODUCTS: &[Product] = &[
             restore: false,
             new_table: Some(Container::Schema),
             transactions: true,
+            actions: Actions::NONE,
+            editor: None,
         },
     },
     Product {
@@ -95,6 +101,8 @@ pub const PRODUCTS: &[Product] = &[
             new_table: Some(Container::Schema),
             // Not checked on this server yet.
             transactions: false,
+            actions: Actions::NONE,
+            editor: None,
         },
     },
     Product {
@@ -121,6 +129,8 @@ pub const PRODUCTS: &[Product] = &[
             new_table: Some(Container::Schema),
             // Not checked on this server yet.
             transactions: false,
+            actions: Actions::NONE,
+            editor: None,
         },
     },
     Product {
@@ -149,6 +159,8 @@ pub const PRODUCTS: &[Product] = &[
             new_table: Some(Container::Schema),
             // Not checked on this server yet.
             transactions: false,
+            actions: Actions::NONE,
+            editor: None,
         },
     },
     Product {
@@ -175,6 +187,8 @@ pub const PRODUCTS: &[Product] = &[
             restore: false,
             new_table: None,
             transactions: false,
+            actions: Actions::NONE,
+            editor: None,
         },
     },
     Product {
@@ -203,6 +217,8 @@ pub const PRODUCTS: &[Product] = &[
             restore: false,
             new_table: None,
             transactions: false,
+            actions: Actions::NONE,
+            editor: None,
         },
     },
     Product {
@@ -229,6 +245,8 @@ pub const PRODUCTS: &[Product] = &[
             restore: false,
             new_table: None,
             transactions: false,
+            actions: Actions::NONE,
+            editor: None,
         },
     },
 ];

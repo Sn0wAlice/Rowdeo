@@ -32,6 +32,8 @@ Rowdeo is in beta. [Install it](Getting-Started#install) from the VS Code Market
 | [Copy rows](Copy-Rows) | Select cells, and copy them as CSV, JSON, SQL and more. |
 | [Export rows](Export-Rows) | Write a table or a query to CSV, Excel, JSON, Parquet, SQL or a web page. |
 | [Import rows](Import-Rows) | Read a file or another table into a table, new or not. |
+| [Edit the structure of a table](Edit-Structure) | Change or make a table in a form: columns, keys, checks and indexes. |
+| [Actions on tables](Table-Actions) | Rename, empty or drop a table, or write a script from it. |
 | [Compare tables](Compare-Tables) | Find what differs between two tables or queries, and make one like the other. |
 | [Join or stack](Join-or-Stack) | Put the rows of tables, queries and files together, even from different databases. |
 | [Back up and restore](Backups) | Copy a SQLite, PocketBase, DuckDB or PostgreSQL database into a new file, and bring it back. MySQL and MariaDB: copy only. |

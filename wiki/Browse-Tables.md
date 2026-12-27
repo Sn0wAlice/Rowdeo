@@ -6,6 +6,8 @@ A connection opens on its databases, then schemas where the database has them, t
 
 **Refresh** at the top reads everything again. In the menu of an item, it reads only that item.
 
+The same menu can [change the structure of a table or make a new one](Edit-Structure), and [rename, empty or drop it, or write a script from it](Table-Actions).
+
 ## The table tab
 
 Click a table or a view to see its rows. The first 1,000 load, and more follow as you scroll. Each load is a query of its own: an open tab holds no lock and no transaction on your server.

@@ -3,8 +3,9 @@
 use std::{sync::Arc, time::Duration};
 
 use rowdeo_core::{
-    Batch, Cell, Change, Column, ConnectConfig, Editing, Error, Execution, ExploreQuery, NodeKind,
-    READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls, explore::Scope, plan::Weight,
+    Action, Batch, Cell, Change, Column, ConnectConfig, Editing, Error, Execution, ExploreQuery,
+    NodeKind, READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls, action, explore::Scope,
+    plan::Weight,
 };
 use rowdeo_postgres::PostgresDriver;
 use rowdeo_testkit::{check_filters, check_listen, part, read_exploration, run_with};
@@ -1221,4 +1222,197 @@ async fn explains_statements() {
             .iter()
             .any(|(name, _)| name == "Execution Time")
     );
+}
+
+#[tokio::test]
+async fn renames_empties_and_drops() {
+    let site = rowdeo_testkit::Site {
+        config: config(false),
+        parent: &["rowdeo", "public"],
+        prefix: "public.",
+        table: "(id int PRIMARY KEY, name text)",
+    };
+    rowdeo_testkit::check_actions(&PostgresDriver, "postgres", site).await;
+}
+
+#[tokio::test]
+async fn changes_and_makes_tables() {
+    let site = rowdeo_testkit::Site {
+        config: config(false),
+        parent: &["rowdeo", "public"],
+        prefix: "public.",
+        table: "(id int PRIMARY KEY, name text)",
+    };
+    rowdeo_testkit::check_design(
+        &PostgresDriver,
+        "postgres",
+        site,
+        ["integer", "bigint", "varchar(50)"],
+    )
+    .await;
+}
+
+/// Without `CASCADE`, what depends on a table keeps it.
+#[tokio::test]
+async fn an_action_never_reaches_other_tables() {
+    let session = connect(false).await;
+    let session = &*session;
+    let mut execution = session.open().await.unwrap();
+    for sql in [
+        "DROP TABLE IF EXISTS public.act_child, public.act_parent CASCADE",
+        "CREATE TABLE public.act_parent (id int PRIMARY KEY)",
+        "INSERT INTO public.act_parent VALUES (1)",
+        "CREATE TABLE public.act_child (id int REFERENCES public.act_parent ON DELETE CASCADE)",
+        "INSERT INTO public.act_child VALUES (1)",
+        "CREATE MATERIALIZED VIEW public.act_kept AS SELECT id FROM public.act_parent",
+    ] {
+        run(&mut execution, sql).await.unwrap();
+    }
+    let path = |name: &str| ["rowdeo", "public", name].map(String::from);
+    let act = async |name: &str, kind, action: &Action| {
+        let path = path(name);
+        let seen = action::review(session, &path, kind, action).await?;
+        action::run(session, &path, kind, action, &seen.plan.sql, &seen.state).await
+    };
+    for action in [Action::Empty, Action::Drop] {
+        let refused = act("act_parent", NodeKind::Table, &action).await;
+        assert!(["0A000", "2BP01"].contains(&&*code(refused.unwrap_err())));
+    }
+    let sql =
+        "SELECT (SELECT count(*) FROM public.act_parent) + (SELECT count(*) FROM public.act_child)";
+    assert_eq!(
+        run(&mut execution, sql).await.unwrap().1[0][0].as_deref(),
+        Some("2")
+    );
+
+    // The server would cut it, and only say so in a notice.
+    let long = Action::Rename {
+        name: "é".repeat(32),
+    };
+    act("act_child", NodeKind::Table, &long).await.unwrap_err();
+
+    // Views follow, and a materialized one is not a table.
+    let name = Action::Rename {
+        name: "act_renamed".into(),
+    };
+    act("act_kept", NodeKind::MaterializedView, &name)
+        .await
+        .unwrap();
+    act("act_renamed", NodeKind::Table, &Action::Drop)
+        .await
+        .unwrap_err();
+    act("act_renamed", NodeKind::MaterializedView, &Action::Drop)
+        .await
+        .unwrap();
+
+    // Somebody else holds the table: it gives up instead of waiting for ever.
+    run(&mut execution, "BEGIN").await.unwrap();
+    run(&mut execution, "SELECT * FROM public.act_child")
+        .await
+        .unwrap();
+    let refused = act("act_child", NodeKind::Table, &Action::Drop).await;
+    assert_eq!(code(refused.unwrap_err()), "55P03");
+    run(&mut execution, "COMMIT").await.unwrap();
+    for name in ["act_child", "act_parent"] {
+        act(name, NodeKind::Table, &Action::Drop).await.unwrap();
+    }
+}
+
+/// What the form does not show stays as it is, and what cannot be changed here says so.
+#[tokio::test]
+async fn keeps_what_the_form_does_not_show() {
+    let session = connect(false).await;
+    let session = &*session;
+    let mut execution = session.open().await.unwrap();
+    let schema = format!("shape_{}", std::process::id());
+    for sql in [
+        "CREATE SCHEMA $",
+        "CREATE TABLE $.\"Parent\" (id int, part int, PRIMARY KEY (id, part))",
+        "CREATE TABLE $.t (
+            id serial PRIMARY KEY,
+            a int, b int,
+            total int GENERATED ALWAYS AS (a + 1) STORED,
+            name text COLLATE \"C\" DEFAULT 'a,)''b',
+            during int4range,
+            price numeric(10, 2) NOT NULL DEFAULT 1.5,
+            CONSTRAINT away FOREIGN KEY (a, b) REFERENCES $.\"Parent\" (id, part)
+                ON DELETE SET NULL DEFERRABLE INITIALLY DEFERRED,
+            CONSTRAINT near FOREIGN KEY (a, b) REFERENCES $.\"Parent\" (id, part) ON DELETE CASCADE,
+            CONSTRAINT apart EXCLUDE USING gist (during WITH &&),
+            CONSTRAINT same UNIQUE NULLS NOT DISTINCT (b),
+            CHECK (a > 0 OR name IN ('x', 'y')))",
+        "CREATE INDEX partly ON $.t (lower(name)) WHERE b > 1",
+        "CREATE INDEX back ON $.t (b DESC, a)",
+        "INSERT INTO $.t (name, price) VALUES ('x', 3)",
+        "CREATE VIEW $.v AS SELECT price FROM $.t",
+        "CREATE TABLE $.whole (id int, at date) PARTITION BY RANGE (at)",
+        "CREATE TABLE $.half PARTITION OF $.whole FOR VALUES FROM ('2020-01-01') TO ('2021-01-01')",
+        "CREATE TABLE $.child () INHERITS ($.t)",
+    ] {
+        run(&mut execution, &sql.replace('$', &schema))
+            .await
+            .unwrap();
+    }
+    let path = |name: &str| ["rowdeo", &schema, name].map(String::from);
+    let order = async |name: &str| rowdeo_testkit::order(session, &path(name)).await;
+    let apply =
+        async |order| rowdeo_testkit::reshape(&PostgresDriver, "postgres", session, order).await;
+    for other in ["half", "child", "v"] {
+        order(other).await.map(drop).unwrap_err();
+    }
+    order("whole").await.unwrap();
+
+    let mut wanted = order("t").await.unwrap();
+    let state = wanted.state.clone();
+    let part = |name: &str| {
+        let mut parts = wanted.draft.parts.iter();
+        let found = parts.find(|part| part.now.name == name);
+        found.unwrap_or_else(|| panic!("{name}")).now.clone()
+    };
+    for fixed in ["away", "apart", "same", "partly"] {
+        assert!(part(fixed).fixed.is_some(), "{fixed}");
+    }
+    let near = part("near");
+    assert_eq!((near.to, near.fixed), (path("Parent").to_vec(), None));
+    assert_eq!(near.on_delete, "CASCADE");
+    let back = part("back").columns;
+    assert_eq!(
+        back.iter().map(|c| c.descending).collect::<Vec<_>>(),
+        [true, false]
+    );
+    assert!(wanted.draft.columns[3].now.computed.is_some());
+
+    // The parent has a view and a child: the server refuses, and all is as it was.
+    wanted.draft.columns[2].now.nullable = false;
+    wanted.draft.columns[6].now.type_name = "text".into();
+    let (work, done) = apply(&wanted).await.unwrap();
+    assert!(work.all_or_nothing && done.error.is_some() && done.count == 0);
+    assert_eq!(order("t").await.unwrap().state, state);
+
+    run(&mut execution, &format!("DROP VIEW {schema}.v"))
+        .await
+        .unwrap();
+    let mut wanted = order("t").await.unwrap();
+    let price = &mut wanted.draft.columns[6].now;
+    (price.type_name, price.default) = ("bigint".into(), Some("1 + 1".into()));
+    wanted.draft.columns[4].now.name = "Label".into();
+    let (work, done) = apply(&wanted).await.unwrap();
+    assert!(done.error.is_none(), "{done:?} {work:#?}");
+    let after = order("t").await.unwrap();
+    assert_eq!(after.draft.parts.len(), wanted.draft.parts.len());
+    assert_eq!(
+        after.draft.columns[4].now.type_name,
+        "text COLLATE pg_catalog.\"C\""
+    );
+    let sql = format!("SELECT \"Label\" || price FROM {schema}.t");
+    let row = run(&mut execution, &sql).await.unwrap().1;
+    assert_eq!(row[0][0].as_deref(), Some("x3"));
+
+    // The server would cut it, and only say so in a notice.
+    let mut wanted = order("t").await.unwrap();
+    wanted.draft.columns[1].now.name = "é".repeat(32);
+    apply(&wanted).await.map(drop).unwrap_err();
+    run(&mut execution, &format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
 }

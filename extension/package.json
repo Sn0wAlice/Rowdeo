@@ -73,7 +73,7 @@
     "package": "node scripts/package.ts",
     "build:dev": "cargo build -p rowdeo-sidecar && npm run build:webview && npm run build:extension -- --define:DEV=true --sourcemap",
     "build:extension": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node22 --external:vscode --outfile=dist/extension.js",
-    "build:webview": "esbuild webview/form.ts webview/form.css webview/grid.ts webview/grid.css webview/table.ts webview/table.css webview/document.ts webview/document.css webview/import.ts webview/import.css webview/compare.ts webview/compare.css webview/combine.ts webview/combine.css webview/builder.ts webview/builder.css webview/backup.ts webview/backup.css webview/plan.ts webview/plan.css webview/live.ts webview/live.css webview/welcome.ts webview/welcome.css --bundle --loader:.svg=text --format=iife --target=chrome140 --minify --outdir=dist/webview"
+    "build:webview": "esbuild webview/form.ts webview/form.css webview/grid.ts webview/grid.css webview/table.ts webview/table.css webview/document.ts webview/document.css webview/import.ts webview/import.css webview/compare.ts webview/compare.css webview/combine.ts webview/combine.css webview/builder.ts webview/builder.css webview/design.ts webview/design.css webview/backup.ts webview/backup.css webview/plan.ts webview/plan.css webview/live.ts webview/live.css webview/welcome.ts webview/welcome.css --bundle --loader:.svg=text --format=iife --target=chrome140 --minify --outdir=dist/webview"
   },
   "devDependencies": {
     "@types/node": "22.20.8",
@@ -256,6 +256,36 @@
       {
         "command": "rowdeo.importTable",
         "title": "Import into a New Table…",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.generateScript",
+        "title": "Generate Script…",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.newTable",
+        "title": "New Table…",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.editTable",
+        "title": "Edit Structure…",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.renameTable",
+        "title": "Rename…",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.emptyTable",
+        "title": "Empty…",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.dropTable",
+        "title": "Drop…",
         "category": "Rowdeo"
       },
       {
@@ -618,6 +648,36 @@
           "group": "2_export@6"
         },
         {
+          "command": "rowdeo.generateScript",
+          "when": "view == rowdeo.connections && viewItem =~ /^(table|view|materializedView)\\b/",
+          "group": "1_query@5"
+        },
+        {
+          "command": "rowdeo.newTable",
+          "when": "view == rowdeo.connections && viewItem =~ /:create\\b/",
+          "group": "3_change@0"
+        },
+        {
+          "command": "rowdeo.editTable",
+          "when": "view == rowdeo.connections && viewItem =~ /:design\\b/",
+          "group": "3_change@0"
+        },
+        {
+          "command": "rowdeo.renameTable",
+          "when": "view == rowdeo.connections && viewItem =~ /:rename\\b/",
+          "group": "3_change@1"
+        },
+        {
+          "command": "rowdeo.emptyTable",
+          "when": "view == rowdeo.connections && viewItem =~ /:empty\\b/",
+          "group": "3_change@2"
+        },
+        {
+          "command": "rowdeo.dropTable",
+          "when": "view == rowdeo.connections && viewItem =~ /:drop\\b/",
+          "group": "3_change@3"
+        },
+        {
           "command": "rowdeo.refresh",
           "when": "view == rowdeo.connections && viewItem =~ /^(connection:on|database|schema|table|view|materializedView)\\b/",
           "group": "4_refresh@1"
@@ -907,6 +967,30 @@
         },
         {
           "command": "rowdeo.removeFavorite",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.generateScript",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.newTable",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.editTable",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.renameTable",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.emptyTable",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.dropTable",
           "when": "false"
         }
       ],

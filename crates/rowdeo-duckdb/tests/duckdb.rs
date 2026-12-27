@@ -12,8 +12,8 @@ use std::{
 };
 
 use rowdeo_core::{
-    Batch, Canceller, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, ExploreQuery,
-    NodeKind, READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls,
+    Action, Batch, Canceller, Cell, Change, Column, ConnectConfig, Driver, Error, Execution,
+    ExploreQuery, NodeKind, READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls, action,
     backup::{Copied, Copying},
     explore::{Measure, Scope},
     plan::Weight,
@@ -901,4 +901,81 @@ async fn explains_statements() {
     assert_eq!(measured.weight, Some(Weight::Time));
     assert_eq!(measured.steps[0].name, estimated.steps[0].name);
     assert_eq!(measured.steps[0].rows, Some(2.0));
+}
+
+#[tokio::test]
+async fn renames_empties_and_drops() {
+    let folder = Folder::new();
+    let site = rowdeo_testkit::Site {
+        config: config(&folder.path("test.duckdb"), false),
+        parent: &["main"],
+        prefix: "main.",
+        table: "(id int PRIMARY KEY, name text)",
+    };
+    rowdeo_testkit::check_actions(&DuckDbDriver, "duckdb", site).await;
+}
+
+#[tokio::test]
+async fn changes_and_makes_tables() {
+    let folder = Folder::new();
+    let site = rowdeo_testkit::Site {
+        config: config(&folder.path("test.duckdb"), false),
+        parent: &["main"],
+        prefix: "main.",
+        table: "(id int PRIMARY KEY, name text)",
+    };
+    rowdeo_testkit::check_design(
+        &DuckDbDriver,
+        "duckdb",
+        site,
+        ["INTEGER", "BIGINT", "VARCHAR"],
+    )
+    .await;
+}
+
+/// What the review says of the views and the keys.
+#[tokio::test]
+async fn an_action_never_reaches_other_tables() {
+    let folder = Folder::new();
+    let session = folder.connect(false).await;
+    let mut execution = session.open().await.unwrap();
+    for sql in [
+        "CREATE TABLE act_parent (id int PRIMARY KEY)",
+        "INSERT INTO act_parent VALUES (1)",
+        "CREATE TABLE act_child (id int REFERENCES act_parent (id))",
+        "INSERT INTO act_child VALUES (1)",
+        "CREATE TABLE act_free (id int)",
+        "CREATE VIEW act_seen AS SELECT id FROM act_free",
+    ] {
+        rowdeo_testkit::run(&mut execution, sql).await.unwrap();
+    }
+    let act = async |name: &str, action: &Action| {
+        let path = ["main", name].map(String::from);
+        let seen = action::review(&*session, &path, NodeKind::Table, action).await?;
+        let (sql, state) = (&seen.plan.sql, &seen.state);
+        action::run(&*session, &path, NodeKind::Table, action, sql, state).await
+    };
+    let rename = Action::Rename {
+        name: "act_new".into(),
+    };
+    for action in [&Action::Empty, &Action::Drop] {
+        act("act_parent", action).await.unwrap_err();
+    }
+    act("act_parent", &rename).await.unwrap_err();
+    let index = "CREATE INDEX act_index ON act_child (id)";
+    rowdeo_testkit::run(&mut execution, index).await.unwrap();
+    act("act_child", &rename).await.unwrap_err();
+    let sql = "SELECT count(*) FROM act_child";
+    let rows = rowdeo_testkit::run(&mut execution, sql).await.unwrap().1;
+    assert_eq!(rows[0][0].as_deref(), Some("1"));
+    act(
+        "act_free",
+        &Action::Rename {
+            name: "act_moved".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let seen = rowdeo_testkit::run(&mut execution, "SELECT * FROM act_seen").await;
+    seen.unwrap_err();
 }

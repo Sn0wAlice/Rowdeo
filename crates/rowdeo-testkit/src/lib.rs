@@ -4,10 +4,12 @@
 use std::{sync::Arc, time::Duration};
 
 use rowdeo_core::{
-    Address, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, Exploration,
-    ExploreQuery, NodeKind, Plan, Product, READ_ONLY_REFUSAL, Relation, Result, Secret, Session,
-    Sort, TableQuery, Transaction, Values,
+    Action, Address, Applied, Cell, Change, Column, ConnectConfig, Driver, Error, Execution,
+    Exploration, ExploreQuery, NodeKind, Plan, Planned, Product, READ_ONLY_REFUSAL, Relation,
+    Result, Secret, Session, Sort, TableQuery, Transaction, Values,
+    action::{self, Review},
     compose::{self, Composed, Draft, Join, Pair, SortBy, Summary, Value},
+    design::{self, Drafted, Field, Order, Part, PartKind, Sorted, Work},
     explore::{Measure, Scope},
     filter::{self, Test},
     layout::{self, layout},
@@ -1368,6 +1370,197 @@ pub async fn check_definition(
     definition
 }
 
+/// Where `check_actions` and `check_design` make their tables.
+pub struct Site<'a> {
+    pub config: ConnectConfig,
+    /// As in the tree view.
+    pub parent: &'a [&'a str],
+    /// What goes before a name in SQL, with its dot.
+    pub prefix: &'a str,
+    /// After the name in `CREATE TABLE`: an integer `id`, its key, and a nullable text `name`.
+    pub table: &'a str,
+}
+
+/// Renames, empties and drops a table and a view that it makes, whose names need quotes. Then
+/// checks that nothing runs which was not reviewed, and runs the statements to start from.
+pub async fn check_actions(driver: &dyn Driver, product: &str, site: Site<'_>) {
+    let product = find(driver, product);
+    let actions = product.capabilities.actions;
+    let session = connect(driver, product.id, site.config.clone())
+        .await
+        .unwrap();
+    let session = &*session;
+    let name = |what: &str| format!("{what} é'\"`]; {}", std::process::id());
+    let (table, renamed, view) = (name("act"), name("acted"), name("act view"));
+    let sql = |name: &str| format!("{}{}", site.prefix, driver.quote(name));
+    let path = |name: &str| -> Vec<String> {
+        let parent = site.parent.iter().copied();
+        parent.chain([name]).map(Into::into).collect()
+    };
+    let write = async |sql: String| {
+        let mut execution = session.open().await.unwrap();
+        let done = run(&mut execution, &sql).await;
+        done.unwrap_or_else(|error| panic!("{error}: {sql}"));
+    };
+    let count = async |name: &str| {
+        let mut execution = session.open().await.unwrap();
+        let counted = format!("SELECT count(*) FROM {}", sql(name));
+        let counted = run(&mut execution, &counted).await.unwrap().1;
+        counted[0][0].clone().unwrap()
+    };
+    let kind = async |name: &str| {
+        let nodes = session.introspect(&path(name)[..site.parent.len()]).await;
+        let nodes = nodes.unwrap();
+        nodes
+            .iter()
+            .find(|node| node.name == name)
+            .map(|node| node.kind)
+    };
+    let review = async |name: &str, kind, action: &Action| {
+        action::review(session, &path(name), kind, action).await
+    };
+    let act = async |name: &str, kind, action: &Action, seen: &Review| {
+        let (sql, state) = (&seen.plan.sql, &seen.state);
+        action::run(session, &path(name), kind, action, sql, state).await
+    };
+    let does = async |name: &str, kind, action: &Action| {
+        let seen = review(name, kind, action).await.unwrap();
+        assert_eq!(driver.split(&seen.plan.sql).len(), 1, "{}", seen.plan.sql);
+        act(name, kind, action, &seen).await.unwrap();
+    };
+    let to = |name: &str| Action::Rename { name: name.into() };
+    let insert = |id: u8| format!("INSERT INTO {} (id, name) VALUES ({id}, 'x')", sql(&table));
+
+    write(format!("CREATE TABLE {} {}", sql(&table), site.table)).await;
+    write(insert(1)).await;
+
+    // The statements to start from: they run as they are, on one row.
+    let starters = script::starters(driver, session, &path(&table), true).await;
+    for starter in starters.unwrap() {
+        if starter.name == "CREATE" || session.parameters("SELECT :a").is_empty() {
+            continue;
+        }
+        let values = [("id", Some("2")), ("name", Some("y"))];
+        let used = session.parameters(&starter.sql);
+        let values: Vec<_> = values
+            .into_iter()
+            .filter(|(name, _)| used.iter().any(|used| used == name))
+            .collect();
+        let mut execution = session.open().await.unwrap();
+        let statement = driver.split(&starter.sql)[0];
+        let done = match values.is_empty() {
+            true => run(&mut execution, statement).await,
+            false => run_with(&mut execution, statement, &values).await,
+        };
+        done.unwrap_or_else(|error| panic!("{error}: {}", starter.sql));
+        let expected = match starter.name {
+            "INSERT" | "UPDATE" => "2",
+            _ => "1",
+        };
+        assert_eq!(count(&table).await, expected, "{}", starter.sql);
+        if starter.name == "INSERT" && session.target(&path(&table)).await.unwrap().key.is_empty() {
+            // Nothing will delete it.
+            does(&table, NodeKind::Table, &Action::Empty).await;
+            write(insert(1)).await;
+        }
+    }
+
+    // More rows are not a change of the table, and it keeps its shape once empty.
+    let seen = review(&table, NodeKind::Table, &Action::Empty)
+        .await
+        .unwrap();
+    write(insert(3)).await;
+    act(&table, NodeKind::Table, &Action::Empty, &seen)
+        .await
+        .unwrap();
+    assert_eq!(count(&table).await, "0");
+
+    // Its new name is one name, whatever it holds.
+    write(insert(1)).await;
+    let taken = to(&renamed);
+    does(&table, NodeKind::Table, &taken).await;
+    assert_eq!(kind(&table).await, None);
+    assert_eq!(kind(&renamed).await, Some(NodeKind::Table));
+    assert_eq!(count(&renamed).await, "1");
+
+    // A name that is taken, no name, and the same one.
+    write(format!("CREATE TABLE {} {}", sql(&table), site.table)).await;
+    let seen = review(&table, NodeKind::Table, &taken).await.unwrap();
+    let refused = act(&table, NodeKind::Table, &taken, &seen).await;
+    refused.unwrap_err();
+    assert_eq!(count(&renamed).await, "1");
+    for bad in ["", " ", &table] {
+        review(&table, NodeKind::Table, &to(bad)).await.unwrap_err();
+    }
+
+    // Nothing runs that was not reviewed.
+    let seen = review(&table, NodeKind::Table, &Action::Drop)
+        .await
+        .unwrap();
+    let other = Review {
+        state: seen.state.clone(),
+        plan: Planned::new(format!("DROP TABLE {}", sql(&renamed)), &[]),
+    };
+    let refused = act(&table, NodeKind::Table, &Action::Drop, &other).await;
+    refused.unwrap_err();
+    write(format!("DROP TABLE {}", sql(&table))).await;
+    let changed = site.table.replacen("name", "label", 1);
+    write(format!("CREATE TABLE {} {changed}", sql(&table))).await;
+    let refused = act(&table, NodeKind::Table, &Action::Drop, &seen).await;
+    let refused = refused.unwrap_err().to_string();
+    assert!(refused.contains("changed since"), "{refused}");
+    assert_eq!(kind(&table).await, Some(NodeKind::Table));
+
+    // A read-only connection refuses, even without the checks of the sidecar.
+    if product.read_only {
+        let config = ConnectConfig {
+            read_only: true,
+            ..site.config.clone()
+        };
+        let session = connect(driver, product.id, config).await.unwrap();
+        let path = path(&renamed);
+        for action in [Action::Drop, Action::Empty, to(&name("no"))] {
+            let plan = session
+                .plan_action(&path, NodeKind::Table, &action)
+                .await
+                .unwrap();
+            let refused = session.act(&path, &action, &plan.sql).await;
+            assert!(refused.is_err(), "{action:?}");
+        }
+        assert_eq!(count(&renamed).await, "1");
+    }
+
+    write(format!(
+        "CREATE VIEW {} AS SELECT id FROM {}",
+        sql(&view),
+        sql(&renamed)
+    ))
+    .await;
+    // The statement of a view never reaches a table.
+    let wrong = review(&renamed, NodeKind::View, &Action::Drop)
+        .await
+        .unwrap();
+    let refused = act(&renamed, NodeKind::View, &Action::Drop, &wrong).await;
+    refused.unwrap_err();
+    assert_eq!(count(&renamed).await, "1");
+    let mut shown = view.clone();
+    if actions.rename.contains(&NodeKind::View) {
+        shown = name("acted view");
+        does(&view, NodeKind::View, &to(&shown)).await;
+        assert_eq!(kind(&view).await, None);
+    }
+    assert_eq!(kind(&shown).await, Some(NodeKind::View));
+    does(&shown, NodeKind::View, &Action::Drop).await;
+    assert_eq!(kind(&shown).await, None);
+
+    for table in [&table, &renamed] {
+        does(table, NodeKind::Table, &Action::Drop).await;
+        assert_eq!(kind(table).await, None);
+        let gone = review(table, NodeKind::Table, &Action::Drop).await;
+        gone.unwrap_err();
+    }
+}
+
 /// The script once laid out, as an editor would apply it. Doing it again must change nothing.
 pub fn lay_out(driver: &dyn Driver, script: &str) -> String {
     let apply = |script: &str| {
@@ -1603,4 +1796,326 @@ pub async fn check_lists(
     let mut execution = session.open().await.unwrap();
     run(&mut execution, drop).await.unwrap();
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// The form of the editor as it opens on a table.
+pub async fn order(session: &dyn Session, path: &[String]) -> Result<Order> {
+    fn kept<T>(items: Vec<T>) -> Vec<Drafted<T>> {
+        let items = items.into_iter().enumerate();
+        let items = items.map(|(at, now)| Drafted { was: Some(at), now });
+        items.collect()
+    }
+    let (design, state) = design::read(session, path).await?;
+    Ok(Order {
+        path: path.to_vec(),
+        create: false,
+        draft: design::Draft {
+            columns: kept(design.columns),
+            parts: kept(design.parts),
+        },
+        state,
+    })
+}
+
+/// Reviews what the form holds, then runs it.
+pub async fn reshape(
+    driver: &dyn Driver,
+    product: &str,
+    session: &dyn Session,
+    order: &Order,
+) -> Result<(Work, Applied)> {
+    let editor = find(driver, product).capabilities.editor.as_ref().unwrap();
+    let work = design::review(driver, editor, session, order).await?;
+    let done = design::run(driver, editor, session, order, &work.statements).await?;
+    Ok((work, done))
+}
+
+/// Changes a table that someone else made, then makes one with all that the form offers, in names
+/// that need quotes. `types` are an integer, a wider one, and a text that a key can use.
+#[allow(clippy::too_many_lines)]
+pub async fn check_design(driver: &dyn Driver, product: &str, site: Site<'_>, types: [&str; 3]) {
+    let product = find(driver, product);
+    let editor = product.capabilities.editor.as_ref().unwrap();
+    let [integer, wide, text] = types;
+    let session = connect(driver, product.id, site.config.clone())
+        .await
+        .unwrap();
+    let session = &*session;
+    let name = |what: &str| format!("{what} é'\"`]; {}", std::process::id());
+    let table = name("shape");
+    let sql = |name: &str| format!("{}{}", site.prefix, driver.quote(name));
+    let path = |name: &str| -> Vec<String> {
+        let parent = site.parent.iter().copied();
+        parent.chain([name]).map(Into::into).collect()
+    };
+    let write = async |sql: String| {
+        let mut execution = session.open().await.unwrap();
+        let done = run(&mut execution, &sql).await;
+        done.unwrap_or_else(|error| panic!("{error}: {sql}"))
+    };
+    let read = async |name: &str| design::read(session, &path(name)).await.unwrap();
+    let order = async |name: &str| order(session, &path(name)).await.unwrap();
+    let review = async |order: &Order| design::review(driver, editor, session, order).await;
+    let apply = async |order: &Order, work: &Work| {
+        design::run(driver, editor, session, order, &work.statements).await
+    };
+    let does = async |order: &Order| {
+        let work = review(order).await.unwrap();
+        let done = apply(order, &work).await.unwrap();
+        assert!(done.error.is_none(), "{:?}: {work:#?}", done.error);
+        assert_eq!(done.count, work.statements.len());
+    };
+    let new = |now: Field| Drafted { was: None, now };
+    let field = |name: &str, type_name: &str, nullable: bool| Field {
+        name: name.into(),
+        type_name: type_name.into(),
+        nullable: nullable || !editor.nullable,
+        ..Field::default()
+    };
+    let part = |kind, title: &str, columns: &[&str]| {
+        let method = editor.methods.first().filter(|_| kind == PartKind::Index);
+        let columns = columns.iter().map(|name| Sorted {
+            name: (*name).into(),
+            descending: false,
+        });
+        Drafted {
+            was: None,
+            now: Part {
+                name: format!("{title} {}", std::process::id()),
+                columns: columns.collect(),
+                method: method.map_or("", |method| method).into(),
+                ..Part::new(kind)
+            },
+        }
+    };
+
+    write(format!("CREATE TABLE {} {}", sql(&table), site.table)).await;
+    write(format!(
+        "INSERT INTO {} (id, name) VALUES (1, 'x')",
+        sql(&table)
+    ))
+    .await;
+    let mut wanted = order(&table).await;
+    let nothing = review(&wanted).await.unwrap_err().to_string();
+    assert_eq!(nothing, "Nothing changed.");
+    let names = wanted.draft.columns.iter().map(|column| &*column.now.name);
+    assert_eq!(names.collect::<Vec<_>>(), ["id", "name"]);
+
+    // A new name, and a new column that the rows get too.
+    let label = name("label");
+    wanted.draft.columns[1].now.name.clone_from(&label);
+    let mut added = field("added", integer, true);
+    added.default = Some("7".into());
+    wanted.draft.columns.push(new(added));
+    let stale = order(&table).await;
+    let work = review(&wanted).await.unwrap();
+    // Nothing runs that was not reviewed.
+    let mut other = work.clone();
+    other.statements[0].push(' ');
+    apply(&wanted, &other).await.unwrap_err();
+    assert_eq!(order(&table).await.state, stale.state);
+    does(&wanted).await;
+    let rows = format!(
+        "SELECT id, {}, added FROM {}",
+        driver.quote(&label),
+        sql(&table)
+    );
+    let text_of = |value: &str| Some(value.to_owned());
+    let expected = vec![vec![text_of("1"), text_of("x"), text_of("7")]];
+    assert_eq!(write(rows.clone()).await.1, expected);
+
+    // What the form shows is not the table any more.
+    let mut late = stale;
+    late.draft.columns.push(new(field("late", integer, true)));
+    let refused = review(&late).await.unwrap_err().to_string();
+    assert!(refused.contains("changed since"), "{refused}");
+
+    // Another type and another default, alone.
+    let mut wanted = order(&table).await;
+    let column = &mut wanted.draft.columns[2].now;
+    wide.clone_into(&mut column.type_name);
+    column.default = Some("9".into());
+    let work = review(&wanted).await.unwrap();
+    assert!(work.lost.iter().any(|lost| lost.contains("added")));
+    does(&wanted).await;
+    let now = write(rows).await.1;
+    // ClickHouse does that, and the user was told.
+    let told = work.lost.iter().any(|lost| lost.contains("the new one"));
+    assert_eq!(now[0][2], text_of(if told { "9" } else { "7" }));
+
+    // An index comes and goes.
+    if editor.alter.contains(&PartKind::Index) {
+        let mut wanted = order(&table).await;
+        let before = wanted.draft.parts.len();
+        let index = part(PartKind::Index, "by label", &[&label]);
+        wanted.draft.parts.push(index);
+        does(&wanted).await;
+        let mut wanted = order(&table).await;
+        assert_eq!(wanted.draft.parts.len(), before + 1);
+        let index = &wanted.draft.parts[before].now;
+        assert_eq!(index.fixed, None);
+        assert_eq!(index.columns[0].name, label);
+        wanted.draft.parts.pop();
+        does(&wanted).await;
+        assert_eq!(read(&table).await.0.parts.len(), before);
+    }
+
+    // SQL typed by the user stays in its place.
+    for bad in ["int; DROP TABLE x", "int) --", "int, b int", "'"] {
+        let mut wanted = order(&table).await;
+        wanted.draft.columns.push(new(field("bad", bad, true)));
+        review(&wanted).await.unwrap_err();
+        let mut bad_default = field("bad", integer, true);
+        bad_default.default = Some(bad.replace("int", "1"));
+        wanted.draft.columns.pop();
+        wanted.draft.columns.push(new(bad_default));
+        review(&wanted).await.unwrap_err();
+    }
+
+    // After an error, exactly what was said is there.
+    if editor.alter.contains(&PartKind::Unique) || editor.unique_index {
+        write(format!("INSERT INTO {} (id) VALUES (2)", sql(&table))).await;
+        let mut wanted = order(&table).await;
+        wanted.draft.columns.push(new(field("more", integer, true)));
+        let mut unique = part(PartKind::Unique, "only", &["added"]);
+        if !editor.alter.contains(&PartKind::Unique) {
+            unique = part(PartKind::Index, "only", &["added"]);
+            unique.now.unique = true;
+        }
+        write(format!("UPDATE {} SET added = 5", sql(&table))).await;
+        wanted.draft.parts.push(unique);
+        let work = review(&wanted).await.unwrap();
+        assert!(work.all_or_nothing);
+        let done = apply(&wanted, &work).await.unwrap();
+        assert!(done.error.is_some());
+        assert_eq!(done.count, 0);
+        assert_eq!(order(&table).await.state, wanted.state);
+        write(format!("DELETE FROM {} WHERE id = 2", sql(&table))).await;
+    }
+
+    // A read-only connection refuses, even without the checks of the sidecar.
+    if product.read_only {
+        let config = ConnectConfig {
+            read_only: true,
+            ..site.config.clone()
+        };
+        let guarded = connect(driver, product.id, config).await.unwrap();
+        let mut wanted = order(&table).await;
+        wanted.draft.columns.push(new(field("no", integer, true)));
+        let work = review(&wanted).await.unwrap();
+        let done = design::run(driver, editor, &*guarded, &wanted, &work.statements).await;
+        assert!(done.is_err() || done.is_ok_and(|done| done.error.is_some() && done.count == 0));
+        assert_eq!(order(&table).await.state, wanted.state);
+    }
+
+    // The last column goes, and its values with it.
+    let mut wanted = order(&table).await;
+    wanted.draft.columns.pop();
+    let work = review(&wanted).await.unwrap();
+    assert!(work.lost[0].contains("added"), "{:?}", work.lost);
+    does(&wanted).await;
+    assert_eq!(read(&table).await.0.columns.len(), 2);
+
+    // A new table, with one part of each kind.
+    let made = name("made");
+    let mut id = field("id", integer, false);
+    id.automatic = editor.automatic;
+    let mut label = field(&label, text, true);
+    label.default = Some("'it''s'".into());
+    let mut parts = vec![];
+    for kind in editor.create {
+        parts.push(match kind {
+            PartKind::Primary => part(*kind, "pk", &["id"]),
+            PartKind::Unique => part(*kind, "uq", &["other", "id"]),
+            PartKind::Index => part(*kind, "ix", &["label"]),
+            PartKind::Check => {
+                let mut check = part(*kind, "ck", &[]);
+                check.now.expression = format!("{} > 0", driver.quote("amount"));
+                check
+            }
+            PartKind::Foreign => {
+                let mut key = part(*kind, "fk", &["other"]);
+                key.now.to = path(&table);
+                key.now.others = vec!["id".into()];
+                key
+            }
+        });
+    }
+    label.name = "label".into();
+    let wanted = Order {
+        path: path(&made),
+        create: true,
+        draft: design::Draft {
+            columns: vec![
+                new(id),
+                new(field("other", integer, false)),
+                new(field("amount", wide, true)),
+                new(label),
+            ],
+            parts,
+        },
+        state: String::new(),
+    };
+    does(&wanted).await;
+    // Its name is taken now.
+    review(&wanted).await.unwrap_err();
+    let shown = order(&made).await;
+    let nothing = review(&shown).await.unwrap_err().to_string();
+    assert_eq!(nothing, "Nothing changed.");
+    let kinds = |order: &Order| {
+        let parts = order.draft.parts.iter();
+        let mut kinds: Vec<_> = parts
+            .map(|part| (format!("{:?}", part.now.kind), part.now.fixed.is_some()))
+            .collect();
+        kinds.sort();
+        kinds
+    };
+    assert_eq!(kinds(&shown), kinds(&wanted), "{:#?}", shown.draft.parts);
+    for column in &shown.draft.columns {
+        assert_eq!(
+            column.now.automatic,
+            editor.automatic && column.now.name == "id"
+        );
+    }
+    if editor.create.contains(&PartKind::Foreign) {
+        let mut parts = shown.draft.parts.iter();
+        let key = parts
+            .find(|part| part.now.kind == PartKind::Foreign)
+            .unwrap();
+        assert_eq!(key.now.to, path(&table));
+        assert_eq!(key.now.others, ["id"]);
+    }
+    let ids = if editor.automatic {
+        ("", "")
+    } else {
+        ("id, ", "1, ")
+    };
+    write(format!(
+        "INSERT INTO {} ({}other, amount) VALUES ({}1, 5)",
+        sql(&made),
+        ids.0,
+        ids.1
+    ))
+    .await;
+    let rows = write(format!("SELECT id, label FROM {}", sql(&made)))
+        .await
+        .1;
+    assert_eq!(rows, [[text_of("1"), text_of("it's")]]);
+
+    // Everything that can go goes.
+    let mut wanted = order(&made).await;
+    let stays = |part: &Drafted<Part>| !editor.alter.contains(&part.now.kind);
+    wanted.draft.parts.retain(stays);
+    // Numbers need the key in MySQL.
+    if editor.automatic_later {
+        wanted.draft.columns[0].now.automatic = false;
+    }
+    if wanted.draft.parts.len() < editor.create.len() {
+        does(&wanted).await;
+        let left = read(&made).await.0.parts.len();
+        assert_eq!(left, wanted.draft.parts.len());
+    }
+    for name in [&made, &table] {
+        write(format!("DROP TABLE {}", sql(name))).await;
+    }
 }

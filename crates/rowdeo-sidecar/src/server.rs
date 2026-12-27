@@ -17,10 +17,11 @@ use futures_util::{
     future::{BoxFuture, join_all, try_join_all},
 };
 use rowdeo_core::{
-    Batch, Canceller, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, ExploreQuery,
-    READ_ONLY_REFUSAL, Session, TableQuery, Target, Transaction, Values, async_trait,
+    Action, Address, Batch, Canceller, Cell, Change, Column, ConnectConfig, Driver, Editor, Error,
+    Execution, ExploreQuery, NodeKind, Product, READ_ONLY_REFUSAL, Session, TableQuery, Target,
+    Transaction, Values, action, async_trait,
     backup::{Copying, Place},
-    compose, filter,
+    compose, design, filter,
     import::is_bytes,
     keep, layout,
     lex::{self, Control, Token},
@@ -179,6 +180,8 @@ struct OpenSession {
     session: Arc<dyn Session>,
     /// It can write, and keep a transaction open.
     transactions: bool,
+    product: &'static Product,
+    writable: bool,
 }
 
 /// A selection or a file being run.
@@ -278,6 +281,48 @@ struct SessionParams {
 struct IntrospectParams {
     session_id: String,
     path: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ScriptsParams {
+    session_id: String,
+    path: Vec<String>,
+    kind: NodeKind,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ActionParams {
+    session_id: String,
+    path: Vec<String>,
+    kind: NodeKind,
+    action: Action,
+}
+
+/// With what the user reviewed.
+#[derive(Deserialize)]
+struct ActParams {
+    #[serde(flatten)]
+    what: ActionParams,
+    sql: String,
+    state: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DesignParams {
+    session_id: String,
+    #[serde(flatten)]
+    order: design::Order,
+}
+
+/// With what the user reviewed.
+#[derive(Deserialize)]
+struct ReshapeParams {
+    #[serde(flatten)]
+    what: DesignParams,
+    statements: Vec<String>,
 }
 
 /// `query_id` is chosen by the client, so that it can cancel before the answer; never reused.
@@ -658,6 +703,12 @@ impl Server {
             "search" => rpc::params(params).and_then(|p| self.search(p)),
             "relations" => rpc::params(params).and_then(|p| self.relations(p)),
             "definition" => rpc::params(params).and_then(|p| self.definition(p)),
+            "scripts" => rpc::params(params).and_then(|p| self.scripts(p)),
+            "reviewAction" => rpc::params(params).and_then(|p| self.review_action(p)),
+            "act" => rpc::params(params).and_then(|p| self.act(p)),
+            "design" => rpc::params(params).and_then(|p| self.design(p)),
+            "reviewDesign" => rpc::params(params).and_then(|p| self.review_design(p)),
+            "reshape" => rpc::params(params).and_then(|p| self.reshape(p)),
             "remember" => rpc::params(params).and_then(|p| self.remember(&p)),
             "address" => rpc::params(params).and_then(|p| self.address(&p)),
             "layout" => rpc::params(params).and_then(|p| self.layout(&p)),
@@ -721,20 +772,10 @@ impl Server {
     }
 
     async fn connect(self: Arc<Self>, params: ConnectParams) -> Reply {
-        let (driver, product) = self
-            .drivers
-            .iter()
-            .flat_map(|driver| {
-                driver
-                    .products()
-                    .iter()
-                    .map(move |product| (driver, product))
-            })
-            .find(|(_, product)| product.id == params.product)
-            .ok_or_else(|| RpcError::app("unknownProduct", "unknown database type"))?;
+        let (driver, product) = self.product(&params.product)?;
         product.check(&params.config)?;
-        let driver = driver.clone();
-        let transactions = product.capabilities.transactions && !params.config.read_only;
+        let writable = !params.config.read_only;
+        let transactions = product.capabilities.transactions && writable;
         let session = driver.connect(product, params.config).await?;
         let (server_version, location) = (session.server_version(), session.location());
         let gap = session.gap();
@@ -742,6 +783,8 @@ impl Server {
             driver,
             session,
             transactions,
+            product,
+            writable,
         });
         Ok(json!({
             "sessionId": id,
@@ -760,7 +803,7 @@ impl Server {
 
     async fn open_file(self: Arc<Self>, params: FileParams) -> Reply {
         let file = rowdeo_duckdb::data::open(&params.file, params.header).await?;
-        let driver = self.driver(file.product)?;
+        let (driver, product) = self.product(file.product)?;
         let tables = file
             .tables
             .iter()
@@ -771,6 +814,8 @@ impl Server {
             driver,
             session,
             transactions: false,
+            product,
+            writable: false,
         });
         Ok(json!({
             "sessionId": id,
@@ -1046,6 +1091,112 @@ impl Server {
         Ok(async move { Ok(json!({ "sql": session.definition(&params.path).await? })) }.boxed())
     }
 
+    /// Statements on a table or a view, to start from.
+    fn scripts(&self, params: ScriptsParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let open = self.session(&params.session_id)?;
+        // Tables that are files take no rows.
+        let can_import = open.product.capabilities.import;
+        let is_data = matches!(open.product.address, Address::File) && !can_import;
+        let writable = params.kind == NodeKind::Table && !is_data;
+        Ok(async move {
+            let (driver, session) = (&*open.driver, &*open.session);
+            let scripts = script::starters(driver, session, &params.path, writable).await?;
+            Ok(json!({ "scripts": scripts }))
+        }
+        .boxed())
+    }
+
+    fn review_action(&self, params: ActionParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let session = self.acting(&params)?;
+        Ok(async move {
+            let ActionParams {
+                path, kind, action, ..
+            } = &params;
+            Ok(json!(action::review(&*session, path, *kind, action).await?))
+        }
+        .boxed())
+    }
+
+    fn act(&self, params: ActParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let session = self.acting(&params.what)?;
+        Ok(async move {
+            let ActParams { what, sql, state } = &params;
+            let ActionParams {
+                path, kind, action, ..
+            } = what;
+            action::run(&*session, path, *kind, action, sql, state).await?;
+            Ok(Value::Null)
+        }
+        .boxed())
+    }
+
+    /// The session of an action, if it can do it.
+    fn acting(&self, params: &ActionParams) -> Result<Arc<dyn Session>, RpcError> {
+        let open = self.session(&params.session_id)?;
+        if !open.writable {
+            return Err(Error::Unsupported("This connection is read-only.".into()).into());
+        }
+        let actions = &open.product.capabilities.actions;
+        if !actions.allow(params.kind, &params.action) {
+            let name = open.product.name;
+            return Err(Error::Unsupported(format!("Rowdeo cannot do this on {name}.")).into());
+        }
+        Ok(open.session)
+    }
+
+    /// The table that the form shows.
+    fn design(&self, params: IntrospectParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let (open, _) = self.designing(&params.session_id, false)?;
+        Ok(async move {
+            let (design, state) = design::read(&*open.session, &params.path).await?;
+            Ok(json!({ "columns": design.columns, "parts": design.parts, "state": state }))
+        }
+        .boxed())
+    }
+
+    fn review_design(&self, params: DesignParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let (open, editor) = self.designing(&params.session_id, params.order.create)?;
+        Ok(async move {
+            let (driver, session) = (&*open.driver, &*open.session);
+            let work = design::review(driver, editor, session, &params.order).await?;
+            Ok(json!(work))
+        }
+        .boxed())
+    }
+
+    fn reshape(&self, params: ReshapeParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let ReshapeParams { what, statements } = params;
+        let (open, editor) = self.designing(&what.session_id, what.order.create)?;
+        Ok(async move {
+            let (driver, session) = (&*open.driver, &*open.session);
+            let done = design::run(driver, editor, session, &what.order, &statements).await?;
+            let lost = matches!(done.error, Some(Error::Connection(_)));
+            let error = done.error.map(|error| error.to_string());
+            Ok(json!({ "applied": done.count, "error": error, "lost": lost }))
+        }
+        .boxed())
+    }
+
+    /// A session that can change tables, or make them.
+    fn designing(
+        &self,
+        session: &str,
+        create: bool,
+    ) -> Result<(OpenSession, &'static Editor), RpcError> {
+        let open = self.session(session)?;
+        if !open.writable {
+            return Err(Error::Unsupported("This connection is read-only.".into()).into());
+        }
+        let can = &open.product.capabilities;
+        match &can.editor {
+            Some(editor) if !create || can.new_table.is_some() => Ok((open, editor)),
+            _ => {
+                let name = open.product.name;
+                Err(Error::Unsupported(format!("Rowdeo cannot do this on {name}.")).into())
+            }
+        }
+    }
+
     /// What of a script the history may write on the disk.
     fn remember(&self, params: &KeepParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
         let kept = keep::keep(&params.sql, self.driver(&params.product)?.as_ref());
@@ -1153,12 +1304,15 @@ impl Server {
     }
 
     fn driver(&self, product: &str) -> Result<Arc<dyn Driver>, RpcError> {
-        let speaks = |driver: &&Arc<dyn Driver>| {
-            let mut products = driver.products().iter();
-            products.any(|known| known.id == product)
-        };
-        let driver = self.drivers.iter().find(speaks).cloned();
-        driver.ok_or_else(|| RpcError::app("unknownProduct", "unknown database type"))
+        Ok(self.product(product)?.0)
+    }
+
+    fn product(&self, id: &str) -> Result<(Arc<dyn Driver>, &'static Product), RpcError> {
+        let found = self.drivers.iter().find_map(|driver| {
+            let product = driver.products().iter().find(|product| product.id == id)?;
+            Some((driver.clone(), product))
+        });
+        found.ok_or_else(|| RpcError::app("unknownProduct", "unknown database type"))
     }
 
     fn preview(&self, params: ChangeParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
@@ -2361,8 +2515,8 @@ impl Canceller for Nothing {
 #[cfg(test)]
 mod tests {
     use rowdeo_core::{
-        Address, Applied, Capabilities, Dialect, Editing, Exploration, Kind, Node, NodeKind, Place,
-        Product, Relation, Result, Way,
+        Actions, Applied, Capabilities, Dialect, Editing, Exploration, Kind, Node, Place, Planned,
+        Relation, Result, Way,
         explore::{Explored, Measure, Scope},
         filter::{Filters, Subject},
         split_statements,
@@ -2415,6 +2569,11 @@ mod tests {
                         restore: false,
                         new_table: None,
                         transactions: true,
+                        actions: Actions {
+                            drop: &[NodeKind::Table],
+                            ..Actions::NONE
+                        },
+                        editor: None,
                     },
                 }]
             }
@@ -2500,6 +2659,17 @@ mod tests {
                 day: Some(|days| format!("day({days})")),
                 values: None,
             })
+        }
+        async fn definition(&self, path: &[String]) -> Result<Option<String>> {
+            Ok(Some(format!("make {}", path.join("."))))
+        }
+        async fn plan_action(&self, path: &[String], _: NodeKind, _: &Action) -> Result<Planned> {
+            Ok(Planned::new(format!("drop {}", path.join(".")), &["gone"]))
+        }
+        async fn act(&self, _: &[String], _: &Action, sql: &str) -> Result<()> {
+            assert_eq!(sql, "drop t");
+            self.read.fetch_add(1, Ordering::SeqCst);
+            Ok(())
         }
         async fn target(&self, path: &[String]) -> Result<Target> {
             Ok(Target {
@@ -3325,6 +3495,47 @@ ORDER BY COUNT(*) DESC";
         }
         let nothing = json!({ "sessionId": "1", "sql": "-- no", "line": 1 });
         assert_eq!(client.ok("statementAt", nothing).await, Value::Null);
+    }
+
+    #[tokio::test]
+    async fn acts_only_as_declared_and_reviewed() {
+        let mut client = Client::connected().await;
+        let ask = |kind: &str, action: Value, reviewed: Value| {
+            let mut params =
+                json!({ "sessionId": "1", "path": ["t"], "kind": kind, "action": action });
+            let all = params.as_object_mut().unwrap();
+            all.extend(reviewed.as_object().unwrap().clone());
+            params
+        };
+        let drop = json!({ "type": "drop" });
+        let reviewed = json!({ "sql": "drop t", "state": "make t" });
+        let plain = ask("table", drop.clone(), json!({}));
+        let review = client.ok("reviewAction", plain).await;
+        let expected = json!({ "sql": "drop t", "notes": ["gone"], "state": "make t" });
+        assert_eq!(review, expected);
+
+        for refused in [
+            // What the product does not declare.
+            ask("view", drop.clone(), reviewed.clone()),
+            ask("table", json!({ "type": "empty" }), reviewed.clone()),
+            // Not what was reviewed, or not what is there now.
+            ask(
+                "table",
+                drop.clone(),
+                json!({ "sql": "drop u", "state": "make t" }),
+            ),
+            ask(
+                "table",
+                drop.clone(),
+                json!({ "sql": "drop t", "state": "other" }),
+            ),
+        ] {
+            let reply = client.call("act", refused.clone()).await;
+            assert!(reply.get("error").is_some(), "{refused}");
+        }
+        assert_eq!(client.fake.read.load(Ordering::SeqCst), 0);
+        client.ok("act", ask("table", drop, reviewed)).await;
+        assert_eq!(client.fake.read.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

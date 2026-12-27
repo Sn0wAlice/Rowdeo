@@ -1,8 +1,11 @@
 //! Shared types, errors and the `Driver` trait. No database-specific code here.
 
+pub mod action;
 pub mod backup;
 pub mod cluster;
 pub mod compose;
+pub mod ddl;
+pub mod design;
 mod edit;
 pub mod explore;
 pub mod filter;
@@ -24,7 +27,9 @@ pub mod tool;
 
 use std::{fmt, sync::Arc};
 
+pub use action::{Action, Actions, Planned};
 pub use async_trait::async_trait;
+pub use design::{Changes, Design, Editor, Field, Part, PartKind, Work};
 pub use edit::{Applied, Change, Editing, Effect, Values, value_of};
 pub use explore::{Exploration, ExploreQuery};
 pub use filter::Filters;
@@ -172,7 +177,7 @@ pub struct ConnectConfig {
     pub cluster: cluster::Cluster,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NodeKind {
     Database,
@@ -242,7 +247,7 @@ pub enum Transaction {
 
 /// What queries and filters are written in. The interface leaves out what only means something in
 /// SQL for the others.
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Language {
     Sql,
@@ -423,6 +428,59 @@ pub trait Session: Send + Sync {
     async fn definition(&self, _path: &[String]) -> Result<Option<String>> {
         Ok(None)
     }
+    /// What tells that the table or the view at `path` changed since it was read. `None` when it is
+    /// not there. It leaves out what changes with the rows.
+    async fn state(&self, path: &[String]) -> Result<Option<String>> {
+        self.definition(path).await
+    }
+    /// The statement of an action, for the user to review. Writes nothing. This and `act` are only
+    /// for what `Capabilities::actions` has. The statement names the kind, so that the server
+    /// refuses when it is now another one, and never reaches other objects: no `CASCADE`.
+    async fn plan_action(
+        &self,
+        _path: &[String],
+        _kind: NodeKind,
+        _action: &Action,
+    ) -> Result<Planned> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot do this on this database".into(),
+        ))
+    }
+    /// Runs `sql`, which `plan_action` gave, through `action::run`. It does not wait for ever for
+    /// the locks of others.
+    async fn act(&self, _path: &[String], _action: &Action, _sql: &str) -> Result<()> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot do this on this database".into(),
+        ))
+    }
+    /// The table at `path` for the form of `design`. This and what follows are only for the products
+    /// that have `Capabilities::editor`.
+    async fn design(&self, _path: &[String]) -> Result<Design> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot change the tables of this database".into(),
+        ))
+    }
+    /// The statements that make these changes, for the user to review. Writes nothing. With
+    /// `create`, the table is a new one. It never writes `CASCADE`, and says what the server does
+    /// without a word.
+    async fn plan_design(
+        &self,
+        _path: &[String],
+        _known: &Design,
+        _changes: &Changes,
+        _create: bool,
+    ) -> Result<Work> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot change the tables of this database".into(),
+        ))
+    }
+    /// Runs `work`, which `plan_design` made of these changes, through `design::run`, on a
+    /// connection of its own. It does not wait for ever for the locks of others.
+    async fn reshape(&self, _path: &[String], _changes: &Changes, _work: &Work) -> Result<Applied> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot change the tables of this database".into(),
+        ))
+    }
     /// How to find `text` in the table at `path`, as the grid would show it. Only for the products
     /// that have `Capabilities::search`.
     async fn search(&self, _path: &[String], _text: &str) -> Result<Search> {
@@ -568,6 +626,13 @@ pub trait Execution: Send {
         while !self.next_batch(1).await?.done {}
         Ok(())
     }
+}
+
+/// Runs one statement to its end, without its rows.
+pub async fn finish(execution: &mut dyn Execution, statement: &str) -> Result<()> {
+    execution.start(statement).await?;
+    while !execution.next_batch(100).await?.done {}
+    Ok(())
 }
 
 #[async_trait]

@@ -1,8 +1,10 @@
 //! MySQL driver, for the databases that speak its protocol.
 
+mod action;
 mod backup;
 mod cell;
 mod client;
+mod design;
 mod edit;
 mod execution;
 mod explore;
@@ -18,11 +20,13 @@ use std::{path::Path, sync::Arc, time::Duration};
 
 use client::{Client, Protocol};
 use rowdeo_core::{
-    Address, Applied, Capabilities, Cell, Change, ConnectConfig, Container, Dialect, Driver,
-    Editing, Error, Execution, Exploration, ExploreQuery, Filters, Import, ImportPlan, ImportTable,
-    Kind, Node, Place, Product, READ_ONLY_REFUSAL, Relation, Result, Search, Session, Shape,
-    Syntax, TableQuery, Target, Tls, Way, async_trait,
+    Action, Actions, Address, Applied, Capabilities, Cell, Change, Changes, ConnectConfig,
+    Container, Design, Dialect, Driver, Editing, Error, Execution, Exploration, ExploreQuery,
+    Filters, Import, ImportPlan, ImportTable, Kind, Node, NodeKind, Place, Planned, Product,
+    READ_ONLY_REFUSAL, Relation, Result, Search, Session, Shape, Syntax, TableQuery, Target, Tls,
+    Way, Work, async_trait,
     backup::{Contents, Copied, Copying, Place as Where},
+    design::with_doubt,
     import::hexadecimal,
     lex::{parameter_names, verb},
     tls_config,
@@ -70,6 +74,8 @@ const MYSQL: Product = Product {
         restore: false,
         new_table: Some(Container::Database),
         transactions: true,
+        actions: action::ACTIONS,
+        editor: design::EDITOR,
     },
 };
 
@@ -115,6 +121,8 @@ const PRODUCTS: &[Product] = &[
             restore: false,
             new_table: Some(Container::Database),
             transactions: true,
+            actions: Actions::NONE,
+            editor: None,
         },
     },
     // Accepts `transaction_read_only`, and ignores it.
@@ -143,6 +151,8 @@ const PRODUCTS: &[Product] = &[
             new_table: Some(Container::Database),
             // Not checked on this server yet.
             transactions: false,
+            actions: Actions::NONE,
+            editor: None,
         },
     },
     DORIS,
@@ -178,6 +188,8 @@ const DORIS: Product = Product {
         restore: false,
         new_table: None,
         transactions: false,
+        actions: Actions::NONE,
+        editor: None,
     },
 };
 
@@ -380,6 +392,53 @@ impl Session for MysqlSession {
         let (mut rows, _) = self.browse().await?.run(&sql, &[]).await?;
         let sql = rows.pop().and_then(|mut row| row.swap_remove(1));
         Ok(sql.map(|sql| format!("{sql};\n")))
+    }
+
+    async fn state(&self, path: &[String]) -> Result<Option<String>> {
+        let definition = self.definition(path).await?;
+        Ok(definition.map(|sql| action::without_counter(&sql)))
+    }
+
+    async fn plan_action(
+        &self,
+        path: &[String],
+        kind: NodeKind,
+        action: &Action,
+    ) -> Result<Planned> {
+        let (database, table) = table_path(path)?;
+        Ok(action::plan(database, table, kind, action))
+    }
+
+    async fn act(&self, path: &[String], _action: &Action, sql: &str) -> Result<()> {
+        let (database, _) = table_path(path)?;
+        let mut client = self.connector.connect(Some(database)).await?;
+        let done = action::run(&mut client, sql).await;
+        done.map_err(|error| self.connector.explain(error))
+    }
+
+    async fn design(&self, path: &[String]) -> Result<Design> {
+        let (database, _) = table_path(path)?;
+        let sql = self.definition(path).await?;
+        design::read(&sql.unwrap_or_default(), database)
+    }
+
+    async fn plan_design(
+        &self,
+        path: &[String],
+        _known: &Design,
+        changes: &Changes,
+        create: bool,
+    ) -> Result<Work> {
+        let (database, table) = table_path(path)?;
+        design::plan(database, table, changes, create)
+    }
+
+    async fn reshape(&self, path: &[String], _changes: &Changes, work: &Work) -> Result<Applied> {
+        let (database, _) = table_path(path)?;
+        let mut client = self.connector.connect(Some(database)).await?;
+        let (count, error) = design::run(&mut client, work).await?;
+        let error = error.map(|error| with_doubt(self.connector.explain(error)));
+        Ok(Applied { count, error })
     }
 
     async fn filters(&self, path: &[String]) -> Result<Filters> {
