@@ -111,9 +111,10 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
         ...(search ? ["search"] : []),
         ...(connected && !connection.readOnly && newTable === "connection" ? ["newTable"] : []),
       ].join(":");
-      item.description = connection.readOnly ? "read-only" : "read-write";
+      const { label, reason } = this.#connections.mode(connection);
+      item.description = label;
       // Also what screen readers say instead of the label, hence the name.
-      item.tooltip = `${connection.name}: ${addressOf(connection)}, ${item.description}`;
+      item.tooltip = `${connection.name}: ${addressOf(connection)}, ${label}${reason ? `. ${reason}` : ""}`;
       item.iconPath = driverIcon(this.#extensionUri, connection.driver, connected);
       item.resourceUri = connectionUri(connection);
       return item;

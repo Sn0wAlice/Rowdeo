@@ -187,6 +187,15 @@ pub async fn text_pairs(client: &Client, sql: &str) -> Result<Vec<(String, Strin
     Ok(pairs)
 }
 
+/// What the user may do, with all the roles that a session can take. One line per statement.
+pub async fn grants(client: &Client) -> Result<Vec<String>> {
+    let mut grants = vec![];
+    for block in read(client, "SHOW GRANTS FINAL").await? {
+        grants.extend(block.column_data.into_values().flatten().map(text));
+    }
+    Ok(grants)
+}
+
 fn text(value: Value) -> String {
     match value {
         Value::String(bytes) => String::from_utf8_lossy(&bytes).into_owned(),

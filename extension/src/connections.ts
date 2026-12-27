@@ -6,11 +6,19 @@ import type { Sidecar } from "./sidecar.ts";
 
 const KEY = "connections";
 
+/** Writes that the server accepts in a read-only session. */
+export interface Gap {
+  /** Instead of "read-only", next to the name of the connection. */
+  label: string;
+  reason: string;
+}
+
 interface Connected {
   sessionId: string;
   serverVersion: string;
   /** Path of the node where queries look for a table named alone. */
   location: string[];
+  gap: Gap | null;
 }
 
 /** Saved connections, and the sessions opened on them. */
@@ -20,6 +28,8 @@ export class Connections {
   readonly #secrets: vscode.SecretStorage;
   readonly #sessions = new Map<string, Promise<Connected>>();
   readonly #closed = new Map<string, number>();
+  /** By connection, once a read-only session was opened on it. */
+  readonly #gaps = new Map<string, Gap | null>();
   readonly #changed = new vscode.EventEmitter<void>();
   readonly onDidChange = this.#changed.event;
   /** Asked before a connection closes: it may have something to lose. */
@@ -98,7 +108,11 @@ export class Connections {
       session = this.#connect(connection, "", id);
       this.#sessions.set(id, session);
       session.then(
-        () => {
+        ({ gap }) => {
+          // It may have been edited meanwhile, for another user.
+          if (connection.readOnly && this.#sessions.get(id) === session) {
+            this.#gaps.set(id, gap);
+          }
           this.#changed.fire();
         },
         () => {
@@ -117,7 +131,27 @@ export class Connections {
     if (!connection) {
       throw new Error("This connection no longer exists");
     }
-    return (await this.#connect({ ...connection, readOnly: true }, "", id)).sessionId;
+    const { sessionId, gap } = await this.#connect({ ...connection, readOnly: true }, "", id);
+    this.#gaps.set(id, gap);
+    return sessionId;
+  }
+
+  /** What a read-only session cannot refuse there. Connects if nothing did yet. */
+  async gap(id: string): Promise<Gap | null> {
+    if (!this.#gaps.has(id)) {
+      if (this.get(id)?.readOnly) {
+        await this.open(id);
+      } else {
+        const sessionId = await this.openReadOnly(id);
+        await this.#sidecar.request("disconnect", { sessionId });
+      }
+    }
+    return this.#gaps.get(id) ?? null;
+  }
+
+  /** How to say whether a connection can write, with what is known now. */
+  mode({ id, readOnly }: Connection): { label: string; reason?: string } {
+    return readOnly ? (this.#gaps.get(id) ?? { label: "read-only" }) : { label: "read-write" };
   }
 
   /** Running queries are cancelled. */
@@ -129,6 +163,7 @@ export class Connections {
 
   async #close(id: string): Promise<void> {
     const session = this.#sessions.get(id);
+    this.#gaps.delete(id);
     if (this.#sessions.delete(id)) {
       this.#closed.set(id, this.timesClosed(id) + 1);
     }
@@ -145,18 +180,19 @@ export class Connections {
       this.#closed.set(id, this.timesClosed(id) + 1);
     }
     this.#sessions.clear();
+    this.#gaps.clear();
     this.#changed.fire();
   }
 
-  /** Connects and disconnects. Returns the version of the server. */
+  /** Connects and disconnects. Returns what the server said. */
   async test(
     connection: Omit<Connection, "id">,
     password: string,
     savedId?: string,
-  ): Promise<string> {
-    const { sessionId, serverVersion } = await this.#connect(connection, password, savedId);
-    await this.#sidecar.request("disconnect", { sessionId });
-    return serverVersion;
+  ): Promise<Connected> {
+    const connected = await this.#connect(connection, password, savedId);
+    await this.#sidecar.request("disconnect", { sessionId: connected.sessionId });
+    return connected;
   }
 
   async #connect(

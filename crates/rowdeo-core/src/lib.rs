@@ -112,6 +112,16 @@ impl fmt::Debug for Secret {
     }
 }
 
+/// Writes that the server accepts in a read-only session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Gap {
+    /// Instead of "read-only", next to the name of the connection. The tree cuts it after a few
+    /// letters: the first word must be enough to tell the difference.
+    pub label: String,
+    /// Why, and what to do about it.
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Tls {
@@ -286,6 +296,10 @@ pub trait Driver: Send + Sync {
 #[async_trait]
 pub trait Session: Send + Sync {
     fn server_version(&self) -> String;
+    /// What a read-only session cannot refuse to this user, when the driver knows of something.
+    fn gap(&self) -> Option<Gap> {
+        None
+    }
     /// Path of the node where queries look for a table named without its schema or database.
     fn location(&self) -> Vec<String> {
         vec![]

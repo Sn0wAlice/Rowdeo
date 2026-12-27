@@ -41,12 +41,14 @@ export function openConnectionForm(
     }
     try {
       if (message.type === "test") {
-        const version = await connections.test(
+        const { serverVersion, gap } = await connections.test(
           message.connection,
           message.password,
           connection?.id,
         );
-        post({ type: "result", ok: true, message: `Connected to ${version}` });
+        const connected = `Connected to ${serverVersion}`;
+        const gapped = gap ? `${connected}\n${gap.label}: ${gap.reason}` : connected;
+        post({ type: "result", ok: true, message: gapped });
         return;
       }
       await connections.save(message.connection, message.password, connection?.id);

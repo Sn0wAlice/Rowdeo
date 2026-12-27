@@ -234,6 +234,123 @@ async fn read_only_cannot_be_escaped() {
     assert_eq!(left.as_deref(), Some("1"));
 }
 
+/// The day the server refuses these, the warning can go.
+#[tokio::test]
+async fn says_what_read_only_lets_through() {
+    let admin = connect(false).await;
+    assert_eq!(admin.gap(), None, "it may write anyway");
+    let mut writing = admin.open().await.unwrap();
+    for sql in [
+        "DROP USER IF EXISTS gap_none, gap_role",
+        "DROP ROLE IF EXISTS gap_backup",
+        "DROP TABLE IF EXISTS default.gap_dropped SYNC",
+        "CREATE USER gap_none IDENTIFIED BY 'gap_dev'",
+        "CREATE USER gap_role IDENTIFIED BY 'gap_dev'",
+        "GRANT SELECT ON demo.* TO gap_none, gap_role",
+        "CREATE ROLE gap_backup",
+        "GRANT BACKUP ON demo.* TO gap_backup",
+        "GRANT gap_backup TO gap_role",
+        "SET DEFAULT ROLE NONE TO gap_role",
+        "CREATE TABLE default.gap_dropped (a Int8) ENGINE = MergeTree ORDER BY a",
+        "DROP TABLE default.gap_dropped",
+    ] {
+        run(&mut writing, sql).await.expect(sql);
+    }
+    let user = |name: &str| {
+        let mut config = config(true);
+        (config.user, config.password) = (name.into(), Secret::new("gap_dev"));
+        rowdeo_testkit::connect(&ClickHouseDriver, "clickhouse", config)
+    };
+    let says = |session: &Arc<dyn Session>, rights: &str| {
+        let reason = session.gap().unwrap().reason;
+        assert!(
+            reason.contains(&format!("may run {rights}, and")),
+            "{reason}"
+        );
+    };
+    let backup = "BACKUP TABLE demo.ready TO Null";
+
+    let all = connect(true).await;
+    let mut execution = all.open().await.unwrap();
+    let backed_up = run(&mut execution, backup).await;
+    let undropped = run(&mut execution, "UNDROP TABLE default.gap_dropped").await;
+
+    let role = user("gap_role").await.unwrap();
+    let mut execution = role.open().await.unwrap();
+    let before = run(&mut execution, backup).await;
+    let taken = run(&mut execution, "SET ROLE gap_backup").await;
+    let after = run(&mut execution, backup).await;
+
+    let none = user("gap_none").await.unwrap();
+    let mut execution = none.open().await.unwrap();
+    let refused = run(&mut execution, backup).await;
+
+    for sql in [
+        "DROP USER gap_none, gap_role",
+        "DROP ROLE gap_backup",
+        "DROP TABLE IF EXISTS default.gap_dropped SYNC",
+    ] {
+        run(&mut writing, sql).await.expect(sql);
+    }
+    says(&all, "BACKUP and UNDROP TABLE");
+    assert!(backed_up.is_ok() && undropped.is_ok(), "{undropped:?}");
+    // It can take a role that it does not have at first.
+    says(&role, "BACKUP");
+    assert_eq!(code(before.unwrap_err()), "497");
+    assert!(taken.is_ok() && after.is_ok(), "{after:?}");
+    assert_eq!(none.gap(), None);
+    assert_eq!(code(refused.unwrap_err()), "497");
+}
+
+/// The way the server writes the rights is what the driver reads.
+#[tokio::test]
+async fn reads_every_kind_of_grant() {
+    const BOTH: &str = "BACKUP and UNDROP TABLE";
+    let cases = [
+        ("GRANT BACKUP ON demo.* TO gap_kind", Some("BACKUP")),
+        ("REVOKE BACKUP ON demo.* FROM gap_kind", None),
+        ("GRANT BACKUP ON *.* TO gap_kind", Some("BACKUP")),
+        // Taken back on one database only.
+        ("REVOKE BACKUP ON demo.* FROM gap_kind", Some("BACKUP")),
+        ("REVOKE BACKUP ON *.* FROM gap_kind", None),
+        (
+            "GRANT UNDROP TABLE ON demo.* TO gap_kind",
+            Some("UNDROP TABLE"),
+        ),
+        ("GRANT ALL ON demo.* TO gap_kind", Some(BOTH)),
+        ("REVOKE ALL ON *.* FROM gap_kind", None),
+        // As close to GRANT ALL ON *.* as the user of the tests can give.
+        ("GRANT CURRENT GRANTS(ALL ON *.*) TO gap_kind", Some(BOTH)),
+    ];
+    let admin = connect(false).await;
+    let mut writing = admin.open().await.unwrap();
+    for sql in [
+        "DROP USER IF EXISTS gap_kind",
+        "CREATE USER gap_kind IDENTIFIED BY 'gap_dev'",
+    ] {
+        run(&mut writing, sql).await.expect(sql);
+    }
+    let mut found = vec![];
+    for (sql, _) in cases {
+        run(&mut writing, sql).await.expect(sql);
+        let mut config = config(true);
+        (config.user, config.password) = ("gap_kind".into(), Secret::new("gap_dev"));
+        // No database: it may not have the right to see any.
+        config.database = None;
+        let session = rowdeo_testkit::connect(&ClickHouseDriver, "clickhouse", config).await;
+        found.push(session.map(|session| session.gap().map(|gap| gap.reason)));
+    }
+    run(&mut writing, "DROP USER gap_kind").await.unwrap();
+    for ((sql, rights), found) in cases.into_iter().zip(found) {
+        let reason = found.expect(sql);
+        let expected = rights.map(|rights| format!("This user may run {rights}, and"));
+        match (&reason, &expected) {
+            (Some(reason), Some(start)) => assert!(reason.starts_with(start), "{sql}: {reason}"),
+            _ => assert_eq!(reason, expected, "{sql}"),
+        }
+    }
+}
+
 #[tokio::test]
 async fn writes_when_asked_to() {
     let session = connect(false).await;

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import type { AnswerCache } from "./cache.ts";
-import type { Connections } from "./connections.ts";
+import type { Connections, Gap } from "./connections.ts";
 import { errorMessage, showError } from "./form.ts";
 import type {
   Batch,
@@ -69,6 +69,8 @@ interface Run {
   connectionId: string;
   /** The user agreed to run it on a connection that can write. */
   writes: boolean;
+  /** The user agreed to run it where read-only has a gap. */
+  agreed: boolean;
   cancelled: boolean;
   /** Rejects when the user cancels, whatever is still going on. */
   stop: PromiseWithResolvers<never>;
@@ -257,6 +259,7 @@ class Page {
         index,
         connectionId: target.connection.id,
         writes: target.writes,
+        agreed: false,
         cancelled: false,
         stop: Promise.withResolvers<never>(),
         queryId: randomUUID(),
@@ -331,6 +334,24 @@ class Page {
     });
   }
 
+  /** Asks once for all the blocks that wait for the same connection. No cancels them. */
+  async #agree(run: Run): Promise<void> {
+    const { connectionId, block } = run;
+    const gap = await this.#services.connections.gap(connectionId);
+    if (!gap || run.agreed) {
+      return;
+    }
+    const same = this.#runs.filter((other) => other.connectionId === connectionId);
+    const writing = same.map(({ block: { sql } }) => ({ name: block.connection, sql }));
+    if (await confirmWrites(writing, gap)) {
+      for (const other of same) {
+        other.agreed = true;
+      }
+    } else {
+      this.#cancel(same.map(({ block: { key } }) => key));
+    }
+  }
+
   async #query(run: Run): Promise<Kept> {
     const { block, index, connectionId, writes, queryId } = run;
     const { sidecar, connections } = this.#services;
@@ -340,6 +361,9 @@ class Page {
       ? connections.openReadOnly(connectionId)
       : connections.session(connectionId));
     try {
+      if (!writes) {
+        await this.#agree(run);
+      }
       if (run.cancelled) {
         throw new Error("Cancelled");
       }
@@ -418,17 +442,20 @@ class Page {
   }
 }
 
-/** Nothing would stop these queries from writing: only the user can tell. */
-export async function confirmWrites(writing: { name: string; sql: string }[]): Promise<boolean> {
+/** Nothing would stop these queries from writing, or only in part: only the user can tell. */
+export async function confirmWrites(
+  writing: { name: string; sql: string }[],
+  gap?: Gap,
+): Promise<boolean> {
   const names = [...new Set(writing.map(({ name }) => `"${name}"`))].join(", ");
   const [only] = writing;
   const queries =
-    writing.length === 1 && only ? only.sql : `${String(writing.length)} blocks use it.`;
+    writing.length === 1 && only ? only.sql : `${String(writing.length)} queries use it.`;
   const answer = await vscode.window.showWarningMessage(
-    `Run on ${names}, which is read-write?`,
+    `Run on ${names}, which is ${gap?.label ?? "read-write"}?`,
     {
       modal: true,
-      detail: `The database cannot enforce read-only here: if a query changes data, the change is made. Check it before you run it.\n\n${
+      detail: `${gap?.reason ?? "The database cannot enforce read-only here: if a query changes data, the change is made."} Check the query before you run it.\n\n${
         queries.length > 1000 ? `${queries.slice(0, 1000)}…` : queries
       }`,
     },

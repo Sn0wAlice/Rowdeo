@@ -22,7 +22,7 @@ Nothing else is shared, so nothing else should change. If the core, the test ben
 
 ## Rules
 
-- **Say what is true.** `read_only: false` when the server cannot refuse writes for a connection, `tls_port: None` when it cannot do TLS. Never look for writes in the text of a query. A read-only mode that a statement can turn off must be backed by something that statement cannot undo, or it does not count.
+- **Say what is true.** `read_only: false` when the server cannot refuse writes for a connection, `tls_port: None` when it cannot do TLS. Never look for writes in the text of a query. A read-only mode that a statement can turn off must be backed by something that statement cannot undo, or it does not count. When the server refuses writes except for some rights of the user, `Session::gap` says which.
 - **Test every product on a real server.** A compatible protocol is not proof: a product is in `PRODUCTS` only if its own server passes `check`. One that cannot is left out, with the reason.
 - **Do not weaken `check`** to let a product through.
 - **Rows come in batches** from the server. Never read a whole result first. An export asks for a table with `ALL_ROWS`: no `LIMIT`, and no order that the user did not ask for.

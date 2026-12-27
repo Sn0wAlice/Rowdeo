@@ -84,7 +84,7 @@ A document that you rename or move starts without results. One that was never sa
 
 A document reads, whatever its connection allows. On a connection marked read-write, Rowdeo opens a separate read-only session, and the server refuses to change anything.
 
-Some databases [cannot enforce read-only](Security#what-rowdeo-guarantees). Their blocks say **Read-write**, and Rowdeo shows you the connection and asks before it runs them.
+Some databases [cannot enforce read-only](Security#what-rowdeo-guarantees). Their blocks say **Read-write**, and Rowdeo shows you the connection and asks before it runs them. It also asks on ClickHouse when the user has rights that [read-only does not stop](ClickHouse#what-read-only-lets-through).
 
 ## Documents from someone else
 

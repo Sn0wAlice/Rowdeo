@@ -61,7 +61,7 @@ Where there are no rows, the webviews show `webview/empty.ts`: a drawing from `s
   - PostgreSQL and its cousins: `default_transaction_read_only`, plus an open read-only transaction. CockroachDB only holds when it reads the past. RisingWave, QuestDB and H2 cannot enforce it.
   - MySQL and MariaDB: a read-only XA transaction with a random name, since a procedure can commit any other. TiDB, SingleStore, Doris and StarRocks ignore `READ ONLY`.
   - At connection, the driver checks that the server holds: the user may have chosen the wrong product.
-  - ClickHouse: `readonly = 1`. With 2, `INSERT INTO FUNCTION file(...)` goes through.
+  - ClickHouse: `readonly = 1`. With 2, `INSERT INTO FUNCTION file(...)` goes through. Even 1 accepts `BACKUP` and `UNDROP TABLE`: `Session::gap` tells when the user has the right, then the connection is "partly read-only" and documents, comparisons and joins ask first.
   - SQL Server: each statement is opened as a read-only cursor (`sp_cursoropen`), which only accepts one `SELECT`. A login or a transaction cannot be made read-only, and `ApplicationIntent` is only a hint.
   - SQLite: the file is opened read-only, and `VACUUM INTO` is refused while it runs. libSQL cannot enforce it.
   - DuckDB: the file is opened read-only, then external access, extensions and the settings themselves are locked. CSV and Parquet cannot enforce it: `COPY` may write over the file it may read. Rowdeo reads Excel, Avro and Arrow itself (`reader.rs`, `sheets.rs`), so DuckDB has no file at all and the same lock holds.
