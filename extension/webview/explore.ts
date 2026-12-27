@@ -21,6 +21,10 @@ interface Options {
   onFilter: (sql: string) => void;
   onClear: () => void;
   onWhole: () => void;
+  /** Opens the filter of a column. */
+  onColumn: (column: Explored) => void;
+  /** Whether a column can be filtered, and is. */
+  stateOf: (column: string) => "possible" | "set" | undefined;
 }
 
 export interface Dashboard {
@@ -30,6 +34,8 @@ export interface Dashboard {
   add(index: number, parts: Part[]): void;
   /** Nothing more comes: says what stands out in what was counted. */
   finish(): void;
+  /** After a change of what can be filtered. */
+  showFilters(): void;
   /** Rows counted, once a column is known. */
   readonly rows: number | undefined;
   readonly partial: boolean;
@@ -261,6 +267,15 @@ export function createDashboard(host: HTMLElement, options: Options): Dashboard 
         : "No value is frequent";
   }
 
+  function showFunnel(funnel: HTMLElement, column: string): void {
+    const state = options.stateOf(column);
+    funnel.hidden = !state;
+    funnel.classList.toggle("on", state === "set");
+    funnel.innerHTML = icon(state === "set" ? "filtered" : "filter");
+    funnel.title = `${state === "set" ? "Change the filter of" : "Filter"} ${column}`;
+    funnel.ariaLabel = funnel.title;
+  }
+
   function card(index: number): HTMLElement {
     const box = element("article");
     const [column, known] = [exploration.columns[index], stats[index]];
@@ -278,6 +293,11 @@ export function createDashboard(host: HTMLElement, options: Options): Dashboard 
       element("span", "type muted", column.typeName),
     );
     open.title = `${column.name}: open the chart`;
+    const funnel = button("funnel quiet square", "", () => {
+      options.onColumn(column);
+    });
+    name.append(funnel);
+    showFunnel(funnel, column.name);
     box.append(name);
     if (!known) {
       box.append(element("p", "muted", counting ? "Counting…" : "Not counted"));
@@ -354,6 +374,14 @@ export function createDashboard(host: HTMLElement, options: Options): Dashboard 
     },
     get columns() {
       return exploration.columns.length;
+    },
+    showFilters() {
+      exploration.columns.forEach(({ name }, index) => {
+        const funnel = cards.children[index]?.querySelector<HTMLElement>(".funnel");
+        if (funnel) {
+          showFunnel(funnel, name);
+        }
+      });
     },
     wait() {
       page.classList.add("waiting");

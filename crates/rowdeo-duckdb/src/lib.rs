@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use rowdeo_core::{
     ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Dialect, Driver,
-    Editing, Error, Execution, Exploration, ExploreQuery, Kind, Node, Place, Product, Relation,
-    Result, Search, Session, Syntax, TableQuery, Target, async_trait, search::Holds,
+    Editing, Error, Execution, Exploration, ExploreQuery, Filters, Kind, Node, Place, Product,
+    Relation, Result, Search, Session, Syntax, TableQuery, Target, async_trait, search::Holds,
     split_statements,
 };
 
@@ -228,6 +228,10 @@ impl Session for DuckDbSession {
             statement = statement.replacen('*', &format!("{}, *", introspect::ROWID), 1);
         }
         Ok((Box::new(connection), statement))
+    }
+
+    async fn filters(&self, path: &[String]) -> Result<Filters> {
+        Ok(explore::filters(&self.table(&self.connect()?, path).await?))
     }
 
     async fn target(&self, path: &[String]) -> Result<Target> {

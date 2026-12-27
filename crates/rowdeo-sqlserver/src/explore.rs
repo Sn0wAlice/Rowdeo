@@ -1,8 +1,9 @@
 //! The SQL behind the dashboard of a table. Each statement is one SELECT, for the cursors.
 
 use rowdeo_core::{
-    Error, Exploration, ExploreQuery, Result,
+    Error, Exploration, ExploreQuery, Filters, Result,
     explore::{BINS, DAY, Explored, LONGEST, MONTHS, Measure, SECONDS, Scope, VALUES, pairs, step},
+    filter::Subject,
 };
 
 use crate::{
@@ -85,6 +86,29 @@ impl Column {
             kind,
         }
     }
+}
+
+/// For the filters of the columns.
+pub async fn filters(client: &mut Client, path: Path<'_>) -> Result<Filters> {
+    let subject = |field: Field| {
+        // It shows 0.1, and is not equal to it.
+        let exact = field.base != "real";
+        let type_name = field.base.clone();
+        let Column {
+            explored: Explored { name, measure, .. },
+            expression,
+            ..
+        } = Column::new(field);
+        let mut subject = Subject::new(name, measure, expression, type_name);
+        subject.equals &= exact;
+        subject
+    };
+    let fields = introspect::fields(client, path).await?;
+    Ok(Filters {
+        subjects: fields.into_iter().map(subject).collect(),
+        day: Some(|days| format!("DATEADD(day, {days}, CAST(GETDATE() AS date))")),
+        values: None,
+    })
 }
 
 /// Where the rows come from.

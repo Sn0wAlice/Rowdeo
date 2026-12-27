@@ -13,8 +13,8 @@ use std::{collections::HashMap, error::Error as _, sync::Arc, time::Duration};
 
 use rowdeo_core::{
     ALL_ROWS, Applied, Cell, Change, ConnectConfig, Dialect, Driver, Editing, Error, Execution,
-    Exploration, ExploreQuery, Kind, Node, Place, Product, READ_ONLY_REFUSAL, Relation, Result,
-    Search, Session, Syntax, TableQuery, Target, Tls, async_trait, explore::Scope,
+    Exploration, ExploreQuery, Filters, Kind, Node, Place, Product, READ_ONLY_REFUSAL, Relation,
+    Result, Search, Session, Syntax, TableQuery, Target, Tls, async_trait, explore::Scope,
     split_statements, tls_config,
 };
 use tokio::{sync::Mutex, task::JoinHandle, time::timeout};
@@ -250,6 +250,21 @@ impl Session for PostgresSession {
         let path = table_path(path)?;
         let browsing = self.browse(&path[0]).await?;
         introspect::relations(&browsing.client, &self.connector.flavor, path).await
+    }
+
+    async fn filters(&self, path: &[String]) -> Result<Filters> {
+        let [database, schema, relation] = table_path(path)?;
+        let flavor = &self.connector.flavor;
+        if flavor.day.is_none() {
+            return Ok(Filters::default());
+        }
+        let browsing = self.browse(database).await?;
+        let columns = explore::columns(&browsing.client, flavor, schema, relation).await?;
+        Ok(Filters {
+            subjects: columns.into_iter().map(explore::Column::subject).collect(),
+            day: flavor.day,
+            values: None,
+        })
     }
 
     async fn target(&self, path: &[String]) -> Result<Target> {

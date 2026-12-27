@@ -14,7 +14,9 @@ use rowdeo_core::{
     Secret, Session, TableQuery, Tls, explore::Scope,
 };
 use rowdeo_postgres::PostgresDriver;
-use rowdeo_testkit::{Parts, Sample, check, check_filters, part, read_exploration, run};
+use rowdeo_testkit::{
+    Parts, Sample, check, check_filters, filter_types, part, read_exploration, run,
+};
 
 fn config(port: u16, user: &str, database: &str) -> ConnectConfig {
     ConnectConfig {
@@ -187,6 +189,7 @@ async fn explores(session: &Arc<dyn Session>, database: &str, schemas: &[&str]) 
             let table = [database, schema, &table];
             let explored = explore(session, &table, false).await;
             rows(&explored);
+            filter_types(&PostgresDriver, session.as_ref(), &path(&table)).await;
             for parts in &explored.1 {
                 check_filters(session.as_ref(), &path(&table), parts).await;
             }
@@ -575,6 +578,7 @@ async fn questdb() {
     for parts in &parts {
         check_filters(session.as_ref(), &path(&kinds), parts).await;
     }
+    filter_types(&PostgresDriver, session.as_ref(), &path(&kinds)).await;
     let measured = parts.iter().filter(|p| !part(p, "bin").is_empty()).count();
     assert_eq!(measured, 10);
     let big = ["qdb", "public", "explore_big"];

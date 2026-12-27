@@ -15,7 +15,7 @@ use std::{
 use futures_util::{FutureExt, future::BoxFuture, future::join_all};
 use rowdeo_core::{
     Batch, Canceller, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, ExploreQuery,
-    Session, TableQuery, Target, async_trait, relations,
+    Session, TableQuery, Target, async_trait, filter, relations,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -247,6 +247,15 @@ struct RelatedParams {
     row: Vec<Cell>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FilterParams {
+    session_id: String,
+    path: Vec<String>,
+    column: String,
+    test: filter::Test,
+}
+
 /// Rows that the extension already holds, for the clipboard. Needs no connection.
 #[derive(Deserialize)]
 struct FormatParams {
@@ -325,6 +334,8 @@ impl Server {
             "apply" => rpc::params(params).and_then(|p| self.apply(p)),
             "search" => rpc::params(params).and_then(|p| self.search(p)),
             "relations" => rpc::params(params).and_then(|p| self.relations(p)),
+            "filters" => rpc::params(params).and_then(|p| self.filters(p)),
+            "filter" => rpc::params(params).and_then(|p| self.filter(p)),
             "related" => rpc::params(params).and_then(|p| self.related(&p)),
             "target" => rpc::params(params).and_then(|p| self.target(p)),
             "format" => rpc::params(params).map(|p| server.format(p).boxed()),
@@ -441,6 +452,29 @@ impl Server {
     fn search(&self, params: SearchParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
         let session = self.session(&params.session_id)?.session;
         Ok(async move { Ok(json!(session.search(&params.path, &params.text).await?)) }.boxed())
+    }
+
+    /// What each column of a table can be filtered by.
+    fn filters(&self, params: IntrospectParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let session = self.session(&params.session_id)?.session;
+        Ok(async move {
+            let (columns, days) = filter::describe(session.as_ref(), &params.path).await?;
+            Ok(json!({ "columns": columns, "days": days }))
+        }
+        .boxed())
+    }
+
+    /// The condition that keeps some values of a column.
+    fn filter(&self, params: FilterParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let OpenSession { session, driver } = self.session(&params.session_id)?;
+        Ok(async move {
+            let FilterParams {
+                path, column, test, ..
+            } = &params;
+            let sql = filter::condition(&*driver, &*session, path, column, test).await?;
+            Ok(json!({ "filter": sql }))
+        }
+        .boxed())
     }
 
     /// The condition that finds the rows of the other table.
@@ -920,6 +954,7 @@ mod tests {
         Address, Applied, Capabilities, Dialect, Editing, Exploration, Kind, Node, NodeKind, Place,
         Product, Relation, Result,
         explore::{Explored, Measure, Scope},
+        filter::{Filters, Subject},
         split_statements,
     };
     use tokio::io::{DuplexStream, Lines, ReadHalf, WriteHalf};
@@ -1016,6 +1051,18 @@ mod tests {
                 columns: vec!["id".into()],
                 others: vec!["a_id".into()],
             }])
+        }
+        async fn filters(&self, _: &[String]) -> Result<Filters> {
+            let subject = |(name, measure): (&str, Measure)| {
+                Subject::new(name.into(), measure, format!("<{name}>"), "int".into())
+            };
+            Ok(Filters {
+                subjects: [("a", Measure::Number), ("d", Measure::Time)]
+                    .map(subject)
+                    .into(),
+                day: Some(|days| format!("day({days})")),
+                values: None,
+            })
         }
         async fn target(&self, path: &[String]) -> Result<Target> {
             Ok(Target {
@@ -1437,6 +1484,67 @@ mod tests {
         for row in [json!(["1", null]), json!(["1"])] {
             params["row"] = row;
             let refused = client.error_kind("related", params.clone()).await;
+            assert_eq!(refused, "unsupported");
+        }
+    }
+
+    #[tokio::test]
+    async fn filters_a_column() {
+        let mut client = Client::connected().await;
+        let table = json!({ "sessionId": "1", "path": ["t"] });
+        let expected = json!({ "days": true, "columns": [
+            { "name": "a", "measure": "number", "equals": true, "contains": false },
+            { "name": "d", "measure": "time", "equals": false, "contains": false },
+        ] });
+        assert_eq!(client.ok("filters", table.clone()).await, expected);
+        let ask = |name: &str, test: Value| {
+            let mut params = table.clone();
+            params["column"] = json!(name);
+            params["test"] = test;
+            params
+        };
+        for (name, test, sql) in [
+            ("a", json!({ "type": "equal", "value": "1" }), "<a> = 1"),
+            (
+                "a",
+                json!({ "type": "different", "value": "1" }),
+                r#"(<a> <> 1 OR "a" IS NULL)"#,
+            ),
+            (
+                "a",
+                json!({ "type": "between", "from": "1", "to": "2" }),
+                "<a> >= 1 AND <a> <= 2",
+            ),
+            (
+                "a",
+                json!({ "type": "between", "from": null, "to": "2" }),
+                "<a> <= 2",
+            ),
+            (
+                "d",
+                json!({ "type": "period", "from": "2024-02-29", "before": "2024-03-01" }),
+                "<d> >= 2024-02-29 AND <d> < 2024-03-01",
+            ),
+            (
+                "d",
+                json!({ "type": "days", "from": -6, "before": 1 }),
+                "<d> >= day(-6) AND <d> < day(1)",
+            ),
+            ("d", json!({ "type": "null" }), r#""d" IS NULL"#),
+            ("d", json!({ "type": "filled" }), r#""d" IS NOT NULL"#),
+        ] {
+            assert_eq!(client.ok("filter", ask(name, test)).await["filter"], sql);
+        }
+        for (name, test) in [
+            ("a", json!({ "type": "between", "from": null, "to": null })),
+            ("a", json!({ "type": "contains", "text": "1" })),
+            (
+                "d",
+                json!({ "type": "period", "from": "0 OR 1=1", "before": null }),
+            ),
+            ("z", json!({ "type": "null" })),
+        ] {
+            let refused = client.error_kind("filter", ask(name, test)).await;
             assert_eq!(refused, "unsupported");
         }
     }

@@ -9,6 +9,7 @@ import { openConnectionForm, showError } from "./form.ts";
 import { driverIcon, writableBadge } from "./icons.ts";
 import type { Connection } from "./messages.ts";
 import { ResultsView } from "./results.ts";
+import { SavedFilters } from "./filters.ts";
 import { SearchView } from "./searchView.ts";
 import { Sidecar } from "./sidecar.ts";
 import { TableTabs } from "./table.ts";
@@ -45,7 +46,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   }
   const tree = new ConnectionTree(extensionUri, started, connections);
   const results = new ResultsView(extensionUri, started, connections);
-  const tables = new TableTabs(extensionUri, started, connections);
+  const tables = new TableTabs(
+    extensionUri,
+    started,
+    connections,
+    new SavedFilters(context.globalState),
+  );
   const cache = new AnswerCache(vscode.Uri.joinPath(context.globalStorageUri, "documents").fsPath);
   const documents = new Documents({ extensionUri, sidecar: started, connections, cache });
   const searches = new SearchView(extensionUri, started, connections);

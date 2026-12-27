@@ -1,17 +1,19 @@
 //! The SQL behind the dashboard of a table.
 
 use rowdeo_core::{
-    Exploration, ExploreQuery, Result,
+    Exploration, ExploreQuery, Filters, Result,
     explore::{
         BINS, DAY, Explored, LONGEST, MONDAY, MONTHS, Measure, SECONDS, Scope, VALUES, WEEK, pairs,
         step,
     },
+    filter::Subject,
 };
 use rusqlite::types::Value;
 
 use crate::{
     Connection, introspect,
     introspect::Table,
+    script,
     value::{self, Affinity},
 };
 
@@ -48,6 +50,34 @@ pub async fn plan(
         total,
         columns,
         statements,
+    })
+}
+
+/// For the filters of the columns.
+pub async fn filters(connection: &mut dyn Connection, relation: &str) -> Result<Filters> {
+    let table = introspect::table(connection, relation).await?;
+    let subject = |column| {
+        let Explored {
+            name,
+            type_name,
+            measure,
+        } = column;
+        let mut expression = table.column(&name);
+        if measure == Measure::Time {
+            // As `datetime` reads them: the text of a date has many forms.
+            expression = format!("datetime({expression})");
+        }
+        Subject::new(name, measure, expression, type_name)
+    };
+    let columns = columns(connection, &table).await?;
+    Ok(Filters {
+        subjects: columns.into_iter().map(subject).collect(),
+        // In UTC, like CURRENT_TIMESTAMP.
+        day: Some(|days| match days {
+            0 => "date('now')".into(),
+            days => format!("date('now', '{days} days')"),
+        }),
+        values: Some(script::values),
     })
 }
 

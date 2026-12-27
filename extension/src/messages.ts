@@ -255,6 +255,27 @@ export interface Exploration {
 /** `part`, `value`, `upper`, `count` and `filter`: rowdeo-core describes them. */
 export type Part = [string, string | null, string | null, string | null, string | null];
 
+/** What a column can be filtered by (`Subject` in rowdeo-core). */
+export interface FilterColumn {
+  name: string;
+  measure: Exploration["columns"][number]["measure"];
+  /** `=` finds the rows that show a value. */
+  equals: boolean;
+  contains: boolean;
+}
+
+/** What the rows must have in a column (`Test` in rowdeo-core). */
+export type Test =
+  | { type: "equal" | "different"; value: string }
+  | { type: "contains"; text: string }
+  /** Both ends are included. */
+  | { type: "between"; from: string | null; to: string | null }
+  /** Days as `2024-02-29`. */
+  | { type: "period"; from: string | null; before: string | null }
+  /** Counted from today: -1 is yesterday. */
+  | { type: "days"; from: number; before: number }
+  | { type: "null" | "filled" };
+
 export type TableView = "rows" | "explore";
 
 export type ToTable =
@@ -274,6 +295,14 @@ export type ToTable =
   | RowPlaces
   /** The links of the table at `path`, the one of the tab. */
   | { type: "relations"; path: string[]; relations: Relation[] }
+  /** `days`: they can be counted from today. */
+  | { type: "filters"; columns: FilterColumn[]; days: boolean }
+  /** The condition asked for by a `filter`, or why there is none. */
+  | { type: "filtered"; id: number; filter: string | null; error: string }
+  /** Whether there are filters saved for this table. */
+  | { type: "savedFilters"; some: boolean }
+  /** The one that the user chose. */
+  | { type: "useFilter"; filter: string }
   | { type: "review"; sql: string }
   /** The first `applied` changes are written; `error` says why the others are not. */
   | { type: "saved"; applied: number; error: string | null }
@@ -288,6 +317,9 @@ export type FromTable =
   | { type: "pending"; count: number }
   /** To the rows of another table, from a cell or from the whole row. */
   | { type: "follow"; columns: Column[]; row: (string | null)[]; column: string | null }
+  | { type: "filter"; id: number; column: string; test: Test }
+  /** To choose a saved filter, or to save the one in the field. */
+  | { type: "savedFilters"; filter: string }
   | { type: "review"; changes: Change[] }
   /** The changes of the last review. */
   | { type: "save" }

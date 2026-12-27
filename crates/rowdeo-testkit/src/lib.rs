@@ -6,7 +6,10 @@ use std::{sync::Arc, time::Duration};
 use rowdeo_core::{
     Address, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, Exploration,
     ExploreQuery, NodeKind, Product, READ_ONLY_REFUSAL, Relation, Result, Secret, Session, Sort,
-    TableQuery, Values, explore::Scope, relations, script,
+    TableQuery, Values,
+    explore::{Measure, Scope},
+    filter::{self, Test},
+    relations, script,
 };
 use tokio::time::timeout;
 
@@ -116,6 +119,7 @@ pub async fn check(sample: Sample<'_>) {
     if product.capabilities.search {
         search(session.as_ref(), &path).await;
     }
+    filters(*driver, session.as_ref(), &path).await;
     errors(&sample, product).await;
     if product.read_only {
         read_only(&sample, product, &path).await;
@@ -230,6 +234,172 @@ async fn search_types(session: &dyn Session, path: &[String]) {
         }
     }
     assert!(hidden.is_empty(), "{hidden:#?}");
+}
+
+/// The filters of the columns: what they find in the `contract` table, with the third row that has
+/// all there is to escape.
+async fn filters(driver: &dyn Driver, session: &dyn Session, path: &[String]) {
+    let (subjects, _) = filter::describe(session, path).await.unwrap();
+    let Some(id) = subjects.iter().find(|subject| subject.name == "id") else {
+        assert!(subjects.is_empty());
+        return;
+    };
+    assert_eq!((id.measure, id.equals), (Measure::Number, true));
+    let text = |text: Option<&str>| text.unwrap_or_default().to_owned();
+    let (large, name) = (text(Some(CONTRACT[2].0)), text(CONTRACT[2].1));
+    let between = |from: Option<&str>, to: Option<&str>| Test::Between {
+        from: from.map(Into::into),
+        to: to.map(Into::into),
+    };
+    for (column, test, expected) in [
+        (
+            0,
+            Test::Equal {
+                value: large.clone(),
+            },
+            &[2][..],
+        ),
+        (
+            0,
+            Test::Different {
+                value: large.clone(),
+            },
+            &[0, 1],
+        ),
+        (0, between(Some("2"), None), &[1, 2]),
+        (0, between(None, Some("2")), &[0, 1]),
+        (0, between(Some("2"), Some(&large)), &[1, 2]),
+        (
+            1,
+            Test::Equal {
+                value: name.clone(),
+            },
+            &[2],
+        ),
+        (
+            1,
+            Test::Different {
+                value: name.clone(),
+            },
+            &[0, 1],
+        ),
+        (1, Test::Contains { text: "aDA".into() }, &[0]),
+        (1, Test::Contains { text: name }, &[2]),
+        (1, Test::Null, &[1]),
+        (1, Test::Filled, &[0, 2]),
+    ] {
+        let sql = filter::condition(driver, session, path, ["id", "name"][column], &test);
+        let mut query = all(path);
+        // Next to another condition, as in the interface.
+        query.filter = format!("(id > 0) AND {}", sql.await.unwrap());
+        let found = read(session, query.clone()).await;
+        let found = found.unwrap_or_else(|error| panic!("{error}: {}", query.filter));
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|row| contract()[*row].clone())
+            .collect();
+        assert_eq!(found, expected, "{}", query.filter);
+    }
+}
+
+/// In a small table, each value is found by the filters of its column. In any table, those that
+/// count days from today are accepted.
+pub async fn filter_types(driver: &dyn Driver, session: &dyn Session, path: &[String]) {
+    let mut query = all(path);
+    query.sort = None;
+    let (mut execution, statement) = session.open_table(&query).await.unwrap();
+    let (columns, rows) = run(&mut execution, &statement).await.unwrap();
+    let (subjects, days) = filter::describe(session, path).await.unwrap();
+    let mut missed = vec![];
+    for (index, column) in columns.iter().enumerate() {
+        let Some(subject) = subjects.iter().find(|subject| subject.name == column.name) else {
+            continue;
+        };
+        if days && subject.measure == Measure::Time {
+            // No test data is that far in the future.
+            let far = Test::Days {
+                from: 36_000,
+                before: 36_001,
+            };
+            let sql = filter::condition(driver, session, path, &column.name, &far).await;
+            query.filter = sql.unwrap();
+            let found = read(session, query.clone()).await;
+            let found = found.unwrap_or_else(|error| panic!("{error}: {}", query.filter));
+            assert!(found.is_empty(), "{}", query.filter);
+        }
+        // Of a big table, the filters could find other rows first.
+        for row in rows.iter().filter(|_| rows.len() < 100) {
+            let mut tests = vec![];
+            match &row[index] {
+                None => tests.push((Test::Null, true)),
+                Some(value) => {
+                    tests.push((Test::Filled, true));
+                    if subject.equals {
+                        let value = value.clone();
+                        tests.push((
+                            Test::Equal {
+                                value: value.clone(),
+                            },
+                            true,
+                        ));
+                        tests.push((Test::Different { value }, false));
+                    }
+                    // Those that a calendar can choose.
+                    let day = value.get(..10).filter(|day| {
+                        let year = day.split('-').next().unwrap_or_default();
+                        subject.measure == Measure::Time
+                            && ("1900".."2100").contains(&year)
+                            && value.get(10..11) != Some("-")
+                    });
+                    if let Some(day) = day.map(ToOwned::to_owned) {
+                        let next = next_day(&day);
+                        let period =
+                            |from: Option<&String>, before: Option<&String>| Test::Period {
+                                from: from.cloned(),
+                                before: before.cloned(),
+                            };
+                        tests.push((period(Some(&day), Some(&next)), true));
+                        tests.push((period(Some(&next), None), false));
+                        tests.push((period(None, Some(&day)), false));
+                    }
+                }
+            }
+            for (test, expected) in tests {
+                let sql = filter::condition(driver, session, path, &column.name, &test).await;
+                query.filter = match sql {
+                    Ok(sql) => sql,
+                    // As for a copy: the grid does not show all of the value.
+                    Err(Error::Unsupported(_)) => continue,
+                    Err(error) => panic!("{error}"),
+                };
+                match read(session, query.clone()).await {
+                    Ok(found) if found.contains(row) == expected => {}
+                    Ok(_) => missed.push(format!("{}: {}", column.type_name, query.filter)),
+                    Err(error) => missed.push(format!("{error}: {}", query.filter)),
+                }
+            }
+        }
+    }
+    missed.sort();
+    missed.dedup();
+    assert!(missed.is_empty(), "{missed:#?}");
+}
+
+/// `2024-03-01` after `2024-02-29`.
+fn next_day(day: &str) -> String {
+    let part = |range: std::ops::Range<usize>| day[range].parse::<u32>().unwrap();
+    let (year, month, date) = (part(0..4), part(5..7), part(8..10));
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let last = match month {
+        2 => 28 + u32::from(leap),
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    match (month, date == last) {
+        (12, true) => format!("{:04}-01-01", year + 1),
+        (_, true) => format!("{year:04}-{:02}-01", month + 1),
+        _ => format!("{year:04}-{month:02}-{:02}", date + 1),
+    }
 }
 
 /// What a statement of an exploration returns: `part`, `value`, `upper`, `count` and `filter`.
@@ -496,6 +666,7 @@ pub async fn copy_types(
         run(&mut execution, statement).await.unwrap();
     }
     search_types(session, from).await;
+    filter_types(driver, session, from).await;
     let table = |path: &[String]| TableQuery {
         sort: None,
         ..all(path)

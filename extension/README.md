@@ -15,7 +15,7 @@ Rowdeo is in beta.
 - **Documents.** Write Markdown in a `.rdeo` file, with blocks that hold a query: they become bars, lines, donuts, activity calendars and more when you run them. The last results stay on your computer, never in the file.
 - **Connect.** PostgreSQL, TimescaleDB, CockroachDB, YugabyteDB, Greenplum, RisingWave, QuestDB, H2, MySQL, MariaDB, TiDB, SingleStore, Apache Doris, StarRocks, SQL Server, ClickHouse, SQLite, PocketBase, libSQL and DuckDB. CSV, Parquet, Excel, Avro and Arrow files too.
 - **Browse.** Databases, schemas, tables, views and columns, in a tree.
-- **Look.** Click a table to see its rows. Filter with your own `WHERE`, sort by a column, search what is loaded; more rows load as you scroll.
+- **Look.** Click a table to see its rows. Filter a column by value or by period, write your own `WHERE`, save the filters you use often, sort by a column, search what is loaded; more rows load as you scroll.
 - **Search.** Find a value, or the name of a table or column, in a whole connection. Each table has 10 seconds, and you see what was not read.
 - **Follow.** Go from a row to the ones it is linked to, in both directions. Links that no foreign key declares are guessed from the names, and shown as guesses.
 - **Explore.** See a table as a dashboard: totals, a chart per column and what stands out. Click a value to filter by it.

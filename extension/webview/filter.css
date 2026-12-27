@@ -1,0 +1,73 @@
+/* The filter of a column: its button in a header or a card, and its dialog. */
+.funnel {
+  flex: none;
+  margin: 0 -4px 0 -2px;
+}
+.th .funnel {
+  /* Over the end of a long name, rather than next to a hole. */
+  visibility: hidden;
+}
+.head:hover .funnel,
+.th:focus-within .funnel,
+.funnel.on {
+  visibility: visible;
+}
+.funnel svg {
+  width: 14px;
+  height: 14px;
+}
+.funnel.on {
+  color: var(--vscode-textLink-foreground);
+}
+article h3 {
+  display: flex;
+  gap: 4px;
+}
+article h3 .open {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+
+.filterer {
+  width: min(380px, 100vw - 24px);
+}
+.filterer h2 {
+  overflow-wrap: anywhere;
+}
+.filterer small {
+  margin-left: 8px;
+  font-size: var(--vscode-font-size);
+  font-weight: normal;
+}
+.filterer .body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 16px;
+}
+.filterer select,
+.filterer .select {
+  height: var(--control);
+}
+.filterer label {
+  height: auto;
+  flex: none;
+  color: inherit;
+  font: inherit;
+}
+.filterer label span {
+  flex: none;
+  width: 40px;
+}
+.filterer input {
+  flex: 1;
+}
+.filterer .hint {
+  margin: 0 0 0 48px;
+}
+.vscode-dark .filterer,
+.vscode-high-contrast:not(.vscode-high-contrast-light) .filterer {
+  /* The calendar that the browser opens. */
+  color-scheme: dark;
+}

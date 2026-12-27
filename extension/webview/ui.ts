@@ -10,7 +10,10 @@ import copy from "@vscode/codicons/src/icons/copy.svg";
 import undo from "@vscode/codicons/src/icons/discard.svg";
 import error from "@vscode/codicons/src/icons/error.svg";
 import exported from "@vscode/codicons/src/icons/export.svg";
+import filter from "@vscode/codicons/src/icons/filter.svg";
+import filtered from "@vscode/codicons/src/icons/filter-filled.svg";
 import graph from "@vscode/codicons/src/icons/graph.svg";
+import bookmark from "@vscode/codicons/src/icons/bookmark.svg";
 import busy from "@vscode/codicons/src/icons/loading.svg";
 import panel from "@vscode/codicons/src/icons/layout-sidebar-right.svg";
 import ok from "@vscode/codicons/src/icons/pass.svg";
@@ -27,6 +30,7 @@ import warning from "@vscode/codicons/src/icons/warning.svg";
 
 const ICONS = {
   add,
+  bookmark,
   busy,
   chevron,
   close,
@@ -34,6 +38,8 @@ const ICONS = {
   down,
   error,
   export: exported,
+  filter,
+  filtered,
   go,
   guess,
   graph,

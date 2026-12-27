@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
+import { filtersKey } from "./filters.ts";
 import type { Connection, Product } from "./messages.ts";
 import type { Sidecar } from "./sidecar.ts";
 
@@ -59,6 +60,7 @@ export class Connections {
       this.list().filter((connection) => connection.id !== id),
     );
     await this.#secrets.delete(secretKey(id));
+    await this.#state.update(filtersKey(id), undefined);
     await this.disconnect(id);
   }
 

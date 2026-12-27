@@ -3,6 +3,7 @@ import * as vscode from "vscode";
 import type { Connections } from "./connections.ts";
 import { copyAs, rowPlaces, rowsJson, setFocus } from "./copy.ts";
 import { exportTable } from "./export.ts";
+import type { SavedFilters } from "./filters.ts";
 import { follow } from "./follow.ts";
 import { errorMessage, showError } from "./form.ts";
 import type {
@@ -12,6 +13,7 @@ import type {
   Editing,
   Exploration,
   ExploreRequest,
+  FilterColumn,
   FromTable,
   Part,
   Relation,
@@ -20,6 +22,7 @@ import type {
   Target,
   ToTable,
 } from "./messages.ts";
+import { chooseFilter } from "./savedFilters.ts";
 import { SidecarError, type Sidecar } from "./sidecar.ts";
 import { webviewHtml, webviewRoot } from "./webview.ts";
 
@@ -31,13 +34,20 @@ export class TableTabs {
   readonly #extensionUri: vscode.Uri;
   readonly #sidecar: Sidecar;
   readonly #connections: Connections;
+  readonly #filters: SavedFilters;
   /** How to show another view in the tabs that are open. */
   readonly #open = new Map<string, (view: TableView, filter: string | null) => void>();
 
-  constructor(extensionUri: vscode.Uri, sidecar: Sidecar, connections: Connections) {
+  constructor(
+    extensionUri: vscode.Uri,
+    sidecar: Sidecar,
+    connections: Connections,
+    filters: SavedFilters,
+  ) {
     this.#extensionUri = extensionUri;
     this.#sidecar = sidecar;
     this.#connections = connections;
+    this.#filters = filters;
   }
 
   /**
@@ -71,10 +81,25 @@ export class TableTabs {
       const products = await this.#sidecar.products();
       const product = products.find(({ id }) => id === connection.driver);
       post({ type: "open", canExplore: product?.capabilities.explore ?? false, view, filter });
+      showSaved();
     };
 
     const askSelection = (): void => {
       post({ type: "copyAs" });
+    };
+    const showSaved = (): void => {
+      const some = this.#filters.list(connection.id, path).length > 0;
+      post({ type: "savedFilters", some });
+    };
+    let filterable = false;
+    /** Once, after the first rows or numbers: they matter more. */
+    const readFilters = async (sessionId: string): Promise<void> => {
+      if (!filterable) {
+        type Found = { columns: FilterColumn[]; days: boolean };
+        const found = await this.#sidecar.request<Found>("filters", { sessionId, path });
+        filterable = true;
+        post({ type: "filters", ...found });
+      }
     };
     let relations: Relation[] | undefined;
     let target: Target | undefined;
@@ -166,6 +191,7 @@ export class TableTabs {
           ({ relations } = await this.#sidecar.request<Found>("relations", params));
           post({ type: "relations", path, relations });
         }
+        await readFilters(sessionId);
       } catch (error) {
         // The webview ignores the errors of an older request.
         if (running === undefined) {
@@ -192,6 +218,7 @@ export class TableTabs {
       );
       if (sessionId !== undefined) {
         post({ type: "done", id, more: false });
+        await readFilters(sessionId).catch(showError);
       }
     };
 
@@ -287,6 +314,30 @@ export class TableTabs {
           } catch (error) {
             showError(error);
           }
+          break;
+        case "filter": {
+          const { id, column, test } = message;
+          try {
+            const sessionId = await this.#connections.session(connection.id);
+            const params = { sessionId, path, column, test };
+            const { filter } = await this.#sidecar.request<{ filter: string }>("filter", params);
+            post({ type: "filtered", id, filter, error: "" });
+          } catch (error) {
+            post({ type: "filtered", id, filter: null, error: errorMessage(error) });
+          }
+          break;
+        }
+        case "savedFilters":
+          try {
+            const chosen = await chooseFilter(this.#filters, connection.id, path, message.filter);
+            if (chosen !== undefined) {
+              post({ type: "useFilter", filter: chosen });
+            }
+          } catch (error) {
+            showError(error);
+          }
+          showSaved();
+          panel.reveal();
           break;
         case "review":
           await review(message.changes).catch(refused);

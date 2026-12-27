@@ -2,6 +2,7 @@
 
 mod edit;
 pub mod explore;
+pub mod filter;
 mod place;
 mod product;
 pub mod relations;
@@ -16,6 +17,7 @@ use std::{fmt, sync::Arc};
 pub use async_trait::async_trait;
 pub use edit::{Applied, Change, Editing, Values, value_of};
 pub use explore::{Exploration, ExploreQuery};
+pub use filter::Filters;
 pub use place::Place;
 pub use product::{Address, Capabilities, Product};
 pub use relations::Relation;
@@ -257,6 +259,10 @@ pub trait Session: Send + Sync {
         Err(Error::Unsupported(
             "this database cannot be searched".into(),
         ))
+    }
+    /// How to compare the columns of the table at `path`. Without them, the headers have no filter.
+    async fn filters(&self, _path: &[String]) -> Result<Filters> {
+        Ok(Filters::default())
     }
     /// How to write the rows of the table at `path` as SQL text.
     async fn target(&self, path: &[String]) -> Result<Target>;

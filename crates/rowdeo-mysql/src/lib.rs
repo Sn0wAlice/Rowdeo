@@ -16,8 +16,8 @@ use std::{sync::Arc, time::Duration};
 use client::{Client, Protocol};
 use rowdeo_core::{
     Address, Applied, Capabilities, Cell, Change, ConnectConfig, Driver, Editing, Error, Execution,
-    Exploration, ExploreQuery, Kind, Node, Place, Product, READ_ONLY_REFUSAL, Relation, Result,
-    Search, Session, Syntax, TableQuery, Target, Tls, async_trait, tls_config,
+    Exploration, ExploreQuery, Filters, Kind, Node, Place, Product, READ_ONLY_REFUSAL, Relation,
+    Result, Search, Session, Syntax, TableQuery, Target, Tls, async_trait, tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{
@@ -268,6 +268,15 @@ impl Session for MysqlSession {
             return Ok(vec![]);
         }
         introspect::relations(&mut *self.browse().await?, self.foreign_keys, path).await
+    }
+
+    async fn filters(&self, path: &[String]) -> Result<Filters> {
+        // Not checked on these servers yet. Remove a name once its tests pass.
+        if matches!(self.product, "tidb" | "singlestore" | "doris" | "starrocks") {
+            return Ok(Filters::default());
+        }
+        let (database, table) = table_path(path)?;
+        explore::filters(&mut *self.browse().await?, database, table).await
     }
 
     async fn target(&self, path: &[String]) -> Result<Target> {

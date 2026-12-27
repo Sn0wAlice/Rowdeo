@@ -13,8 +13,8 @@ use std::{sync::Arc, time::Duration};
 
 use rowdeo_core::{
     ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Driver, Editing, Error,
-    Execution, Exploration, ExploreQuery, Kind, Node, Product, Relation, Result, Search, Session,
-    TableQuery, Target, async_trait, search::Holds,
+    Execution, Exploration, ExploreQuery, Filters, Kind, Node, Product, Relation, Result, Search,
+    Session, TableQuery, Target, async_trait, search::Holds,
 };
 use rusqlite::types::Value;
 use tokio::time::timeout;
@@ -208,6 +208,11 @@ impl Session for SqliteSession {
     async fn relations(&self, path: &[String]) -> Result<Vec<Relation>> {
         let mut connection = self.connector.connect().await?;
         introspect::relations(&mut *connection, table_name(path)?).await
+    }
+
+    async fn filters(&self, path: &[String]) -> Result<Filters> {
+        let mut connection = self.connector.connect().await?;
+        explore::filters(&mut *connection, table_name(path)?).await
     }
 
     async fn target(&self, path: &[String]) -> Result<Target> {

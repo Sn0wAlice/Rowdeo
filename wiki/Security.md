@@ -9,6 +9,7 @@
 - **Edited values are sent as parameters,** never pasted into the SQL that runs.
 - **Content from the database is displayed as text.** It cannot become part of the page, and the pages load nothing from the internet.
 - **The results of [documents](Documents#the-last-results-stay) stay out of your project,** in the storage of the extension, and a document never runs a query by itself.
+- **[Saved filters](Filters#save-a-filter) stay on your computer,** in the storage of the extension. They are not in your settings or your project, and are deleted with their connection.
 - **Off in untrusted workspaces.** Rowdeo does not start until you trust the folder.
 - **No telemetry.** Rowdeo opens no connection other than those to your databases.
 
