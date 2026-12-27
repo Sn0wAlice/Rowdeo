@@ -22,6 +22,8 @@ export class Connections {
   readonly #closed = new Map<string, number>();
   readonly #changed = new vscode.EventEmitter<void>();
   readonly onDidChange = this.#changed.event;
+  /** Asked before a connection closes: it may have something to lose. */
+  mayClose: (id: string) => Promise<boolean> = () => Promise.resolve(true);
 
   constructor(sidecar: Sidecar, state: vscode.Memento, secrets: vscode.SecretStorage) {
     this.#sidecar = sidecar;
@@ -44,6 +46,9 @@ export class Connections {
 
   /** An empty password keeps the saved one. */
   async save(connection: Omit<Connection, "id">, password: string, id?: string): Promise<void> {
+    if (id !== undefined && !(await this.mayClose(id))) {
+      throw new Error("Not saved: a transaction is still open on this connection.");
+    }
     const saved: Connection = { ...connection, id: id ?? randomUUID() };
     if (password !== "") {
       await this.#secrets.store(secretKey(saved.id), password);
@@ -51,10 +56,13 @@ export class Connections {
     const others = this.list();
     const index = others.findIndex((other) => other.id === saved.id);
     await this.#state.update(KEY, index < 0 ? [...others, saved] : others.with(index, saved));
-    await this.disconnect(saved.id);
+    await this.#close(saved.id);
   }
 
   async remove(id: string): Promise<void> {
+    if (!(await this.mayClose(id))) {
+      return;
+    }
     await this.#state.update(
       KEY,
       this.list().filter((connection) => connection.id !== id),
@@ -63,7 +71,7 @@ export class Connections {
     for (const key of keysOf(id)) {
       await this.#state.update(key, undefined);
     }
-    await this.disconnect(id);
+    await this.#close(id);
   }
 
   isConnected(id: string): boolean {
@@ -114,6 +122,12 @@ export class Connections {
 
   /** Running queries are cancelled. */
   async disconnect(id: string): Promise<void> {
+    if (await this.mayClose(id)) {
+      await this.#close(id);
+    }
+  }
+
+  async #close(id: string): Promise<void> {
     const session = this.#sessions.get(id);
     if (this.#sessions.delete(id)) {
       this.#closed.set(id, this.timesClosed(id) + 1);

@@ -1103,3 +1103,29 @@ async fn reads_places() {
     let refused = SqlServerDriver.place("geography", &other).unwrap();
     assert!(refused.unwrap_err().to_string().contains("whole globe"));
 }
+
+#[tokio::test]
+async fn ends_nested_transactions_and_sees_those_that_an_error_ends() {
+    let session = connect(false).await;
+    let mut execution = session.open().await.unwrap();
+    for commit in [true, false] {
+        execution.begin().await.unwrap();
+        rowdeo_testkit::run(&mut execution, "BEGIN TRANSACTION")
+            .await
+            .unwrap();
+        rowdeo_testkit::run(&mut execution, "COMMIT").await.unwrap();
+        let state = execution.transaction().await.unwrap();
+        assert_eq!(state, rowdeo_core::Transaction::Open);
+        rowdeo_testkit::run(&mut execution, "BEGIN TRANSACTION")
+            .await
+            .unwrap();
+        execution.end(commit).await.unwrap();
+        let state = execution.transaction().await.unwrap();
+        assert_eq!(state, rowdeo_core::Transaction::None);
+    }
+    execution.begin().await.unwrap();
+    let failed = rowdeo_testkit::run(&mut execution, "SELECT CONVERT(int, 'a')").await;
+    assert!(failed.is_err());
+    let state = execution.transaction().await.unwrap();
+    assert_eq!(state, rowdeo_core::Transaction::None);
+}

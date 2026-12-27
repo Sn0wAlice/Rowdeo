@@ -37,6 +37,7 @@ const UTF8MB4: u8 = 45;
 const MAX_PACKET: usize = 0xff_ffff;
 /// Status flag: another result follows.
 const MORE_RESULTS: u16 = 8;
+const IN_TRANSACTION: u16 = 1;
 
 const QUERY: u8 = 0x03;
 const PREPARE: u8 = 0x16;
@@ -73,6 +74,8 @@ pub struct Client {
     prepared: Option<u32>,
     /// An exchange was left halfway: what comes next on the stream is unknown.
     busy: bool,
+    /// At the end of the last statement that went well.
+    in_transaction: bool,
     pub protocol: Protocol,
 }
 
@@ -112,6 +115,7 @@ impl Client {
             result: None,
             prepared: None,
             busy: false,
+            in_transaction: false,
             protocol: Protocol::PreparedOrText,
         };
         client.log_in(config, database, tls).await?;
@@ -249,6 +253,12 @@ impl Client {
         !self.busy
     }
 
+    /// Asks the server: an error does not say it.
+    pub async fn in_transaction(&mut self) -> Result<bool> {
+        self.run("SELECT 1", &[]).await?;
+        Ok(self.in_transaction)
+    }
+
     /// Starts one statement. MySQL refuses a text that holds several; Doris and StarRocks run them
     /// all, unless they are prepared.
     pub async fn start(&mut self, sql: &str) -> Result<Reply> {
@@ -365,7 +375,9 @@ impl Client {
             Some(0) => {
                 let mut reader = Reader(&packet[1..]);
                 let (affected, _) = (reader.length()?, reader.length()?);
-                let more = reader.u16()? & MORE_RESULTS != 0;
+                let status = reader.u16()?;
+                let more = status & MORE_RESULTS != 0;
+                self.in_transaction = status & IN_TRANSACTION != 0;
                 self.busy = more;
                 Ok(Reply::Done(Done { affected, more }))
             }
@@ -413,7 +425,9 @@ impl Client {
             Some(0xfe) if packet.len() < 9 => {
                 let mut reader = Reader(&packet[1..]);
                 reader.u16()?;
-                let more = reader.u16()? & MORE_RESULTS != 0;
+                let status = reader.u16()?;
+                let more = status & MORE_RESULTS != 0;
+                self.in_transaction = status & IN_TRANSACTION != 0;
                 (self.result, self.busy) = (None, more);
                 Ok(Err(Done { affected: 0, more }))
             }

@@ -6,7 +6,7 @@ use std::{sync::Arc, time::Duration};
 use rowdeo_core::{
     Address, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, Exploration,
     ExploreQuery, NodeKind, Product, READ_ONLY_REFUSAL, Relation, Result, Secret, Session, Sort,
-    TableQuery, Values,
+    TableQuery, Transaction, Values,
     explore::{Measure, Scope},
     filter::{self, Test},
     relations, script,
@@ -145,6 +145,9 @@ pub async fn check(sample: Sample<'_>) {
         cancel(session.as_ref(), slow).await;
     }
     edit(session.as_ref(), &path).await;
+    if product.capabilities.transactions {
+        transactions(session.as_ref(), &path, &sample).await;
+    }
     copy(*driver, session.as_ref(), &path, &columns).await;
 }
 
@@ -663,6 +666,68 @@ async fn edit(session: &dyn Session, path: &[String]) {
 
 /// The SQL that "Copy As" writes finds, adds and changes the very rows it was made from.
 /// `columns` are those of the table, as a query returns them.
+/// A transaction that stays open between two runs, and what the server says of it.
+async fn transactions(session: &dyn Session, path: &[String], sample: &Sample<'_>) {
+    let before = read(session, all(path)).await.unwrap();
+    let mut execution = session.open().await.unwrap();
+    assert_eq!(execution.transaction().await.unwrap(), Transaction::None);
+    // Nothing is saved without a commit, whether asked for or because the connection ends.
+    for rollback in [true, false] {
+        execution.begin().await.unwrap();
+        assert_eq!(execution.transaction().await.unwrap(), Transaction::Open);
+        run(&mut execution, sample.write).await.unwrap();
+        let inside = run(&mut execution, sample.select).await.unwrap().1;
+        assert_eq!(inside.len(), before.len() + 1);
+        assert_eq!(execution.transaction().await.unwrap(), Transaction::Open);
+        if rollback {
+            execution.end(false).await.unwrap();
+            assert_eq!(execution.transaction().await.unwrap(), Transaction::None);
+        } else {
+            execution = session.open().await.unwrap();
+        }
+        assert_eq!(read(session, all(path)).await.unwrap(), before);
+    }
+
+    // After a mistake, a rollback is always possible.
+    execution.begin().await.unwrap();
+    run(&mut execution, sample.write).await.unwrap();
+    assert!(
+        run(&mut execution, "SELECT nope FROM contract")
+            .await
+            .is_err()
+    );
+    assert_ne!(execution.transaction().await.unwrap(), Transaction::None);
+    execution.end(false).await.unwrap();
+    assert_eq!(execution.transaction().await.unwrap(), Transaction::None);
+    assert_eq!(read(session, all(path)).await.unwrap(), before);
+
+    execution.begin().await.unwrap();
+    run(&mut execution, sample.write).await.unwrap();
+    execution.end(true).await.unwrap();
+    assert_eq!(execution.transaction().await.unwrap(), Transaction::None);
+    drop(execution);
+    let after = read(session, all(path)).await.unwrap();
+    let written: Vec<_> = after.iter().filter(|row| !before.contains(row)).collect();
+    let [written] = written[..] else {
+        panic!("not saved: {after:?}");
+    };
+    let names = ["id", "name"].map(str::to_owned);
+    let row = names.into_iter().zip(written.clone()).collect();
+    let applied = session
+        .apply(path, &[Change::Delete { row }])
+        .await
+        .unwrap();
+    assert_eq!(applied.count, 1);
+    assert_eq!(read(session, all(path)).await.unwrap(), before);
+}
+
+/// Only that, for a server whose table has something else in it.
+pub async fn check_transactions(sample: Sample<'_>) {
+    let session = connect(sample.driver, sample.product, sample.config.clone()).await;
+    let path: Vec<String> = sample.table.iter().map(ToString::to_string).collect();
+    transactions(session.unwrap().as_ref(), &path, &sample).await;
+}
+
 async fn copy(driver: &dyn Driver, session: &dyn Session, path: &[String], columns: &[Column]) {
     let target = session.target(path).await.unwrap();
     let mut execution = session.open().await.unwrap();

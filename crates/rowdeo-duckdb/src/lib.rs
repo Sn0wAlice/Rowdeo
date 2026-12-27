@@ -33,12 +33,14 @@ const DATABASE: Capabilities = Capabilities {
     search: true,
     import: true,
     new_table: Some(Container::Schema),
+    transactions: true,
 };
 
 const DATA: Capabilities = Capabilities {
     foreign_keys: false,
     import: false,
     new_table: None,
+    transactions: false,
     ..DATABASE
 };
 

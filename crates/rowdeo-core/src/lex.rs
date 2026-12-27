@@ -211,6 +211,46 @@ pub fn verb(statement: &str, dialect: Dialect) -> String {
     verb_at(&code).map_or(String::new(), |at| code[at].text.to_ascii_uppercase())
 }
 
+/// What a statement does to the transaction, as it is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Control {
+    Begin,
+    End,
+}
+
+/// To put words on what happens. Only the server knows whether a transaction is open.
+pub fn control(statement: &str, dialect: Dialect) -> Option<Control> {
+    // `BEGIN` alone also opens a block of T-SQL.
+    const AFTER_BEGIN: [&str; 14] = [
+        "TRANSACTION",
+        "TRAN",
+        "DISTRIBUTED",
+        "WORK",
+        "DEFERRED",
+        "IMMEDIATE",
+        "EXCLUSIVE",
+        "CONCURRENT",
+        "ISOLATION",
+        "READ",
+        "NOT",
+        "DEFERRABLE",
+        "OPTIMISTIC",
+        "PESSIMISTIC",
+    ];
+    let code = code(statement, dialect);
+    let (first, second) = (code.first()?, code.get(1));
+    let begins = first.is(&["BEGIN"])
+        && second.is_none_or(|token| token.text == ";" || token.is(&AFTER_BEGIN))
+        || first.is(&["START"]) && second.is_some_and(|token| token.is(&["TRANSACTION"]));
+    if begins {
+        Some(Control::Begin)
+    } else {
+        first
+            .is(&["COMMIT", "ROLLBACK", "END", "ABORT"])
+            .then_some(Control::End)
+    }
+}
+
 /// The first `UPDATE` or `DELETE` of a statement that nothing limits to some rows. Those that a
 /// `WITH` holds count too.
 // ponytail: misses those in a block of T-SQL (`IF ... DELETE t`), which take a grammar to find.
@@ -485,6 +525,32 @@ mod tests {
             ")) delete from t",
         ] {
             assert_eq!(unfiltered(sql, POSTGRES), None, "{sql}");
+        }
+    }
+
+    #[test]
+    fn tells_a_transaction_from_a_block() {
+        let control = |sql| control(sql, Dialect::default());
+        for sql in [
+            "BEGIN",
+            "/* a */ begin;",
+            "Begin Tran",
+            "BEGIN READ ONLY",
+            "START TRANSACTION",
+        ] {
+            assert_eq!(control(sql), Some(Control::Begin), "{sql}");
+        }
+        for sql in ["commit", "ROLLBACK TO a", "END", "ABORT"] {
+            assert_eq!(control(sql), Some(Control::End), "{sql}");
+        }
+        for sql in [
+            "",
+            "BEGIN DELETE t END",
+            "START REPLICA",
+            "SELECT 1",
+            "\"BEGIN\"",
+        ] {
+            assert_eq!(control(sql), None, "{sql}");
         }
     }
 }

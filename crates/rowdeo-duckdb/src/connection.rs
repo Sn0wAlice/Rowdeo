@@ -20,7 +20,8 @@ use duckdb::{
     types::{TimeUnit, Value, ValueRef},
 };
 use rowdeo_core::{
-    Batch, Canceller, Cell, Column, Error, Execution, Result, Values, async_trait, lex::bind,
+    Batch, Canceller, Cell, Column, Error, Execution, Result, Transaction, Values, async_trait,
+    lex::bind,
 };
 use tokio::sync::oneshot;
 
@@ -70,6 +71,7 @@ enum Request {
     Start(String, Vec<Cell>, oneshot::Sender<Result<Vec<Column>>>),
     Next(usize, oneshot::Sender<Result<Batch>>),
     Query(String, Vec<Cell>, oneshot::Sender<Result<Vec<Vec<Cell>>>>),
+    Transaction(oneshot::Sender<Result<Transaction>>),
 }
 
 impl Connection {
@@ -136,6 +138,10 @@ impl Execution for Connection {
     async fn next_batch(&mut self, max_rows: usize) -> Result<Batch> {
         self.ask(|reply| Request::Next(max_rows, reply)).await
     }
+
+    async fn transaction(&mut self) -> Result<Transaction> {
+        self.ask(Request::Transaction).await
+    }
 }
 
 struct Stop(Arc<Control>);
@@ -186,6 +192,13 @@ impl Worker {
                     }
                     reply.send(rows).ok();
                 }
+                (Request::Transaction(reply), Ok(opened)) => {
+                    let state = self.running(&opened, || transaction(&opened));
+                    if self.keeps_state {
+                        lease = Some(opened);
+                    }
+                    reply.send(state.map_err(|error| self.error(error))).ok();
+                }
                 (Request::Next(_, reply), opened) => {
                     lease = opened.ok();
                     let error = Error::Unsupported("no statement is running".into());
@@ -193,6 +206,7 @@ impl Worker {
                 }
                 (Request::Start(_, _, reply), Err(error)) => drop(reply.send(Err(error))),
                 (Request::Query(_, _, reply), Err(error)) => drop(reply.send(Err(error))),
+                (Request::Transaction(reply), Err(error)) => drop(reply.send(Err(error))),
             }
         }
     }
@@ -341,6 +355,20 @@ fn send_all(mut all: Batch, requests: &mpsc::Receiver<Request>) {
         if done {
             return;
         }
+    }
+}
+
+/// `is_autocommit` always says yes. Out of a transaction, each statement has one of its own.
+fn transaction(lease: &Lease) -> duckdb::Result<Transaction> {
+    let id = || query(lease, "SELECT CAST(txid_current() AS VARCHAR)", vec![]);
+    let ids = id().and_then(|first| Ok((first, id()?)));
+    match ids {
+        Ok((first, second)) if first == second => Ok(Transaction::Open),
+        Ok(_) => Ok(Transaction::None),
+        Err(error) if error.to_string().contains("transaction is aborted") => {
+            Ok(Transaction::Failed)
+        }
+        Err(error) => Err(error),
     }
 }
 

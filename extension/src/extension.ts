@@ -19,6 +19,7 @@ import { SearchView } from "./searchView.ts";
 import { Sidecar } from "./sidecar.ts";
 import { TableTabs } from "./table.ts";
 import { welcomeView } from "./welcome.ts";
+import { Transactions } from "./transactions.ts";
 import { ConnectionTree, ICONS, type Element } from "./tree.ts";
 
 /** True in `npm run build:dev` only; the code it guards is left out of the published bundle. */
@@ -38,6 +39,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     },
     onCrash: () => {
       log.error("The database process stopped unexpectedly");
+      transactions.crashed();
       connections.forgetSessions();
       void vscode.window.showWarningMessage(
         "Rowdeo's database process stopped. It restarts with your next action.",
@@ -84,6 +86,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const connectionOf = (uri: vscode.Uri): Connection | undefined =>
     connections.get(workspaceState.get(fileKey(uri), ""));
 
+  const transactions = new Transactions(started, connections, context, () => {
+    const document = vscode.window.activeTextEditor?.document;
+    return document?.languageId === "sql" ? connectionOf(document.uri) : undefined;
+  });
+
   const completion = new Completion(started, connections, connectionOf);
 
   /** The user chose it for a file: suggestions need it open. Running the file tells the errors. */
@@ -92,6 +99,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   };
 
   const showStatus = (): void => {
+    transactions.show();
     const document = vscode.window.activeTextEditor?.document;
     if (document?.languageId !== "sql") {
       status.hide();
@@ -169,8 +177,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     connectionOf,
     newQuery,
   );
-  const results = new ResultsView(extensionUri, started, connections, (connection, sql) =>
-    comparisons.start({ connection, sql, name: "Query result" }),
+  const results = new ResultsView(
+    extensionUri,
+    started,
+    connections,
+    transactions,
+    (connection, sql) => comparisons.start({ connection, sql, name: "Query result" }),
   );
 
   const testConnection = async (connection: Connection): Promise<void> => {
@@ -236,7 +248,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }),
     command("exportQuery", async () => {
       const query = await queryToRun();
-      return query && exportQuery(started, connections, ...query);
+      return query && exportQuery(started, connections, transactions, ...query);
     }),
     command("exportTable", (element?: Element) =>
       element?.type === "node"
@@ -290,7 +302,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       return file && vscode.window.showTextDocument(file, { viewColumn: vscode.ViewColumn.Beside });
     }),
     command("clearDocuments", () => documents.clear()),
-    command("cancelQuery", () => results.cancel()),
+    command("cancelQuery", () => results.askCancel()),
+    command("commit", () => transactions.endShown(true)),
+    command("rollback", () => transactions.endShown(false)),
+    command("toggleAutoCommit", async () => {
+      const uri = vscode.window.activeTextEditor?.document.uri;
+      const connection = uri && (connectionOf(uri) ?? (await selectConnection(uri)));
+      return connection && transactions.toggle(connection);
+    }),
     command("copyAs", () => {
       askGrid("copyAs");
       return undefined;

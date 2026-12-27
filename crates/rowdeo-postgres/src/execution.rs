@@ -2,7 +2,7 @@ use std::{pin::Pin, sync::Arc};
 
 use futures_util::StreamExt;
 use rowdeo_core::{
-    Batch, Canceller, Column, Error, Execution, Result, Values, async_trait,
+    Batch, Canceller, Column, Error, Execution, Result, Transaction, Values, async_trait,
     lex::{Token, bind, tokens, verb},
 };
 use tokio_postgres::{
@@ -55,23 +55,34 @@ impl PostgresExecution {
             .map_err(error)
     }
 
-    /// Opens a transaction, unless there is one: a cursor needs it.
-    async fn begin(&self) -> Result<bool> {
+    /// Whether a transaction is open. When it has failed, that is an error.
+    async fn inside(&self) -> std::result::Result<bool, tokio_postgres::Error> {
+        let client = &self.connection.client;
         // Only a transaction takes a savepoint.
-        let inside = self
-            .connection
-            .client
-            .batch_execute("SAVEPOINT rowdeo_values");
-        match inside.await {
-            Ok(()) => self
-                .run("RELEASE SAVEPOINT rowdeo_values")
+        match client.batch_execute("SAVEPOINT rowdeo_values").await {
+            Ok(()) => client
+                .batch_execute("RELEASE SAVEPOINT rowdeo_values")
                 .await
-                .map(|()| false),
+                .map(|()| true),
             Err(refused) if refused.code() == Some(&SqlState::NO_ACTIVE_SQL_TRANSACTION) => {
-                self.run("BEGIN").await.map(|()| true)
+                Ok(false)
             }
-            Err(refused) => Err(error(refused)),
+            Err(refused) => Err(refused),
         }
+    }
+
+    /// Opens a transaction, unless there is one: a cursor needs it.
+    async fn ensure_transaction(&self) -> Result<bool> {
+        if self.inside().await.map_err(error)? {
+            return Ok(false);
+        }
+        self.run("BEGIN").await.map(|()| true)
+    }
+
+    /// What an error left of the statement before.
+    fn forget(&mut self) {
+        (self.rows, self.returned) = (None, None);
+        (self.cursor, self.written) = (None, None);
     }
 
     /// After the last row, or the last statement.
@@ -131,6 +142,7 @@ impl Execution for PostgresExecution {
     }
 
     async fn start(&mut self, statement: &str) -> Result<Vec<Column>> {
+        self.forget();
         let client = &self.connection.client;
         if self.connector.read_only {
             let begin = client.batch_execute(self.connector.flavor.begin_read_only);
@@ -150,6 +162,7 @@ impl Execution for PostgresExecution {
     /// Values only go with the extended protocol, and texts as the server prints them only come
     /// with the simple one. A cursor has both: opened with one, read with the other.
     async fn start_with(&mut self, statement: &str, values: &Values) -> Result<Vec<Column>> {
+        self.forget();
         if self.connector.read_only {
             self.run(self.connector.flavor.begin_read_only).await?;
         }
@@ -194,7 +207,7 @@ impl Execution for PostgresExecution {
                 self.returned = Some(Box::pin(rows));
             }
             _ => {
-                let own = !self.connector.read_only && self.begin().await?;
+                let own = !self.connector.read_only && self.ensure_transaction().await?;
                 let sql = format!("DECLARE rowdeo_values NO SCROLL CURSOR FOR {sql}");
                 let declared = client.execute_raw(&sql, &values).await;
                 declared.map_err(|error| error_in(error, &sql))?;
@@ -257,6 +270,17 @@ impl Execution for PostgresExecution {
             }
         }
         Ok(batch)
+    }
+
+    async fn transaction(&mut self) -> Result<Transaction> {
+        match self.inside().await {
+            Ok(true) => Ok(Transaction::Open),
+            Ok(false) => Ok(Transaction::None),
+            Err(refused) if refused.code() == Some(&SqlState::IN_FAILED_SQL_TRANSACTION) => {
+                Ok(Transaction::Failed)
+            }
+            Err(refused) => Err(error(refused)),
+        }
     }
 }
 

@@ -32,6 +32,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     search: true,
     import: true,
     new_table: Some(Container::Connection),
+    transactions: true,
 };
 
 const POCKETBASE: &str = "pocketbase";
@@ -72,7 +73,11 @@ const PRODUCTS: &[Product] = &[
         // Only a token can be read-only, and the server does not say whether it is.
         read_only: false,
         hint: Some("The host without libsql://. An access token goes in Password, with no user."),
-        capabilities: CAPABILITIES,
+        capabilities: Capabilities {
+            // The server forgets a connection that says nothing for 10 seconds.
+            transactions: false,
+            ..CAPABILITIES
+        },
     },
 ];
 

@@ -54,6 +54,9 @@ pub struct Capabilities {
     pub import: bool,
     /// It can also make the table. `None` when it cannot.
     pub new_table: Option<Container>,
+    /// A transaction can stay open while the user thinks: `Execution::transaction` works, and the
+    /// server neither ignores it nor forgets it after a moment.
+    pub transactions: bool,
 }
 
 impl Product {

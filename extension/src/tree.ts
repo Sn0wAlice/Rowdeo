@@ -7,7 +7,13 @@ import type { Sidecar } from "./sidecar.ts";
 
 type NodeKind = Node["kind"];
 type Can = Product["capabilities"];
-const NOTHING: Can = { explore: false, search: false, import: false, newTable: null };
+const NOTHING: Can = {
+  explore: false,
+  search: false,
+  import: false,
+  newTable: null,
+  transactions: false,
+};
 
 export type Element =
   | { type: "connection"; connection: Connection }

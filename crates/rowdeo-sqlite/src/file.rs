@@ -12,7 +12,8 @@ use std::{
 };
 
 use rowdeo_core::{
-    Batch, Canceller, Column, Error, Execution, READ_ONLY_REFUSAL, Result, Values, async_trait,
+    Batch, Canceller, Column, Error, Execution, READ_ONLY_REFUSAL, Result, Transaction, Values,
+    async_trait,
 };
 use rusqlite::{
     OpenFlags, Rows,
@@ -138,6 +139,7 @@ enum Request {
     Start(String, Vec<Value>, oneshot::Sender<Result<Vec<Column>>>),
     Next(usize, oneshot::Sender<Result<Batch>>),
     Query(String, Vec<Value>, oneshot::Sender<Result<Vec<Vec<Value>>>>),
+    Transaction(oneshot::Sender<Result<Transaction>>),
 }
 
 impl FileConnection {
@@ -179,6 +181,10 @@ impl Execution for FileConnection {
 
     async fn next_batch(&mut self, max_rows: usize) -> Result<Batch> {
         self.ask(|reply| Request::Next(max_rows, reply)).await
+    }
+
+    async fn transaction(&mut self) -> Result<Transaction> {
+        self.ask(Request::Transaction).await
     }
 }
 
@@ -222,6 +228,14 @@ impl Worker {
                 Request::Next(_, reply) => {
                     let error = Error::Unsupported("no statement is running".into());
                     reply.send(Err(error)).ok();
+                }
+                Request::Transaction(reply) => {
+                    // Some errors, like a full disk, roll back on their own.
+                    let state = match self.connection.is_autocommit() {
+                        true => Transaction::None,
+                        false => Transaction::Open,
+                    };
+                    reply.send(Ok(state)).ok();
                 }
                 Request::Query(sql, params, reply) => {
                     let rows = self.query(&sql, params);

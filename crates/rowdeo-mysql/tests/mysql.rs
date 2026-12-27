@@ -5,7 +5,7 @@ use std::{sync::Arc, time::Duration};
 
 use rowdeo_core::{
     Batch, Cell, Change, Column, ConnectConfig, Driver, Editing, Error, Execution, Exploration,
-    ExploreQuery, NodeKind, READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls,
+    ExploreQuery, NodeKind, READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls, Transaction,
     explore::Scope,
 };
 use rowdeo_mysql::MysqlDriver;
@@ -1105,6 +1105,45 @@ async fn keeps_the_common_contract(server: Server) {
     .await;
 }
 
+async fn keeps_a_transaction_open(server: Server) {
+    // Not the table of the contract, which another test reads at the same time.
+    let session = server.connect(false).await;
+    let mut execution = session.open().await.unwrap();
+    for sql in [
+        "DROP TABLE IF EXISTS kept_open",
+        "CREATE TABLE kept_open (id bigint PRIMARY KEY, name text)",
+    ] {
+        run(&mut execution, sql).await.unwrap();
+    }
+    rowdeo_testkit::check_transactions(rowdeo_testkit::Sample {
+        driver: &MysqlDriver,
+        product: server.product,
+        config: server.config(false),
+        table: &["demo", "kept_open"],
+        select: "SELECT id, name FROM kept_open ORDER BY id",
+        write: "INSERT INTO kept_open VALUES (5, 'no')",
+        slow: None,
+    })
+    .await;
+    run(&mut execution, "DROP TABLE kept_open").await.unwrap();
+
+    // What commits on its own is said by the server, and expected by the driver.
+    for (sql, commits) in [
+        ("CREATE TABLE IF NOT EXISTS contract (id int)", true),
+        ("CREATE TABLE contract (id int)", true),
+        ("SELECT * FROM contract", false),
+        ("SELECT * FROM nowhere", false),
+        ("INSERT INTO nowhere VALUES (1)", false),
+    ] {
+        execution.begin().await.unwrap();
+        run(&mut execution, sql).await.ok();
+        let state = execution.transaction().await.unwrap();
+        assert_eq!(state == Transaction::None, commits, "{sql}");
+        assert_eq!(MysqlDriver.commits(sql), commits, "{sql}");
+        execution.end(false).await.unwrap();
+    }
+}
+
 /// `test(arguments)` for each function above that the server must pass. `heavy` is `all()` for yes
 /// and `any()` for no.
 async fn explore(
@@ -1249,6 +1288,7 @@ macro_rules! server {
 
 server! { mysql, 55500, heavy: any(),
     values_are_never_part_of_the_sql()
+    keeps_a_transaction_open()
     keeps_the_common_contract()
     follows_relations()
     reads_places()
@@ -1278,6 +1318,7 @@ server! { mysql, 55500, heavy: any(),
 
 server! { mariadb, 55501, heavy: any(),
     values_are_never_part_of_the_sql()
+    keeps_a_transaction_open()
     keeps_the_common_contract()
     follows_relations()
     reads_places()
@@ -1308,6 +1349,7 @@ server! { mariadb, 55501, heavy: any(),
 
 server! { tidb, 55502, heavy: any(),
     values_are_never_part_of_the_sql()
+    keeps_a_transaction_open()
     keeps_the_common_contract()
     follows_relations()
     copies_every_type_as_sql()

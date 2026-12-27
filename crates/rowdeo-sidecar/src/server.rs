@@ -15,8 +15,8 @@ use std::{
 use futures_util::{FutureExt, future::BoxFuture, future::join_all};
 use rowdeo_core::{
     Batch, Canceller, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, ExploreQuery,
-    Session, TableQuery, Target, Values, async_trait, filter,
-    lex::{self, Token},
+    Session, TableQuery, Target, Transaction, Values, async_trait, filter,
+    lex::{self, Control, Token},
     relations,
 };
 use rowdeo_duckdb::compare::{Comparison, Counts, Kind as Found, Row, Side};
@@ -70,6 +70,7 @@ pub async fn serve(
         sessions: Mutex::default(),
         queries: Mutex::default(),
         comparisons: Mutex::default(),
+        transactions: Transactions::default(),
         next_session: AtomicU64::new(1),
     });
     let mut lines = BufReader::new(input).lines();
@@ -133,6 +134,8 @@ pub async fn serve(
         compared.stop();
     }
     drop(comparisons);
+    // The servers roll back.
+    lock(&server.transactions).clear();
     if let Some(id) = shutdown_id {
         replies.send(rpc::response(&id, Ok(Value::Null))).await.ok();
     }
@@ -155,6 +158,8 @@ struct Server {
     sessions: Mutex<HashMap<String, OpenSession>>,
     queries: Mutex<HashMap<String, Arc<Query>>>,
     comparisons: Mutex<HashMap<String, Arc<Compared>>>,
+    /// By session.
+    transactions: Transactions,
     next_session: AtomicU64,
 }
 
@@ -162,6 +167,8 @@ struct Server {
 struct OpenSession {
     driver: Arc<dyn Driver>,
     session: Arc<dyn Session>,
+    /// It can write, and keep a transaction open.
+    transactions: bool,
 }
 
 /// A selection or a file being run.
@@ -211,6 +218,8 @@ struct Run {
     statements: Vec<Statement>,
     current: usize,
     started: bool,
+    /// Its transaction, when it is not over with the run.
+    manual: Option<Manual>,
 }
 
 #[derive(Deserialize)]
@@ -247,6 +256,16 @@ struct QueryParams {
     sql: String,
     /// By name. Without them, a `:name` goes to the server as it is.
     parameters: Option<HashMap<String, Cell>>,
+    /// Nothing is saved before `endTransaction`. The transaction goes on with the next such query.
+    #[serde(default)]
+    manual_commit: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EndParams {
+    session_id: String,
+    commit: bool,
 }
 
 #[derive(Deserialize)]
@@ -501,6 +520,8 @@ impl Server {
             "sync" => rpc::params(params).and_then(|p| self.sync(p, true)),
             "closeComparison" => rpc::params(params).map(|p| self.close_comparison(&p)),
             "progress" => rpc::params(params).and_then(|p| self.progress(&p)),
+            "transaction" => rpc::params(params).and_then(|p| self.transaction(&p)),
+            "endTransaction" => rpc::params(params).and_then(|p| self.end_transaction(&p)),
             "cancel" => rpc::params(params).map(|p| self.cancel(&p)),
             _ => Err(RpcError::unknown_method(method)),
         };
@@ -546,9 +567,14 @@ impl Server {
             .ok_or_else(|| RpcError::app("unknownProduct", "unknown database type"))?;
         product.check(&params.config)?;
         let driver = driver.clone();
+        let transactions = product.capabilities.transactions && !params.config.read_only;
         let session = driver.connect(product, params.config).await?;
         let (server_version, location) = (session.server_version(), session.location());
-        let id = self.keep(OpenSession { driver, session });
+        let id = self.keep(OpenSession {
+            driver,
+            session,
+            transactions,
+        });
         Ok(json!({ "sessionId": id, "serverVersion": server_version, "location": location }))
     }
 
@@ -568,7 +594,11 @@ impl Server {
             .map(|table| json!({ "name": table.name, "columns": table.columns }));
         let tables: Vec<_> = tables.collect();
         let session = file.session;
-        let id = self.keep(OpenSession { driver, session });
+        let id = self.keep(OpenSession {
+            driver,
+            session,
+            transactions: false,
+        });
         Ok(json!({
             "sessionId": id,
             "product": file.product,
@@ -586,7 +616,9 @@ impl Server {
     }
 
     fn review_import(&self, params: ReviewParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
-        let OpenSession { driver, session } = self.session(&params.session_id)?;
+        let OpenSession {
+            driver, session, ..
+        } = self.session(&params.session_id)?;
         let from = self.driver(&params.source.product)?;
         let source = params.source;
         Ok(async move {
@@ -605,7 +637,9 @@ impl Server {
         self: Arc<Self>,
         params: ImportParams,
     ) -> Result<BoxFuture<'static, Reply>, RpcError> {
-        let OpenSession { driver, session } = self.session(&params.session_id)?;
+        let OpenSession {
+            driver, session, ..
+        } = self.session(&params.session_id)?;
         let query = self.running(&params.query_id)?;
         let from = query.driver.clone();
         Ok(async move {
@@ -726,6 +760,29 @@ impl Server {
         .boxed()
     }
 
+    fn transaction(&self, params: &SessionParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        self.session(&params.session_id)?;
+        let state = match lock(&self.transactions).get(&params.session_id) {
+            None => json!(Transaction::None),
+            Some(Kept::Busy) => json!("busy"),
+            Some(Kept::Idle(_, state)) => json!(state),
+        };
+        Ok(async move { Ok(json!({ "state": state })) }.boxed())
+    }
+
+    fn end_transaction(&self, params: &EndParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let driver = self.session(&params.session_id)?.driver;
+        let taken = Manual::take(&self.transactions, params.session_id.clone(), driver)?;
+        let commit = params.commit;
+        Ok(async move {
+            let (manual, Some(execution)) = taken else {
+                return Err(Error::Unsupported("No transaction is open.".into()).into());
+            };
+            Ok(json!({ "state": manual.end(execution, commit).await? }))
+        }
+        .boxed())
+    }
+
     fn session(&self, id: &str) -> Result<OpenSession, RpcError> {
         lock(&self.sessions)
             .get(id)
@@ -736,6 +793,7 @@ impl Server {
     fn disconnect(&self, params: &SessionParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
         self.session(&params.session_id)?;
         lock(&self.sessions).remove(&params.session_id);
+        lock(&self.transactions).remove(&params.session_id);
         let queries: Vec<_> = lock(&self.queries)
             .extract_if(|_, query| {
                 let session = query.session.as_ref();
@@ -792,7 +850,9 @@ impl Server {
 
     /// The condition that keeps some values of a column.
     fn filter(&self, params: FilterParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
-        let OpenSession { session, driver } = self.session(&params.session_id)?;
+        let OpenSession {
+            session, driver, ..
+        } = self.session(&params.session_id)?;
         Ok(async move {
             let FilterParams {
                 path, column, test, ..
@@ -870,7 +930,9 @@ impl Server {
     /// What a SQL text would run, before anything does. Nothing here protects the data: only the
     /// server does, on a read-only connection.
     fn outline(&self, params: &OutlineParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
-        let OpenSession { session, driver } = self.session(&params.session_id)?;
+        let OpenSession {
+            session, driver, ..
+        } = self.session(&params.session_id)?;
         let dialect = driver.dialect();
         let lines = Lines::new(&params.sql);
         let mut parameters: Vec<String> = vec![];
@@ -923,9 +985,31 @@ impl Server {
             return Err(RpcError::app("emptyQuery", "there is nothing to run"));
         }
         let count = statements.len();
+        let manual = params.manual_commit;
+        if manual && !open.transactions {
+            return Err(Error::Unsupported(
+                "This connection cannot keep a transaction open: turn auto-commit on.".into(),
+            )
+            .into());
+        }
+        let driver = open.driver.clone();
+        let session_id = params.session_id.clone();
         let query = self.register(params.session_id, open, &params.query_id)?;
+        let taken = manual.then(|| Manual::take(&self.transactions, session_id, driver));
+        let taken = taken.transpose().inspect_err(|_| {
+            lock(&self.queries).remove(&params.query_id);
+        })?;
         Ok(async move {
-            let opening = async { query.open(session.open().await?, statements).await };
+            let opening = async {
+                let (manual, kept) = taken.unzip();
+                let execution = match kept.flatten() {
+                    Some(execution) => execution,
+                    None => session.open().await?,
+                };
+                query.open(execution, statements).await?;
+                query.run.lock().await.manual = manual;
+                Ok(())
+            };
             let opened = query.until_cancelled(opening).await;
             self.opened(&params.query_id, opened)?;
             Ok(json!({ "statements": count }))
@@ -1007,6 +1091,7 @@ impl Server {
                 statements: vec![],
                 current: 0,
                 started: false,
+                manual: None,
             }),
         });
         let mut queries = lock(&self.queries);
@@ -1067,6 +1152,7 @@ impl Server {
             if !matches!(exported, Ok(Ok(_))) && !query.token.is_cancelled() {
                 // The server, or the extension, may still be sending rows.
                 query.cancel().await.ok();
+                query.give_up().await;
             }
             Ok(exported.map_err(|_| RpcError::internal())??)
         }
@@ -1110,7 +1196,9 @@ impl Server {
             let Some(query) = query else {
                 return Ok(json!({ "cancelled": false }));
             };
-            query.cancel().await?;
+            let cancelled = query.cancel().await;
+            query.give_up().await;
+            cancelled?;
             Ok(json!({ "cancelled": true }))
         }
         .boxed()
@@ -1227,6 +1315,14 @@ impl Query {
             .unwrap_or(Err(Error::Cancelled))
     }
 
+    /// After `cancel`: the next run must not find the transaction of this one.
+    async fn give_up(&self) {
+        let mut run = self.run.lock().await;
+        if run.manual.take().is_some() {
+            run.execution = None;
+        }
+    }
+
     async fn open(
         &self,
         execution: Box<dyn Execution>,
@@ -1251,6 +1347,7 @@ impl Query {
             "affected": step.batch.affected,
             "statementDone": step.batch.done,
             "done": step.done,
+            "transactionEnded": step.ended,
         });
         Ok((reply, step.done))
     }
@@ -1397,10 +1494,119 @@ struct Step {
     batch: Batch,
     /// The last statement is over.
     done: bool,
+    /// The statement ended the transaction, and does not say so.
+    ended: bool,
 }
 
 impl Run {
     async fn step(&mut self, max_rows: usize) -> Result<Step, Error> {
+        if self.manual.is_none() {
+            return self.advance(max_rows).await;
+        }
+        let statement = self.current;
+        let stepped = match self.prepare().await {
+            Ok(()) => self.advance(max_rows).await,
+            Err(error) => Err(error),
+        };
+        self.settle(statement, stepped).await
+    }
+
+    /// Opens the transaction of the next statement, unless it has one.
+    async fn prepare(&mut self) -> Result<(), Error> {
+        let (Some(manual), Some(execution), Some(statement)) = (
+            &mut self.manual,
+            &mut self.execution,
+            self.statements.get(self.current),
+        ) else {
+            return Err(Error::Cancelled);
+        };
+        if self.started {
+            return Ok(());
+        }
+        let begins = manual.control(&statement.sql) == Some(Control::Begin);
+        let verb = lex::verb(&statement.sql, manual.driver.dialect());
+        if manual.state == Transaction::Failed && ["COMMIT", "END"].contains(&&*verb) {
+            // PostgreSQL would say yes, and roll back.
+            return Err(Error::Unsupported(FAILED.into()));
+        }
+        manual.fresh = manual.state == Transaction::None;
+        match (manual.fresh, begins) {
+            (true, false) => {
+                execution.begin().await?;
+                manual.state = Transaction::Open;
+            }
+            // MySQL would silently commit the one that is open.
+            (false, true) => {
+                return Err(Error::Unsupported(
+                    "A transaction is already open: commit it or roll it back first.".into(),
+                ));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Asks what became of the transaction, and keeps it for the next run when this one is over.
+    async fn settle(
+        &mut self,
+        statement: usize,
+        stepped: Result<Step, Error>,
+    ) -> Result<Step, Error> {
+        if matches!(&stepped, Ok(step) if !step.batch.done) {
+            return stepped;
+        }
+        let (Some(manual), Some(execution)) = (&mut self.manual, &mut self.execution) else {
+            return stepped;
+        };
+        let sql = &self.statements[statement].sql;
+        let was_open = manual.state != Transaction::None;
+        let ends = manual.control(sql) == Some(Control::End);
+        let asked = match &stepped {
+            Err(error @ (Error::Connection(_) | Error::Cancelled)) => Err(error.clone()),
+            _ => execution.transaction().await,
+        };
+        manual.state = *asked.as_ref().unwrap_or(&Transaction::None);
+        let is_over = was_open && manual.state == Transaction::None;
+        let may_be_saved = ends || manual.driver.commits(sql);
+        let settled = match (stepped, asked) {
+            (Ok(mut step), Ok(_)) => {
+                step.ended = is_over && !ends;
+                if !step.done {
+                    return Ok(step);
+                }
+                Ok(step)
+            }
+            (Err(Error::Cancelled), _) | (_, Err(Error::Cancelled)) => Err(Error::Cancelled),
+            (Err(error), Ok(_)) => {
+                // Nothing but this statement was in it: there is nothing to decide.
+                if manual.fresh && manual.state == Transaction::Failed {
+                    manual.state = Transaction::None;
+                    Err(error.and(ROLLED_BACK))
+                } else if !is_over {
+                    Err(error)
+                } else if manual.driver.commits(sql) {
+                    Err(error.and(SAVED_BEFORE))
+                } else {
+                    Err(error.and(ROLLED_BACK))
+                }
+            }
+            (stepped, Err(lost)) => {
+                // The server may have said why, just before.
+                let error = stepped.err().unwrap_or(lost);
+                Err(match (was_open, may_be_saved) {
+                    (false, _) => error,
+                    (true, true) => error.and(LOST_IN_COMMIT),
+                    (true, false) => error.and(LOST),
+                })
+            }
+        };
+        if let (Some(manual), Some(execution)) = (self.manual.take(), self.execution.take()) {
+            manual.give_back(execution);
+        }
+        settled
+    }
+
+    async fn advance(&mut self, max_rows: usize) -> Result<Step, Error> {
         // Another request may have ended the query while this one waited for the lock.
         let (Some(execution), Some(running)) =
             (&mut self.execution, self.statements.get(self.current))
@@ -1440,7 +1646,123 @@ impl Run {
             columns,
             batch,
             done: self.current == self.statements.len(),
+            ended: false,
         })
+    }
+}
+
+const FAILED: &str = "This transaction failed: it can only be rolled back.";
+const ROLLED_BACK: &str = "The transaction was rolled back: nothing of it was saved.";
+const SAVED_BEFORE: &str =
+    "This statement ended the transaction before it failed: what came before it was saved.";
+const LOST: &str = "The connection is lost, and its transaction with it: nothing of it was saved.";
+const LOST_IN_COMMIT: &str = "The connection was lost while the transaction was being saved. \
+    Look at the data to know whether it was.";
+
+type Transactions = Arc<Mutex<HashMap<String, Kept>>>;
+
+/// The connection of an open transaction, between two runs.
+enum Kept {
+    /// A run has it.
+    Busy,
+    Idle(Box<dyn Execution>, Transaction),
+}
+
+/// The transaction of a session, for whoever uses it. Dropped without `give_back`, its connection
+/// goes away too, and the server rolls back.
+struct Manual {
+    transactions: Transactions,
+    session_id: String,
+    driver: Arc<dyn Driver>,
+    state: Transaction,
+    /// Opened for the current statement.
+    fresh: bool,
+}
+
+impl Manual {
+    /// With its connection, when a transaction is open.
+    fn take(
+        transactions: &Transactions,
+        session_id: String,
+        driver: Arc<dyn Driver>,
+    ) -> Result<(Self, Option<Box<dyn Execution>>), Error> {
+        let kept = lock(transactions).insert(session_id.clone(), Kept::Busy);
+        let (execution, state) = match kept {
+            Some(Kept::Busy) => {
+                return Err(Error::Unsupported(
+                    "A query is still running in this transaction: wait for it, or cancel it."
+                        .into(),
+                ));
+            }
+            Some(Kept::Idle(execution, state)) => (Some(execution), state),
+            None => (None, Transaction::None),
+        };
+        let manual = Self {
+            transactions: transactions.clone(),
+            session_id,
+            driver,
+            state,
+            fresh: false,
+        };
+        Ok((manual, execution))
+    }
+
+    fn control(&self, sql: &str) -> Option<Control> {
+        lex::control(sql, self.driver.dialect())
+    }
+
+    /// Without a transaction, the connection has nothing to keep.
+    fn give_back(self, execution: Box<dyn Execution>) {
+        // Not there any more once the session is closed.
+        if self.state != Transaction::None
+            && let Some(kept) = lock(&self.transactions).get_mut(&self.session_id)
+        {
+            *kept = Kept::Idle(execution, self.state);
+        }
+    }
+
+    /// Returns what is left open.
+    async fn end(
+        mut self,
+        mut execution: Box<dyn Execution>,
+        commit: bool,
+    ) -> Result<Transaction, Error> {
+        if !commit {
+            // Without an answer, closing the connection does the same.
+            let ending = execution.end(false);
+            tokio::time::timeout(CANCEL_TIMEOUT, ending).await.ok();
+            return Ok(Transaction::None);
+        }
+        if self.state == Transaction::Failed {
+            self.give_back(execution);
+            return Err(Error::Unsupported(FAILED.into()));
+        }
+        let ended = execution.end(true).await;
+        let error = match ended {
+            Ok(()) => return Ok(Transaction::None),
+            Err(error @ Error::Connection(_)) => return Err(error.and(LOST_IN_COMMIT)),
+            Err(error) => error,
+        };
+        self.state = match execution.transaction().await {
+            Ok(state) => state,
+            Err(lost) => return Err(error.and(&lost.to_string()).and(LOST)),
+        };
+        let note = match self.state {
+            Transaction::None => ROLLED_BACK,
+            Transaction::Open => "Nothing was saved yet: the transaction is still open.",
+            Transaction::Failed => "Nothing was saved: the transaction can only be rolled back.",
+        };
+        self.give_back(execution);
+        Err(error.and(note))
+    }
+}
+
+impl Drop for Manual {
+    fn drop(&mut self) {
+        let mut transactions = lock(&self.transactions);
+        if matches!(transactions.get(&self.session_id), Some(Kept::Busy)) {
+            transactions.remove(&self.session_id);
+        }
     }
 }
 
@@ -1536,6 +1858,10 @@ mod tests {
         cancelled: Arc<AtomicUsize>,
         read: Arc<AtomicUsize>,
         left: usize,
+        /// Of this connection.
+        transaction: Option<Transaction>,
+        /// Connections that had to begin a transaction.
+        begun: Arc<AtomicUsize>,
     }
 
     #[async_trait]
@@ -1561,6 +1887,7 @@ mod tests {
                         search: false,
                         import: false,
                         new_table: None,
+                        transactions: true,
                     },
                 }]
             }
@@ -1681,6 +2008,20 @@ mod tests {
                         line: Some(2),
                     });
                 }
+                _ if statement == "BEGIN" => {
+                    self.begun.fetch_add(1, Ordering::SeqCst);
+                    self.transaction = Some(Transaction::Open);
+                }
+                _ if ["COMMIT", "ROLLBACK", "ddl"].contains(&statement) => self.transaction = None,
+                _ if ["break", "deadlock"].contains(&statement) => {
+                    self.transaction = (statement == "break").then_some(Transaction::Failed);
+                    return Err(Error::Server {
+                        code: None,
+                        message: "no".into(),
+                        line: None,
+                    });
+                }
+                _ if statement == "lose" => return Err(Error::Connection("gone".into())),
                 _ => panic!("as asked by the test"),
             }
             Ok(vec![Column {
@@ -1702,6 +2043,9 @@ mod tests {
             }
             batch.done = self.left == 0;
             Ok(batch)
+        }
+        async fn transaction(&mut self) -> Result<Transaction> {
+            Ok(self.transaction.unwrap_or(Transaction::None))
         }
     }
 
@@ -2189,6 +2533,104 @@ mod tests {
             let rows = client.ok("fetch", fetch(9)).await["rows"].take();
             assert_eq!(rows.as_array().unwrap().len(), expected);
         }
+    }
+
+    impl Client {
+        /// Runs a script with auto-commit off. Returns the last answer.
+        async fn manual(&mut self, sql: &str) -> Value {
+            let query =
+                json!({ "sessionId": "1", "queryId": "q", "sql": sql, "manualCommit": true });
+            self.ok("query", query).await;
+            loop {
+                let reply = self.call("fetch", fetch(9)).await;
+                if reply.get("error").is_some() || reply["result"]["done"] == true {
+                    return reply;
+                }
+            }
+        }
+
+        async fn state(&mut self) -> Value {
+            let session = json!({ "sessionId": "1" });
+            self.ok("transaction", session).await["state"].take()
+        }
+
+        async fn end(&mut self, commit: bool) -> Value {
+            let end = json!({ "sessionId": "1", "commit": commit });
+            self.call("endTransaction", end).await
+        }
+    }
+
+    #[tokio::test]
+    async fn a_transaction_goes_on_from_run_to_run() {
+        let mut client = Client::connected().await;
+        assert_eq!(client.state().await, "none");
+        client.manual("rows 1; rows 1").await;
+        assert_eq!(client.state().await, "open");
+        // Without auto-commit off, a run has a connection of its own.
+        client.query("rows 1").await;
+        client.ok("fetch", fetch(9)).await;
+        client.manual("rows 1").await;
+        assert_eq!(client.fake.begun.load(Ordering::SeqCst), 1);
+        // MySQL would commit what is open.
+        let refused = client.manual("BEGIN").await;
+        let message = refused["error"]["message"].as_str().unwrap();
+        assert!(message.contains("already open"), "{message}");
+        assert_eq!(client.end(true).await["result"]["state"], "none");
+        assert_eq!(client.state().await, "none");
+        assert!(client.end(true).await.get("error").is_some());
+        // Left to the user, with their own words.
+        client.manual("BEGIN; rows 1").await;
+        assert_eq!(client.fake.begun.load(Ordering::SeqCst), 2);
+        let ended = client.manual("rows 1; COMMIT").await;
+        assert_eq!(ended["result"]["transactionEnded"], false);
+        assert_eq!(client.state().await, "none");
+    }
+
+    #[tokio::test]
+    async fn says_what_became_of_a_transaction() {
+        let mut client = Client::connected().await;
+        client.manual("rows 1").await;
+        let ended = client.manual("ddl").await;
+        assert_eq!(ended["result"]["transactionEnded"], true);
+        assert_eq!(client.state().await, "none");
+        for (sql, note) in [("deadlock", ROLLED_BACK), ("lose", LOST)] {
+            client.manual("rows 1").await;
+            let failed = client.manual(sql).await;
+            let message = failed["error"]["message"].as_str().unwrap();
+            assert!(message.ends_with(note), "{message}");
+            assert_eq!(client.state().await, "none");
+        }
+        // Alone in its transaction, a failure leaves nothing to decide.
+        client.manual("break").await;
+        assert_eq!(client.state().await, "none");
+        client.manual("rows 1").await;
+        client.manual("break").await;
+        assert_eq!(client.state().await, "failed");
+        assert!(client.end(true).await.get("error").is_some());
+        let refused = client.manual("COMMIT").await;
+        assert_eq!(refused["error"]["message"], FAILED);
+        assert_eq!(client.state().await, "failed");
+        assert_eq!(client.end(false).await["result"]["state"], "none");
+        assert_eq!(client.state().await, "none");
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_run_ends_its_transaction() {
+        let mut client = Client::connected().await;
+        client.manual("rows 1").await;
+        let query =
+            json!({ "sessionId": "1", "queryId": "q", "sql": "rows 9", "manualCommit": true });
+        client.ok("query", query.clone()).await;
+        client.ok("fetch", fetch(1)).await;
+        assert_eq!(client.state().await, "busy");
+        assert!(client.end(true).await.get("error").is_some());
+        let mut second = query;
+        second["queryId"] = json!("other");
+        assert!(client.call("query", second).await.get("error").is_some());
+        client.ok("cancel", json!({ "queryId": "q" })).await;
+        assert_eq!(client.state().await, "none");
+        client.manual("rows 1").await;
+        assert_eq!(client.fake.begun.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]

@@ -9,9 +9,14 @@ interface Storage {
 const KINDS = ["filters", "formats"] as const;
 type Kind = (typeof KINDS)[number];
 
+/** Whether auto-commit is off. */
+export const manualKey = (connection: string): string => `manualCommit:${connection}`;
+
 /** They go away with the connection. */
-export const keysOf = (connection: string): string[] =>
-  KINDS.map((kind) => `${kind}:${connection}`);
+export const keysOf = (connection: string): string[] => [
+  ...KINDS.map((kind) => `${kind}:${connection}`),
+  manualKey(connection),
+];
 
 export class ByTable<T> {
   readonly #storage: Storage;

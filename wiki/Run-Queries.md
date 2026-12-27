@@ -29,9 +29,42 @@ A run has a server connection of its own:
 
 - a `SET`, a temporary table or a `BEGIN` holds for the statements that follow in the same run, not for the next run;
 - without a transaction, the statements before a failure have already taken effect;
-- on PostgreSQL, a transaction left open when the run ends is rolled back.
+- a transaction left open when the run ends is rolled back. To keep one open from run to run, [turn auto-commit off](#transactions).
 
 One run at a time: starting another asks whether to cancel the first.
+
+## Transactions
+
+By default, each statement is saved as soon as it runs. To decide yourself, click **Auto-commit** in the status bar: it becomes **Manual commit**. The choice is kept for the connection, for all its files.
+
+The next query then opens a transaction, and the status bar shows **Transaction open**, whatever file you look at. The queries that follow run in the same transaction. **Commit** saves everything, **Roll Back** undoes everything.
+
+- A `SELECT` opens a transaction too. What a transaction read or changed can stay locked for the others until it ends: do not leave one open for nothing.
+- Only the SQL files of this connection, and their exports, see what is not saved yet. Table tabs, comparisons and suggestions do not, and the edits of a table tab are still saved when you click **Apply**.
+- Cancelling a query rolls back its whole transaction. Rowdeo asks first when earlier runs are in it.
+- `COMMIT` and `ROLLBACK` in your SQL work. A `BEGIN` while a transaction is open is refused, since MySQL would commit the first one.
+- On MySQL, MariaDB and TiDB, statements like `CREATE`, `ALTER` or `DROP` commit what came before them. Rowdeo tells you when a statement ended the transaction.
+- On PostgreSQL and DuckDB, an error can leave a transaction that only accepts a rollback. The status bar says **Transaction failed**, and **Commit** goes away.
+- What PostgreSQL refuses in a transaction, like `VACUUM` or `CREATE DATABASE`, needs auto-commit on.
+
+What was not committed is never saved:
+
+| What happens | What becomes of the transaction |
+|---|---|
+| You disconnect, edit or delete the connection, or turn auto-commit on | Rowdeo asks: commit or roll back |
+| The window closes, or VS Code stops | Rolled back. The next time this workspace opens, Rowdeo tells you |
+| The connection is lost | Rolled back. Rowdeo sees it at your next query or commit |
+| The connection is lost during the commit | Nobody can tell from here: Rowdeo says so, and you have to look at the data |
+
+| Database | Manual commit |
+|---|---|
+| PostgreSQL, TimescaleDB, MySQL, MariaDB, TiDB, SQL Server, DuckDB | Yes |
+| SQLite, PocketBase | Yes. Once a transaction has written, no other program can write in the file, PocketBase included |
+| CockroachDB, YugabyteDB, Greenplum, SingleStore | Not checked yet, so not offered |
+| libSQL | No: its server forgets a transaction after a few seconds |
+| ClickHouse and the others | No |
+
+A [read-only connection](Security) has nothing to commit, and keeps its protection as it is.
 
 ## Errors
 
@@ -87,4 +120,4 @@ The last three buttons go [to a column by its name](Browse-Tables#go-to-a-column
 
 ## Cancel
 
-**Cancel**, in the results or in the command palette, stops the query on the server too, not only the wait for it.
+**Cancel**, in the results or in the command palette, stops the query on the server too, not only the wait for it. With auto-commit off, it also [rolls back the transaction](#transactions).

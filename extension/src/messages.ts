@@ -19,6 +19,8 @@ export interface Product {
     import: boolean;
     /** What a new table goes into, or null when Rowdeo cannot make one. */
     newTable: "connection" | "database" | "schema" | null;
+    /** A transaction can stay open while the user thinks. */
+    transactions: boolean;
   };
   syntax: Syntax;
 }
@@ -344,6 +346,8 @@ export interface Batch {
   affected: number | null;
   statementDone: boolean;
   done: boolean;
+  /** With auto-commit off: the statement ended the transaction, and does not say so. */
+  transactionEnded: boolean;
 }
 
 /** A statement of what the user runs, as it is before it runs. */

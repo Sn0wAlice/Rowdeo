@@ -65,6 +65,19 @@ impl Error {
         }
         self
     }
+
+    /// The same, with what it means for the user after the words of the server.
+    #[must_use]
+    pub fn and(mut self, note: &str) -> Self {
+        if let Self::Connection(message)
+        | Self::Unsupported(message)
+        | Self::Server { message, .. } = &mut self
+        {
+            message.push('\n');
+            message.push_str(note);
+        }
+        self
+    }
 }
 
 /// The number that comes right after `label` in the message of a server.
@@ -193,6 +206,16 @@ impl Batch {
     }
 }
 
+/// Where the transaction of a connection stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Transaction {
+    None,
+    Open,
+    /// After an error, the server only accepts a rollback.
+    Failed,
+}
+
 /// How the server reads names and texts, for the suggestions of the editor.
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -237,6 +260,10 @@ pub trait Driver: Send + Sync {
         let end = if quote == '[' { ']' } else { quote };
         let name = name.replace(end, &format!("{end}{end}"));
         format!("{quote}{name}{end}")
+    }
+    /// Whether a statement may commit the transaction it runs in, even when it then fails.
+    fn commits(&self, _statement: &str) -> bool {
+        false
     }
     /// What a type of a result holds.
     fn kind(&self, type_name: &str) -> Kind;
@@ -337,6 +364,25 @@ pub trait Execution: Send {
     }
     /// Reads the next rows from the server, and no more than needed to fill a batch.
     async fn next_batch(&mut self, max_rows: usize) -> Result<Batch>;
+    /// What the server says of the transaction, between two statements. This and what follows are
+    /// only for the products that have `Capabilities::transactions`.
+    async fn transaction(&mut self) -> Result<Transaction> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot keep a transaction open on this database".into(),
+        ))
+    }
+    async fn begin(&mut self) -> Result<()> {
+        self.start("BEGIN").await?;
+        while !self.next_batch(1).await?.done {}
+        Ok(())
+    }
+    /// After an error, `transaction` says whether it is still open.
+    async fn end(&mut self, commit: bool) -> Result<()> {
+        let statement = if commit { "COMMIT" } else { "ROLLBACK" };
+        self.start(statement).await?;
+        while !self.next_batch(1).await?.done {}
+        Ok(())
+    }
 }
 
 #[async_trait]
