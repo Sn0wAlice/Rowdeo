@@ -2,6 +2,7 @@
 node_modules/
 /extension/bin/
 /extension/dist/
+/extension/licenses/rust.txt
 *.vsix
 .DS_Store
 !/.vscode/

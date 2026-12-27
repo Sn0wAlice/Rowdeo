@@ -5,9 +5,14 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+default = ["bundled"]
+# Compiles DuckDB. Without it, `build.rs` links one that is already compiled.
+bundled = ["duckdb/bundled", "duckdb/bundled-icu", "duckdb/json", "duckdb/parquet"]
+
 [dependencies]
 # DuckDB itself is in it, with what reads CSV, JSON and Parquet: nothing to install or download.
-duckdb = { version = "1.20001.0", default-features = false, features = ["bundled", "bundled-icu", "json", "parquet", "vtab-arrow"] }
+duckdb = { version = "1.20001.0", default-features = false, features = ["vtab-arrow"] }
 # For what DuckDB only reads with an extension to download. The same version as the arrow of duckdb.
 arrow-avro = { version = "60.3.0", features = ["canonical_extension_types"] }
 arrow-ipc = { version = "60.3.0", features = ["lz4", "zstd"] }
@@ -17,6 +22,9 @@ serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
+
+[build-dependencies]
+cc = "1"
 
 [dev-dependencies]
 rust_xlsxwriter = "0.99"

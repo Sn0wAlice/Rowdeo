@@ -45,4 +45,4 @@ Rowdeo is in beta.
 
 ## Credits
 
-Interface icons: [Codicons](https://github.com/microsoft/vscode-codicons) by Microsoft, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Markdown is read by [marked](https://github.com/markedjs/marked), under the MIT license, which is in the `licenses` folder.
+Interface icons: [Codicons](https://github.com/microsoft/vscode-codicons) by Microsoft, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Markdown is read by [marked](https://github.com/markedjs/marked), under the MIT license, which is in the `licenses` folder with those of DuckDB and of the Rust libraries.

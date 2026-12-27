@@ -1,0 +1,134 @@
+name: Publish
+
+# Manual only. Builds one package per platform and starts each one on its own system. They are
+# published only from main and on the stores that are ticked: a version can never be published twice.
+#
+# No token is stored: each store trusts this repository, this file name and the environment of its
+# job. Renaming any of them breaks publishing until the store is told.
+on:
+  workflow_dispatch:
+    inputs:
+      open-vsx:
+        description: Publish on Open VSX
+        type: boolean
+        default: false
+      vs-marketplace:
+        description: Publish on the VS Code Marketplace
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest Ubuntu there is: the binary needs its glibc (2.35) or a newer one.
+          - { target: linux-x64, os: ubuntu-22.04 }
+          - { target: linux-arm64, os: ubuntu-22.04-arm }
+          - { target: darwin-x64, os: macos-15-intel }
+          # On Intel too: GitHub often has no arm64 Mac left. It cannot be started there.
+          - { target: darwin-arm64, os: macos-15-intel, rust: aarch64-apple-darwin }
+          - { target: win32-x64, os: windows-2022 }
+          - { target: win32-arm64, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: extension
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          # No cache here: what is published is built from the sources, and from the DuckDB that
+          # `scripts/duckdb.ts` checks.
+          package-manager-cache: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - if: matrix.rust
+        env:
+          RUST: ${{ matrix.rust }}
+        run: rustup target add "$RUST" && echo "CARGO_BUILD_TARGET=$RUST" >> "$GITHUB_ENV"
+      - run: npm ci
+      - run: npm run package -- --pre-release
+        env:
+          # Windows runners may not have NASM.
+          AWS_LC_SYS_PREBUILT_NASM: 1
+      # Before the checks: the package is kept even if they fail.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: extension/*.vsix
+          if-no-files-found: error
+      # The binary of the package itself, not the one of the build folder.
+      - env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir "$RUNNER_TEMP/vsix"
+          if [ "$RUNNER_OS" = Windows ]; then
+            # There is no unzip, but the tar of Windows reads zip files. The one of bash does not.
+            "$SYSTEMROOT/System32/tar.exe" -xf rowdeo-"$TARGET"-*.vsix -C "$RUNNER_TEMP/vsix"
+          else
+            unzip -q rowdeo-"$TARGET"-*.vsix -d "$RUNNER_TEMP/vsix"
+          fi
+      - name: Read a file with the packaged sidecar
+        if: ${{ !matrix.rust }}
+        run: node scripts/try.ts "$RUNNER_TEMP/vsix/extension/bin/rowdeo-sidecar"
+      # macOS refuses to start an arm64 binary without a valid signature.
+      - name: Check the sidecar that cannot start here
+        if: matrix.rust
+        run: |
+          binary="$RUNNER_TEMP/vsix/extension/bin/rowdeo-sidecar"
+          test "$(lipo -archs "$binary")" = arm64
+          codesign --verify --strict --verbose "$binary"
+
+  open-vsx:
+    needs: package
+    if: inputs.open-vsx && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: open-vsx
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: packages
+          merge-multiple: true
+      # Without the scripts of its dependencies: this job may publish.
+      - run: npm install --global --ignore-scripts ovsx@1.5.0
+      # Skipping what is already there lets a run that failed halfway be started again.
+      - run: ovsx publish --trusted-publishing --skip-duplicate --packagePath packages/*.vsix
+
+  vs-marketplace:
+    needs: package
+    if: inputs.vs-marketplace && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: vs-marketplace
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: packages
+          merge-multiple: true
+      # Without the scripts of its dependencies: this job may publish.
+      - run: npm install --global --ignore-scripts @vscode/vsce@4.1.1
+      # Skipping what is already there lets a run that failed halfway be started again.
+      - run: vsce publish --oidc --skip-duplicate --packagePath packages/*.vsix
