@@ -38,7 +38,7 @@ jobs:
           - { target: win32-x64, os: windows-2022 }
           - { target: win32-arm64, os: windows-11-arm }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -50,7 +50,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-          # No cache here: what is published is built from the sources alone.
+          # No cache here: what is published is built from the sources, and from the DuckDB that
+          # `scripts/duckdb.ts` checks.
           package-manager-cache: false
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - if: matrix.rust
@@ -62,7 +63,7 @@ jobs:
         env:
           # Windows runners may not have NASM.
           AWS_LC_SYS_PREBUILT_NASM: 1
-      # Before the checks: a package that took half an hour is kept even if they fail.
+      # Before the checks: the package is kept even if they fail.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.target }}
@@ -79,12 +80,9 @@ jobs:
           else
             unzip -q rowdeo-"$TARGET"-*.vsix -d "$RUNNER_TEMP/vsix"
           fi
-      - name: Start the packaged sidecar
+      - name: Read a file with the packaged sidecar
         if: ${{ !matrix.rust }}
-        run: |
-          answer="$(echo '{"jsonrpc":"2.0","id":1,"method":"shutdown"}' | "$RUNNER_TEMP/vsix/extension/bin/rowdeo-sidecar")"
-          echo "$answer"
-          test "$answer" = '{"id":1,"jsonrpc":"2.0","result":null}'
+        run: node scripts/try.ts "$RUNNER_TEMP/vsix/extension/bin/rowdeo-sidecar"
       # macOS refuses to start an arm64 binary without a valid signature.
       - name: Check the sidecar that cannot start here
         if: matrix.rust

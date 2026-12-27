@@ -1894,6 +1894,7 @@ dependencies = [
  "arrow-avro",
  "arrow-ipc",
  "calamine",
+ "cc",
  "duckdb",
  "rowdeo-core",
  "rowdeo-testkit",

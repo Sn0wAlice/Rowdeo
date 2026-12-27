@@ -38,9 +38,13 @@ cd extension && npm run check # needs `cargo build` too
 cd extension && npm run package
 ```
 
-This makes a `.vsix` for the platform you are on. Install it with `code --install-extension <file>`. It holds the licences of the Rust libraries, collected by `scripts/licenses.ts`. The crate of DuckDB leaves out those of the code it contains: they are in `licenses/duckdb.txt`, to update from the DuckDB repository with each new version. Packaging stops if you forget.
+This makes a `.vsix` for the platform you are on. Install it with `code --install-extension <file>`.
 
-The other platforms are built on GitHub: in **Actions**, start **Publish**. It makes a package for Windows, Linux (glibc 2.35 or newer) and macOS, on x64 and arm64, and starts the sidecar of each one on its own system, except the one for macOS on arm64: it is built on an Intel Mac, so start it on yours before you publish. The packages are kept with the run. There is none for Alpine yet.
+DuckDB takes most of the time of a build, so packages link the one that its authors compiled: `scripts/duckdb.ts` downloads it from their release and checks its SHA-256. Everything else, tests included, compiles it from its sources. A new version of the `duckdb` crate needs new sums there. To try a package on your computer, unzip it and run `node scripts/try.ts <folder>/extension/bin/rowdeo-sidecar`.
+
+The package holds the licences of the Rust libraries, collected by `scripts/licenses.ts`. The crate of DuckDB leaves out those of the code it contains: they are in `licenses/duckdb.txt`, to update from the DuckDB repository with each new version. Packaging stops if you forget.
+
+The other platforms are built on GitHub: in **Actions**, start **Publish**. It makes a package for Windows, Linux (glibc 2.35 or newer) and macOS, on x64 and arm64, and reads a file with the sidecar of each one on its own system, except the one for macOS on arm64: it is built on an Intel Mac, so try it on yours before you publish. The packages are kept with the run. There is none for Alpine yet.
 
 They are published as a pre-release, only if you start it from `main` and tick a store: [Open VSX](https://open-vsx.org) or the [VS Code Marketplace](https://marketplace.visualstudio.com/vscode). Change `version` in `extension/package.json` first: a version can never be published twice. No token is stored: each store trusts `publish.yml`, in the `open-vsx` or `vs-marketplace` environment of the repository. This is trusted publishing, for [Open VSX](https://github.com/eclipse-openvsx/openvsx/wiki/Trusted-Publishing) and for the [Marketplace](https://code.visualstudio.com/api/working-with-extensions/publishing-extension).
 

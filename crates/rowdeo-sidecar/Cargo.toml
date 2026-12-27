@@ -5,13 +5,17 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+default = ["bundled"]
+bundled = ["rowdeo-duckdb/bundled"]
+
 [dependencies]
 chrono.workspace = true
 futures-util.workspace = true
 parquet.workspace = true
 rowdeo-clickhouse = { path = "../rowdeo-clickhouse" }
 rowdeo-core.workspace = true
-rowdeo-duckdb = { path = "../rowdeo-duckdb" }
+rowdeo-duckdb = { path = "../rowdeo-duckdb", default-features = false }
 rowdeo-mysql = { path = "../rowdeo-mysql" }
 rowdeo-postgres = { path = "../rowdeo-postgres" }
 rowdeo-sqlite = { path = "../rowdeo-sqlite" }

@@ -71,7 +71,8 @@ for (const { name, version, license, authors, repository, manifest_path } of lib
   }
 }
 
-const duckdb = known(libraries.find((each) => each.name === "libduckdb-sys")).version;
+/** The version of the crate that holds DuckDB. */
+export const duckdb = known(libraries.find((each) => each.name === "libduckdb-sys")).version;
 if (!readFileSync("licenses/duckdb.txt", "utf8").includes(`for libduckdb-sys ${duckdb}\n`)) {
   throw new Error(`licenses/duckdb.txt is not the one of libduckdb-sys ${duckdb}`);
 }
