@@ -19,8 +19,10 @@ fn main() {
         .link_lib_modifier("+whole-archive")
         .compile("rowdeo_duckdb_extensions");
     println!("cargo:rustc-link-search=native={folder}");
+    // Not bundled in the library of this crate, which comes before the file above: some linkers only
+    // look for a name in what comes after.
     for name in ["core_functions", "icu", "json", "parquet"] {
-        println!("cargo:rustc-link-lib=static={name}_extension");
+        println!("cargo:rustc-link-lib=static:-bundle={name}_extension");
     }
     if env::var("CARGO_CFG_WINDOWS").is_ok() {
         for name in ["bcrypt", "rstrtmgr", "ws2_32"] {
