@@ -29,7 +29,8 @@ function known<T>(value: T | null | undefined): T {
   return value;
 }
 
-const platform = known(/^host: (.+)$/m.exec(run("rustc", ["-vV"]))?.[1]);
+const platform =
+  process.env.CARGO_BUILD_TARGET ?? known(/^host: (.+)$/m.exec(run("rustc", ["-vV"]))?.[1]);
 const metadata = JSON.parse(
   run("cargo", ["metadata", "--format-version=1", "--locked", `--filter-platform=${platform}`]),
 ) as Metadata;

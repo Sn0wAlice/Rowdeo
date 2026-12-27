@@ -40,7 +40,7 @@ cd extension && npm run package
 
 This makes a `.vsix` for the platform you are on. Install it with `code --install-extension <file>`. It holds the licences of the Rust libraries, collected by `scripts/licenses.ts`. The crate of DuckDB leaves out those of the code it contains: they are in `licenses/duckdb.txt`, to update from the DuckDB repository with each new version. Packaging stops if you forget.
 
-The other platforms are built on GitHub: in **Actions**, start **Publish to Open VSX**. It makes a package for Windows, Linux (glibc 2.35 or newer) and macOS, on x64 and arm64, and starts the sidecar of each one on its own system. The packages are kept with the run. There is none for Alpine yet.
+The other platforms are built on GitHub: in **Actions**, start **Publish to Open VSX**. It makes a package for Windows, Linux (glibc 2.35 or newer) and macOS, on x64 and arm64, and starts the sidecar of each one on its own system, except the one for macOS on arm64: it is built on an Intel Mac, so start it on yours before you publish. The packages are kept with the run. There is none for Alpine yet.
 
 They are published on [Open VSX](https://open-vsx.org), as a pre-release, only if you start it from `main` and tick **publish**. Change `version` in `extension/package.json` first: a version can never be published twice. No token is stored: Open VSX trusts this workflow, in the `open-vsx` environment of the repository ([trusted publishing](https://github.com/eclipse-openvsx/openvsx/wiki/Trusted-Publishing)).
 

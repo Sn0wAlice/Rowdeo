@@ -26,7 +26,8 @@ jobs:
           - { target: linux-x64, os: ubuntu-22.04 }
           - { target: linux-arm64, os: ubuntu-22.04-arm }
           - { target: darwin-x64, os: macos-15-intel }
-          - { target: darwin-arm64, os: macos-15 }
+          # On Intel too: GitHub often has no arm64 Mac left. It cannot be started there.
+          - { target: darwin-arm64, os: macos-15-intel, rust: aarch64-apple-darwin }
           - { target: win32-x64, os: windows-2022 }
           - { target: win32-arm64, os: windows-11-arm }
     runs-on: ${{ matrix.os }}
@@ -45,20 +46,32 @@ jobs:
           # No cache here: what is published is built from the sources alone.
           package-manager-cache: false
       - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - if: matrix.rust
+        env:
+          RUST: ${{ matrix.rust }}
+        run: rustup target add "$RUST" && echo "CARGO_BUILD_TARGET=$RUST" >> "$GITHUB_ENV"
       - run: npm ci
       - run: npm run package -- --pre-release
         env:
           # Windows runners may not have NASM.
           AWS_LC_SYS_PREBUILT_NASM: 1
       # The binary of the package itself, not the one of the build folder.
-      - name: Start the packaged sidecar
-        env:
+      - env:
           TARGET: ${{ matrix.target }}
+        run: unzip -q rowdeo-"$TARGET"-*.vsix -d "$RUNNER_TEMP/vsix"
+      - name: Start the packaged sidecar
+        if: ${{ !matrix.rust }}
         run: |
-          unzip -q rowdeo-"$TARGET"-*.vsix -d "$RUNNER_TEMP/vsix"
           answer="$(echo '{"jsonrpc":"2.0","id":1,"method":"shutdown"}' | "$RUNNER_TEMP/vsix/extension/bin/rowdeo-sidecar")"
           echo "$answer"
           test "$answer" = '{"id":1,"jsonrpc":"2.0","result":null}'
+      # macOS refuses to start an arm64 binary without a valid signature.
+      - name: Check the sidecar that cannot start here
+        if: matrix.rust
+        run: |
+          binary="$RUNNER_TEMP/vsix/extension/bin/rowdeo-sidecar"
+          test "$(lipo -archs "$binary")" = arm64
+          codesign --verify --strict --verbose "$binary"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.target }}
