@@ -53,6 +53,7 @@ const fn product(id: &'static str, name: &'static str) -> Product {
             import: false,
             listen: false,
             backup: false,
+            restore: false,
             new_table: None,
             transactions: false,
         },

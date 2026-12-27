@@ -61,6 +61,8 @@ pub struct Capabilities {
     pub listen: bool,
     /// `Session::contents` and `Session::backup` work.
     pub backup: bool,
+    /// A backup can be brought back: `Session::archive` and `Session::restore` work, or it is a file.
+    pub restore: bool,
     /// It can also make the table. `None` when it cannot.
     pub new_table: Option<Container>,
     /// A transaction can stay open while the user thinks: `Execution::transaction` works, and the

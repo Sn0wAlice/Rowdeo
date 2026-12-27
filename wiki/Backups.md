@@ -1,11 +1,12 @@
 # Back up and restore
 
-Copy a whole database into a new file, and bring it back later. Before anything runs, Rowdeo shows what the backup holds and what it leaves out.
+Copy a whole database into a new file. Rowdeo also brings it back, except for MySQL and MariaDB. Before anything runs, Rowdeo shows what the backup holds and what it leaves out.
 
 - [SQLite, PocketBase and DuckDB](#sqlite-pocketbase-and-duckdb): nothing to install.
 - [PostgreSQL](#postgresql): with its official tools, which you install yourself.
+- [MySQL and MariaDB](#mysql-and-mariadb): backup only, with their official tools, which you install yourself.
 
-Other databases are not covered, even those that speak the PostgreSQL protocol: use their own tools.
+Other databases are not covered, even those that speak the PostgreSQL or MySQL protocol: use their own tools.
 
 Rowdeo never writes over a file or a database that exists. Backups are not encrypted: keep them as safe as the database.
 
@@ -85,6 +86,56 @@ Rowdeo reads the archives of `pg_dump`, like its own backups. It refuses a `.sql
 The password goes straight to the tool. It is never in its arguments, its environment, a file or a message. A password with a line break cannot be used. The tool ignores your own PostgreSQL settings, such as `PGPASSWORD`, `.pgpass` or a service file.
 
 With an encrypted connection, the tool checks the certificate and the name of the server, and never falls back to an unencrypted one. There is one limit: the tool gets a list of the authorities that your system trusts, and cannot ask the system about each certificate as Rowdeo does. It will not notice a certificate that was revoked.
+
+## MySQL and MariaDB
+
+Rowdeo runs the official tool of each product, on macOS and Linux: `mysqldump` for MySQL, `mariadb-dump` for MariaDB. Not on Windows yet. This was tested on Linux with the tools and servers of MySQL 8.4, 9.7 and 26.10, and of MariaDB 11.4 and 12.3. The tools built for macOS have not been tried yet.
+
+They come with the server or with its client. The tool must be at least as recent as the server: 8 or newer for MySQL, 11 or newer for MariaDB. Rowdeo looks in your `PATH` and in the usual folders. If they are elsewhere, write the full path of their folder in the setting `rowdeo.mysql.toolsFolder` or `rowdeo.mariadb.toolsFolder`. Only your own settings count: a project cannot choose the program that runs.
+
+TiDB, SingleStore, Doris and StarRocks are not covered. Percona Server and the like have not been tried.
+
+### Back up a MySQL or MariaDB database
+
+Right click a database in the tree, below its connection, then **Back Up…**. A read-only connection is enough. The file is an SQL script, not compressed, and only you can read it. Rowdeo reads it again to its last line, and counts what is in it. If that is not what the server announced, there is no backup.
+
+Not in the backup:
+
+- users, roles and their rights;
+- the other databases of the server, its settings, and the state of the replication;
+- the name of the database, and its own character set and sort order;
+- rows of tables that only show those of others, such as `MERGE` and `FEDERATED`;
+- on MariaDB, the past rows of tables that keep their history.
+
+**An account that may not see everything makes a backup with holes.** The server does not tell such an account that a table, a trigger or a function exists, and the tool says nothing either. Rowdeo looks for the rights `SELECT`, `SHOW VIEW`, `TRIGGER`, `EVENT` and `EXECUTE` on the whole database, and warns you if it does not find one. It does not see the rights that come from a role, so it may warn for nothing.
+
+The tool refuses a database that has `'` or `\` in its name, and stops on a view that no longer works.
+
+### While others use the database
+
+- Nothing is locked. Others can read and write, and the backup has the rows as they were when it started.
+- **Tables without transactions**, such as MyISAM, do not work that way: a change made meanwhile may be in the backup, or only half of it. The page says how many there are. Back up when nobody writes to them.
+- Nobody should create, alter, empty or remove a table meanwhile: the backup could fail, or miss rows. Somebody who alters a table may also wait until it is copied.
+
+### Restore it yourself
+
+Rowdeo does not restore these files. They are scripts, and nothing keeps a script inside one database: it can change or remove the others. Use the official client, in a new and empty database:
+
+```bash
+mysql --binary-mode --local-infile=0 --host=localhost --user=root --password new_shop < shop.sql
+```
+
+For MariaDB, the command is `mariadb` with the same options. Create the database first. The two options keep the script from running programs on your computer or reading its files.
+
+> **Only run a file you trust**, with an account that has rights on the new database alone. The script runs with all the rights of the account.
+
+A file that Rowdeo made never removes a table: if one with the same name is there, it stops. After an error, what was already created stays: remove the new database and start again. Views, triggers, functions and events belong to the account that made them. If it does not exist on the server, they may be refused, or not work.
+
+### Its password and encryption
+
+As for PostgreSQL, the password goes straight to the tool, and is never in its arguments, its environment, a file or a message. A password with a line break cannot be used. The tool ignores your own settings, such as `~/.my.cnf`, `/etc/my.cnf`, `MYSQL_PWD` or a login path.
+
+With an encrypted connection, the tool checks the certificate and the name of the server, and never falls back to an unencrypted one. It has the same limit: it will not notice a certificate that was revoked.
 
 ## What stays after a failure
 

@@ -14,7 +14,6 @@ use rowdeo_core::{
     tool::{self, Tool},
     trusted_roots,
 };
-use tempfile::TempDir;
 use tokio_postgres::{
     Client,
     config::{Host, SslMode},
@@ -104,7 +103,12 @@ pub async fn contents(
         holds: holds(client).await?,
         leaves_out: LEFT_OUT.iter().map(ToString::to_string).collect(),
         bytes: bytes.unsigned_abs(),
-        tool: Some(named("pg_dump", &tool)),
+        tool: Some(tool.named("pg_dump")),
+        notes: vec![
+            "The backup is the database as it is at one moment. Others can use it meanwhile."
+                .into(),
+        ],
+        extension: Some("dump"),
         ..Contents::default()
     })
 }
@@ -126,7 +130,7 @@ pub async fn dump(
         .await
         .map_err(error)?;
     let tool = dumper(folder, row.try_get(0).map_err(error)?).await?;
-    let home = home()?;
+    let home = tool::home()?;
     let mut command = tool::command(&tool, home.path());
     command.args(["--format=custom", "--no-subscriptions", "--password"]);
     command.arg(format!(
@@ -168,7 +172,7 @@ pub async fn archive(
 ) -> Result<Contents> {
     connector.writes()?;
     let tool = restorer(folder).await?;
-    let entries = list(&tool, home()?.path(), file, &Copying::default()).await?;
+    let entries = list(&tool, tool::home()?.path(), file, &Copying::default()).await?;
     let row = client.query_one(POWERFUL, &[]).await.map_err(error)?;
     let user: String = row.try_get(0).map_err(error)?;
     let powerful: bool = row.try_get(1).map_err(error)?;
@@ -188,9 +192,10 @@ pub async fn archive(
             "Tablespaces, and subscriptions to other servers".into(),
         ],
         bytes: fs::metadata(file).map_err(unread)?.len(),
-        tool: Some(named("pg_restore", &tool)),
+        tool: Some(tool.named("pg_restore")),
         entries,
         warning: Some(warning),
+        ..Contents::default()
     })
 }
 
@@ -211,7 +216,7 @@ pub async fn restore(
         )));
     }
     let tool = restorer(folder).await?;
-    let home = home()?;
+    let home = tool::home()?;
     let mut command = tool::command(&tool, home.path());
     command.args([
         "--exit-on-error",
@@ -303,14 +308,15 @@ async fn holds(client: &Client) -> Result<Vec<String>> {
 /// The oldest that knows this server: `pg_dump` refuses one that is newer than itself.
 async fn dumper(folder: Option<&Path>, server: i32) -> Result<Tool> {
     let server = server.unsigned_abs();
-    let found = tool::find("pg_dump", folder).await?;
+    let found = tool::find("pg_dump", &["--version"], folder).await?;
     let newest = found.last().map(|tool| tool.version.clone());
     found
         .into_iter()
         .find(|tool| tool.major >= server)
         .ok_or_else(|| match newest {
             Some(newest) => Error::Unsupported(format!(
-                "pg_dump is too old for this server\nThe server is PostgreSQL {server}, and the newest pg_dump found is {newest}. Install the tools of PostgreSQL {server} or newer.{WHERE}"
+                "pg_dump is too old for this server\nThe server is PostgreSQL {server}, and the newest pg_dump found is {newest}. Install the tools of PostgreSQL {server} or newer.{}",
+                tool::elsewhere(SETTING)
             )),
             None => missing("pg_dump", folder),
         })
@@ -318,38 +324,17 @@ async fn dumper(folder: Option<&Path>, server: i32) -> Result<Tool> {
 
 /// The newest one: it reads the files of all those before it.
 async fn restorer(folder: Option<&Path>) -> Result<Tool> {
-    let found = tool::find("pg_restore", folder).await?;
+    let found = tool::find("pg_restore", &["--version"], folder).await?;
     found
         .into_iter()
         .last()
         .ok_or_else(|| missing("pg_restore", folder))
 }
 
-const WHERE: &str =
-    " If they are in an unusual folder, write it in the setting “rowdeo.postgres.toolsFolder”.";
+const SETTING: &str = "rowdeo.postgres.toolsFolder";
 
 fn missing(name: &str, folder: Option<&Path>) -> Error {
-    Error::Unsupported(match folder {
-        Some(folder) => format!(
-            "{name} was not found in {}\nThis folder comes from the setting “rowdeo.postgres.toolsFolder”. Correct it, or empty it to look in the usual places.",
-            folder.display()
-        ),
-        None => format!(
-            "{name} was not found\nRowdeo backs up and restores PostgreSQL with its official tools, which come with PostgreSQL or its client.{WHERE}"
-        ),
-    })
-}
-
-fn named(name: &str, tool: &Tool) -> String {
-    format!("{name} {} ({})", tool.version, tool.path.display())
-}
-
-/// Private, and empty: the tools look there for the settings of the user.
-fn home() -> Result<TempDir> {
-    tempfile::Builder::new()
-        .prefix("rowdeo-")
-        .tempdir()
-        .map_err(unwritten)
+    tool::missing(name, folder, "PostgreSQL", SETTING)
 }
 
 fn unread(error: std::io::Error) -> Error {

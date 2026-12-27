@@ -992,6 +992,18 @@
           "default": "",
           "scope": "machine",
           "markdownDescription": "Full path of the folder that holds `pg_dump` and `pg_restore`, to back up and restore PostgreSQL. Leave it empty to look in the usual places. A project cannot change it."
+        },
+        "rowdeo.mysql.toolsFolder": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Full path of the folder that holds `mysqldump`, to back up MySQL. Leave it empty to look in the usual places. A project cannot change it."
+        },
+        "rowdeo.mariadb.toolsFolder": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Full path of the folder that holds `mariadb-dump`, to back up MariaDB. Leave it empty to look in the usual places. A project cannot change it."
         }
       }
     }

@@ -58,6 +58,8 @@ MongoDB (`rowdeo-mongodb`) has a client of its own. `lex.rs` and `parse.rs` read
 
 PostgreSQL is backed up by its official tools, which the user installed: `rowdeo-core/src/tool.rs` finds and runs them, `rowdeo-postgres/src/backup.rs` says how. A restore fills a new database that the driver makes, and removes after a failure. `testdata/postgres/tools` runs the tools of the test image, and `testdata/postgres/linux.sh` tests all this on Linux with TLS.
 
+MySQL and MariaDB are only backed up (`rowdeo-mysql/src/backup.rs`), each by its own tool: the file is a script, that nothing keeps in one database, so `Capabilities::restore` is false. The tool reads the password as an options file on its standard input. Always give `--ssl-ca`: without it, `mariadb-dump` accepts a server that it does not know. The file is counted again and compared with the server, and the page warns when the account may not see everything. `testdata/mysql` has the same `tools` and `linux.sh`.
+
 `webview/panel.ts` is the panel with the selected rows as a form or as JSON, for both grids; `webview/record.ts` holds its logic, and is tested alone. The sidecar writes the JSON, as for a copy. A field drops its undo history once its text is kept: VS Code also runs the undo of the browser, which would write in another row.
 
 `webview/plot.ts` is the chart of both grids, SVG by hand; `webview/chart.ts` holds its logic, and is tested alone. It draws the selection or the loaded rows, never asks the server, and always says which rows (`covers`). Numbers become floats to be drawn only: texts are the server's, and sums come from `webview/exact.ts`. Four colours at most, in an order that colour-blind people can tell apart in every theme.

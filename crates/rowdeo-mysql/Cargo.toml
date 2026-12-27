@@ -10,6 +10,7 @@ aws-lc-rs = { version = "1", default-features = false }
 rowdeo-core.workspace = true
 rustls.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
 

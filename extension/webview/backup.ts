@@ -22,6 +22,10 @@ document.body.innerHTML = `
       <h2 class="without"></h2>
       <ul class="leaves"></ul>
     </section>
+    <section class="know" hidden>
+      <h2>Good to know</h2>
+      <ul class="notes"></ul>
+    </section>
     <p class="tool muted" hidden></p>
     <div class="warning" hidden></div>
   </div>
@@ -38,7 +42,7 @@ const status = find("[role=status]");
 const run = find<HTMLButtonElement>(".run");
 const PLANS = {
   serverBackup:
-    "Rowdeo has pg_dump write the whole database, as it is at one moment, into a new file. The database itself is only read. If this fails or you cancel it, no file is left.",
+    "Rowdeo has the official tool write the whole database into a new file. The database itself is only read. If this fails or you cancel it, no file is left.",
   serverRestore:
     "Rowdeo creates a new database, and has pg_restore fill it. If this fails or you cancel it, Rowdeo removes the new database.",
   backup:
@@ -135,10 +139,12 @@ window.addEventListener("message", ({ data }: MessageEvent<ToBackup>) => {
     case "review": {
       state = "ready";
       reviewed = true;
-      const { holds, leavesOut, bytes, tool, entries, warning } = data.contents;
+      const { holds, leavesOut, bytes, tool, entries, warning, notes } = data.contents;
       find(".place").textContent = `${place} · ${size(bytes)}`;
       list(".holds", holds.length > 0 ? holds : ["Nothing: it is empty"]);
       list(".leaves", leavesOut);
+      find(".know").hidden = notes.length === 0;
+      list(".notes", notes);
       find("details").hidden = entries.length === 0;
       find("summary").textContent =
         `Everything in the file (${entries.length.toLocaleString("en-US")})`;

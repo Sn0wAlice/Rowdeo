@@ -37,6 +37,10 @@ Without a primary key, SingleStore, Doris and StarRocks return any 100,000 rows,
 
 **StarRocks** only takes values inside the text of the SQL. To stay safe, Rowdeo does not edit its tables. Your own SQL can still write.
 
+## Backups
+
+Right click a MySQL or MariaDB database to [back it up](Backups#mysql-and-mariadb) with `mysqldump` or `mariadb-dump`. Rowdeo does not restore these files: the page says why, and how to do it.
+
 ## SQL files
 
 `DELIMITER` works as in the `mysql` command, so files that create procedures and triggers run as they are. So do `#` comments and the `/*! ... */` of dumps.

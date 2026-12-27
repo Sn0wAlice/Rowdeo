@@ -1,5 +1,6 @@
 //! MySQL driver, for the databases that speak its protocol.
 
+mod backup;
 mod cell;
 mod client;
 mod edit;
@@ -13,7 +14,7 @@ mod search;
 mod split;
 mod value;
 
-use std::{sync::Arc, time::Duration};
+use std::{path::Path, sync::Arc, time::Duration};
 
 use client::{Client, Protocol};
 use rowdeo_core::{
@@ -21,6 +22,7 @@ use rowdeo_core::{
     Editing, Error, Execution, Exploration, ExploreQuery, Filters, Import, ImportPlan, ImportTable,
     Kind, Node, Place, Product, READ_ONLY_REFUSAL, Relation, Result, Search, Session, Shape,
     Syntax, TableQuery, Target, Tls, Way, async_trait,
+    backup::{Contents, Copied, Copying, Place as Where},
     import::hexadecimal,
     lex::{parameter_names, verb},
     tls_config,
@@ -60,7 +62,10 @@ const MYSQL: Product = Product {
         search: true,
         import: true,
         listen: false,
-        backup: false,
+        // There is no way yet to give the password to its tools on Windows.
+        backup: cfg!(unix),
+        // A script can change the other databases of the server, and nothing prevents it.
+        restore: false,
         new_table: Some(Container::Database),
         transactions: true,
     },
@@ -103,6 +108,7 @@ const PRODUCTS: &[Product] = &[
             import: true,
             listen: false,
             backup: false,
+            restore: false,
             new_table: Some(Container::Database),
             transactions: true,
         },
@@ -127,6 +133,7 @@ const PRODUCTS: &[Product] = &[
             import: true,
             listen: false,
             backup: false,
+            restore: false,
             new_table: Some(Container::Database),
             // Not checked on this server yet.
             transactions: false,
@@ -160,6 +167,7 @@ const DORIS: Product = Product {
         import: false,
         listen: false,
         backup: false,
+        restore: false,
         new_table: None,
         transactions: false,
     },
@@ -260,6 +268,13 @@ impl MysqlSession {
             *client = self.connector.connect(None).await?;
         }
         Ok(client)
+    }
+
+    fn database<'a>(&'a self, place: &'a Where) -> Result<&'a str> {
+        let database = place.database.as_ref().or(self.location.first());
+        database
+            .map(String::as_str)
+            .ok_or_else(|| Error::Unsupported("choose a database first".into()))
     }
 
     /// The filter must not add a statement.
@@ -403,6 +418,19 @@ impl Session for MysqlSession {
         let mut client = self.connector.connect(Some(database)).await?;
         let applied = table.apply(&mut client, changes).await;
         applied.map_err(|error| self.connector.explain(error))
+    }
+
+    async fn contents(&self, place: &Where) -> Result<Contents> {
+        let (database, tools) = (self.database(place)?, place.tools.as_deref());
+        let mut client = self.browse().await?;
+        backup::contents(&self.connector, &mut client, self.product, database, tools).await
+    }
+
+    async fn backup(&self, place: &Where, to: &Path, copying: Arc<Copying>) -> Result<Copied> {
+        let (database, tools) = (self.database(place)?, place.tools.as_deref());
+        let client = self.browse().await?;
+        let (connector, product) = (&self.connector, self.product);
+        backup::dump(connector, client, product, database, tools, to, &copying).await
     }
 
     fn column_type(&self, shape: Shape) -> String {

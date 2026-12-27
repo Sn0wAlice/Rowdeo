@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use tempfile::TempDir;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::Command,
@@ -41,11 +42,20 @@ pub struct Tool {
     /// As it says itself: `17.12`.
     pub version: String,
     pub major: u32,
+    /// All that it says of itself: the same name can be that of another product.
+    pub about: String,
+}
+
+impl Tool {
+    /// For the user to know which one runs.
+    pub fn named(&self, name: &str) -> String {
+        format!("{name} {} ({})", self.version, self.path.display())
+    }
 }
 
 /// All the versions of a tool on this machine, oldest first. Only those in `folder` if the user
-/// chose one. An error when there are some, and none works.
-pub async fn find(name: &str, folder: Option<&Path>) -> Result<Vec<Tool>> {
+/// chose one. An error when there are some, and none works. `ask` is how it says its version.
+pub async fn find(name: &str, ask: &[&str], folder: Option<&Path>) -> Result<Vec<Tool>> {
     let mut seen = HashSet::new();
     let mut tools = vec![];
     let mut broken = None;
@@ -57,12 +67,13 @@ pub async fn find(name: &str, folder: Option<&Path>) -> Result<Vec<Tool>> {
         if !real.is_file() || !seen.insert(real) {
             continue;
         }
-        let version = version(&path).await;
-        match version.and_then(|version| Some((major(&version)?, version))) {
-            Some((major, version)) => tools.push(Tool {
+        let about = about(&path, ask).await;
+        match about.and_then(|about| Some((version(&about)?, about))) {
+            Some(((major, version), about)) => tools.push(Tool {
                 path,
                 version,
                 major,
+                about,
             }),
             None => broken = Some(path),
         }
@@ -97,23 +108,55 @@ fn folders(chosen: Option<&Path>) -> Vec<PathBuf> {
         .collect()
 }
 
-async fn version(path: &Path) -> Option<String> {
+async fn about(path: &Path, ask: &[&str]) -> Option<String> {
     let mut command = Command::new(path);
-    command.arg("--version").env_clear().env("LC_ALL", "C");
+    command.args(ask).env_clear().env("LC_ALL", "C");
     command.stdin(Stdio::null()).kill_on_drop(true);
     let output = timeout(VERSION_TIMEOUT, command.output())
         .await
         .ok()?
         .ok()?;
-    let text = String::from_utf8_lossy(&output.stdout).into_owned();
-    let mut words = text.split_whitespace();
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    output.status.success().then_some(text)
+}
+
+fn version(about: &str) -> Option<(u32, String)> {
+    let mut words = about.split_whitespace();
     let version = words.find(|word| word.starts_with(|c: char| c.is_ascii_digit()))?;
-    output.status.success().then(|| version.to_owned())
+    let version = version.trim_end_matches(',');
+    Some((major(version)?, version.to_owned()))
 }
 
 fn major(version: &str) -> Option<u32> {
     let end = version.find(|c: char| !c.is_ascii_digit());
     version[..end.unwrap_or(version.len())].parse().ok()
+}
+
+/// `product` is where the tool comes from, and `setting` where the user can say its folder.
+pub fn missing(name: &str, folder: Option<&Path>, product: &str, setting: &str) -> Error {
+    Error::Unsupported(match folder {
+        Some(folder) => format!(
+            "{name} was not found in {}\nThis folder comes from the setting “{setting}”. Correct it, or empty it to look in the usual places.",
+            folder.display()
+        ),
+        None => format!(
+            "{name} was not found\nRowdeo needs the official tools of {product}, which come with {product} or its client.{}",
+            elsewhere(setting)
+        ),
+    })
+}
+
+/// What to do when a tool is there, and Rowdeo does not see it.
+pub fn elsewhere(setting: &str) -> String {
+    format!(" If they are in an unusual folder, write it in the setting “{setting}”.")
+}
+
+/// Private, and empty: the tools look there for the settings of the user.
+pub fn home() -> Result<TempDir> {
+    tempfile::Builder::new()
+        .prefix("rowdeo-")
+        .tempdir()
+        .map_err(crate::backup::error)
 }
 
 /// A tool that knows nothing of the user's own settings: they could change the server or the
@@ -227,18 +270,23 @@ mod tests {
             "echo 'dump (Some SQL) 17.12 (Debian 9)'",
         );
         script(folder.path(), "broken", "echo 9.1; exit 1");
-        let found = find("dump", Some(folder.path())).await.unwrap();
+        let found = find("dump", &["--version"], Some(folder.path()))
+            .await
+            .unwrap();
         let tool = Tool {
             path,
             version: "17.12".into(),
             major: 17,
+            about: "dump (Some SQL) 17.12 (Debian 9)".into(),
         };
         assert_eq!(found, [tool]);
-        let broken = find("broken", Some(folder.path())).await.unwrap_err();
+        let broken = find("broken", &["--version"], Some(folder.path()))
+            .await
+            .unwrap_err();
         assert!(broken.to_string().starts_with("broken does not work"));
-        let none = find("missing", Some(folder.path())).await;
+        let none = find("missing", &["--version"], Some(folder.path())).await;
         assert!(none.unwrap().is_empty());
-        let none = find("dump", Some(Path::new("."))).await;
+        let none = find("dump", &["--version"], Some(Path::new("."))).await;
         assert!(none.unwrap().is_empty());
         assert_eq!((major("18beta1"), major("x")), (Some(18), None));
     }
@@ -250,6 +298,7 @@ mod tests {
             path: script(folder.path(), "tool", text),
             version: "1".into(),
             major: 1,
+            about: String::new(),
         };
         let home = folder.path().join("home");
         fs::create_dir(&home).unwrap();

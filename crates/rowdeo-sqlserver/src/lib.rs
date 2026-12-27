@@ -65,6 +65,7 @@ const PRODUCTS: &[Product] = &[Product {
         import: false,
         listen: false,
         backup: false,
+        restore: false,
         new_table: None,
         transactions: true,
     },

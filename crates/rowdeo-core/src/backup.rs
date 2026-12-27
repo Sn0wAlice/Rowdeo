@@ -27,8 +27,13 @@ pub struct Contents {
     pub tool: Option<String>,
     /// Each part of the backup to restore, in the words of the tool.
     pub entries: Vec<String>,
-    /// What restoring could do, that the user must accept first.
+    /// What restoring could do, that the user must accept first. For a backup, why it may have
+    /// holes.
     pub warning: Option<String>,
+    /// What happens on the server meanwhile, and what the file is good for.
+    pub notes: Vec<String>,
+    /// How the names of such files end, when a tool writes them.
+    pub extension: Option<&'static str>,
 }
 
 /// What a request on a server needs, and that a file does without.

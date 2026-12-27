@@ -80,7 +80,9 @@ async function askTarget({
   connections,
   extensionUri,
 }: Services): Promise<Connection | { driver: string; id?: undefined } | undefined> {
-  const products = (await connections.products()).filter(({ capabilities }) => capabilities.backup);
+  const products = (await connections.products()).filter(
+    ({ capabilities }) => capabilities.restore,
+  );
   const files = products.filter(({ address }) => address.type === "file");
   const ids = new Set(products.map(({ id }) => id));
   const servers = connections
@@ -138,6 +140,8 @@ function show({ extensionUri, sidecar, connections }: Services, job: Job): void 
   let written: string | undefined;
   /** What the user must accept before restoring. */
   let warning = "";
+  /** Of the new file, with its dot. */
+  let extension = file === undefined ? "" : extname(file);
   const post = (message: ToBackup): void => {
     if (!closed) {
       void panel.webview.postMessage(message);
@@ -160,6 +164,7 @@ function show({ extensionUri, sidecar, connections }: Services, job: Job): void 
         ...(server && { tools: tools(), ...(mode === "backup" ? { database: name } : { file }) }),
       });
       warning = contents.warning ?? "";
+      extension = contents.extension === null ? extension : `.${contents.extension}`;
       post({ type: "review", contents });
     } catch (error) {
       const why =
@@ -172,7 +177,6 @@ function show({ extensionUri, sidecar, connections }: Services, job: Job): void 
 
   /** Where the user wants the new file. */
   const askFile = async (): Promise<string | undefined> => {
-    const extension = file === undefined ? ".dump" : extname(file);
     const stem = file === undefined ? name.replaceAll(/[/\\:]/g, "_") : basename(file, extension);
     // The day where the user is.
     const day = new Date().toLocaleDateString("sv-SE");
