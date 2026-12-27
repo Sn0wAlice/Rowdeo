@@ -4,6 +4,7 @@
 @import "./panel.css";
 @import "./plot.css";
 @import "./pivot.css";
+@import "./transposed.css";
 
 body {
   --surface: var(--vscode-panel-background);

@@ -18,6 +18,7 @@ import { createPanel, ROW_KEYS } from "./panel.ts";
 import { createPivot } from "./pivoter.ts";
 import { createPlot } from "./plot.ts";
 import { Rows } from "./rows.ts";
+import { createToolbar } from "./toolbar.ts";
 import { find, icon, keys, onFocus, showFacts, showMessage } from "./ui.ts";
 import { createViewer, duration, number, plural, type Source } from "./viewer.ts";
 import { Where } from "./where.ts";
@@ -48,6 +49,7 @@ document.body.innerHTML = `
     ${tool("saved-filters", "bookmark", "Saved Filters")}
     <button class="apply quiet">Apply</button>
   </form>
+  ${tool("keep", "pin", "Keep Open: the next table will not take the place of this one")}
   <label class="field">${icon("search")}<input class="search" type="search" aria-label="Search loaded rows" placeholder="Search loaded rows"></label>
 </header>
 <div class="tools" role="toolbar" aria-label="Edit rows" hidden>
@@ -101,6 +103,7 @@ const more = find(".more");
 const stop = find(".stop");
 const errorBox = find(".message");
 const button = (name: string): HTMLButtonElement => find<HTMLButtonElement>(`.${name}`);
+button("keep").hidden = true;
 const dialog = find<HTMLDialogElement>("dialog");
 const viewer = createViewer(find("main"), {
   onSort: (column) => {
@@ -166,6 +169,14 @@ const formatter = createFormatter({
   viewer,
   button: button("format"),
   keyOf: (columns, column) => columns[column]?.name ?? "",
+  ask: (request) => {
+    vscode.postMessage(request);
+  },
+});
+
+const toolbar = createToolbar({
+  source: () => source,
+  viewer,
   ask: (request) => {
     vscode.postMessage(request);
   },
@@ -504,6 +515,7 @@ function showStatus(): void {
   }
   button("copy-as").disabled = !viewer.area();
   formatter.draw();
+  toolbar.draw();
   button("related").hidden = view === "explore" || source.count === 0 || relations.length === 0;
   button("related").disabled = related() === undefined;
   if (view === "explore") {
@@ -758,6 +770,18 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
     case "copyAs":
       copyAs();
       return;
+    case "askColumn":
+      if (view === "rows") {
+        toolbar.goToColumn();
+      }
+      return;
+    case "goToColumn":
+    case "buttons":
+      toolbar.answer(data);
+      return;
+    case "preview":
+      button("keep").hidden = !data.on;
+      return;
     case "json":
       panel.showJson(data);
       return;
@@ -835,6 +859,10 @@ find(".refresh").addEventListener("click", () => {
   } else if (!hasUnsaved()) {
     reload();
   }
+});
+button("keep").addEventListener("click", () => {
+  vscode.postMessage({ type: "keep" });
+  find(".scroller").focus();
 });
 button("show-rows").addEventListener("click", () => {
   show("rows");

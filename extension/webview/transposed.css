@@ -1,0 +1,57 @@
+/* The grid with its rows as columns: the names of the columns stay on the left. */
+.transposed .row > .th {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  display: flex;
+  justify-content: start;
+  background: linear-gradient(var(--tint) 0 0) var(--surface);
+  border-right: 1px solid var(--line);
+  font-family: var(--vscode-font-family);
+}
+.transposed .row > .th.chosen {
+  background:
+    linear-gradient(color-mix(in srgb, var(--vscode-focusBorder) 14%, transparent) 0 0),
+    var(--surface);
+}
+.transposed .th i {
+  display: none;
+}
+.transposed .row:hover .funnel {
+  visibility: visible;
+}
+.transposed .label {
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 0 12px;
+  color: var(--muted);
+  font-family: var(--code);
+  font-size: 12px;
+  line-height: 28px;
+  text-overflow: ellipsis;
+  white-space: pre;
+  cursor: default;
+}
+/* The values of a row are not all numbers: they start on the same side. */
+.transposed .row > .number {
+  text-align: left;
+}
+.transposed .row > .number > .go {
+  inset: 2px 2px 2px auto;
+}
+/* A row that waits to be saved is a column here. */
+.transposed .added,
+.transposed .added.updated {
+  color: var(--vscode-gitDecoration-addedResourceForeground);
+}
+.transposed .deleted {
+  color: var(--vscode-gitDecoration-deletedResourceForeground);
+}
+.transposed .row > .deleted {
+  text-decoration: line-through;
+}
+
+/* Those that the user does not want, whatever the grid says about them. */
+.unwanted {
+  display: none !important;
+}

@@ -22,6 +22,8 @@ The `WHERE` text of a table tab is its only filter. `Session::filters` says what
 
 `webview/display.ts` writes a value in the format of its column, and is tested alone. Only the cells and the panel of one value use it: everything else has the text of the server. `webview/formatter.ts` holds the formats of a grid; those of a table are kept by `src/byTable.ts`, like the saved filters.
 
+The grid is transposed in `webview/viewer.ts` only when it draws and reads the arrow keys: everywhere else a row stays a row. `webview/toolbar.ts` holds the buttons that both grids share, `src/buttons.ts` the names of those that can be hidden. `src/preview.ts` says which table tab the next click replaces, and is tested alone; VS Code has no previews for webviews.
+
 Links between tables come from `Session::relations` (`rowdeo-core/src/relations.rs`): declared keys, then guesses from the names, always shown as guesses. `src/follow.ts` offers them, and the driver writes the filter that the related tab opens with.
 
 `src/search.ts` looks for a text in every table of a node, and is tested alone; `searchView.ts` shows it in a tree of VS Code. `Session::search` only writes the filter of one table (`rowdeo-core/src/search.rs`), which then runs like the one of any table tab. The view always says what was not read.

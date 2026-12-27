@@ -5,7 +5,8 @@ import { copyAs, rowPlaces, rowsJson, setFocus } from "./copy.ts";
 import { chooseFormat } from "./chooseFormat.ts";
 import { exportHeld } from "./export.ts";
 import { errorMessage, showError } from "./form.ts";
-import type { Batch, Connection, FromResults, ToResults } from "./messages.ts";
+import { chooseButtons, chooseColumn, gridButtons, onButtons } from "./gridTools.ts";
+import type { Batch, Connection, FromResults, GridCommand, ToResults } from "./messages.ts";
 import { openLink } from "./openLink.ts";
 import { SidecarError, type Sidecar } from "./sidecar.ts";
 import { webviewHtml, webviewRoot } from "./webview.ts";
@@ -26,8 +27,8 @@ export class ResultsView implements vscode.WebviewViewProvider {
   readonly #extensionUri: vscode.Uri;
   readonly #sidecar: Sidecar;
   readonly #connections: Connections;
-  readonly #askSelection = (): void => {
-    this.#post({ type: "copyAs" });
+  readonly #askGrid = (type: GridCommand): void => {
+    this.#post({ type });
   };
   #view: vscode.WebviewView | undefined;
   #ready = Promise.withResolvers<undefined>();
@@ -49,13 +50,14 @@ export class ResultsView implements vscode.WebviewViewProvider {
     view.webview.options = { enableScripts: true, localResourceRoots: [root] };
     view.webview.onDidReceiveMessage(async (message: FromResults) => {
       if (message.type === "ready") {
+        this.#post(gridButtons());
         this.#ready.resolve(undefined);
       } else if (message.type === "fetch") {
         await this.#fetch();
       } else if (message.type === "newQuery") {
         await vscode.commands.executeCommand("rowdeo.newQuery");
       } else if (message.type === "focus") {
-        setFocus(this.#askSelection, message.focused);
+        setFocus(this.#askGrid, message.focused);
       } else if (message.type === "exportRows") {
         this.#taken?.(message.rows);
       } else if (message.type === "export") {
@@ -78,6 +80,15 @@ export class ResultsView implements vscode.WebviewViewProvider {
         if (formatted) {
           this.#post(formatted);
         }
+      } else if (message.type === "goToColumn") {
+        const answer = await chooseColumn(message, () => {
+          view.show(false);
+        });
+        if (answer) {
+          this.#post(answer);
+        }
+      } else if (message.type === "chooseButtons") {
+        await chooseButtons().catch(showError);
       } else if (message.type === "openLink") {
         await openLink(message.url).catch(showError);
       } else if (message.type === "json") {
@@ -92,10 +103,14 @@ export class ResultsView implements vscode.WebviewViewProvider {
         await this.cancel();
       }
     });
+    const buttons = onButtons((message) => {
+      this.#post(message);
+    });
     view.onDidDispose(() => {
+      buttons.dispose();
       this.#view = undefined;
       this.#taken?.(undefined);
-      setFocus(this.#askSelection, false);
+      setFocus(this.#askGrid, false);
       this.#ready = Promise.withResolvers();
       void this.cancel();
     });

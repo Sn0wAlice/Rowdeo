@@ -8,6 +8,7 @@ import { exportTable } from "./export.ts";
 import type { SavedFilters } from "./filters.ts";
 import { follow } from "./follow.ts";
 import { errorMessage, showError } from "./form.ts";
+import { chooseButtons, chooseColumn, gridButtons, onButtons } from "./gridTools.ts";
 import type {
   Batch,
   Change,
@@ -18,6 +19,7 @@ import type {
   FilterColumn,
   Format,
   FromTable,
+  GridCommand,
   Part,
   Relation,
   TableRequest,
@@ -26,6 +28,7 @@ import type {
   ToTable,
 } from "./messages.ts";
 import { openLink } from "./openLink.ts";
+import { Preview } from "./preview.ts";
 import { chooseFilter } from "./savedFilters.ts";
 import { SidecarError, type Sidecar } from "./sidecar.ts";
 import { webviewHtml, webviewRoot } from "./webview.ts";
@@ -42,6 +45,7 @@ export class TableTabs {
   readonly #formats: ByTable<Record<string, Format>>;
   /** How to show another view in the tabs that are open. */
   readonly #open = new Map<string, (view: TableView, filter: string | null) => void>();
+  readonly #preview = new Preview();
 
   constructor(
     extensionUri: vscode.Uri,
@@ -60,6 +64,8 @@ export class TableTabs {
   /**
    * A `filter` is for rows related to those of another tab, or found by a search. They have a tab of their own, one per
    * table: the user may be working in the other.
+   *
+   * A `preview`, after a click in a tree, gives its place to the next one unless the user keeps it.
    */
   show(
     connection: Connection,
@@ -67,8 +73,14 @@ export class TableTabs {
     icon: string,
     view: TableView = "rows",
     filter: string | null = null,
+    preview = false,
   ): void {
     const key = JSON.stringify([connection.id, path, filter !== null]);
+    if (preview) {
+      this.#preview.click(key, Date.now());
+    } else {
+      this.#preview.keep(key);
+    }
     const again = this.#open.get(key);
     if (again) {
       again(view, filter);
@@ -84,6 +96,20 @@ export class TableTabs {
     );
     panel.iconPath = new vscode.ThemeIcon(icon);
     const post = (message: ToTable): void => void panel.webview.postMessage(message);
+    const showPreview = (): void => {
+      post({ type: "preview", on: this.#preview.is(key) });
+    };
+    // The user may have turned previews off, for files and for the rest.
+    const settings = vscode.workspace.getConfiguration("workbench.editor");
+    if (preview && settings.get<boolean>("enablePreview") !== false) {
+      this.#preview.open(
+        key,
+        () => {
+          panel.dispose();
+        },
+        showPreview,
+      );
+    }
     const open = async (): Promise<void> => {
       const products = await this.#sidecar.products();
       const product = products.find(({ id }) => id === connection.driver);
@@ -91,8 +117,8 @@ export class TableTabs {
       showSaved();
     };
 
-    const askSelection = (): void => {
-      post({ type: "copyAs" });
+    const askGrid = (type: GridCommand): void => {
+      post({ type });
     };
     const showSaved = (): void => {
       const some = this.#filters.list(connection.id, path).length > 0;
@@ -248,6 +274,13 @@ export class TableTabs {
       }
     };
 
+    /** What the user wrote must not go away with the next click. */
+    const keepIfFiltered = (written: string): void => {
+      if (written !== (filter ?? "")) {
+        this.#preview.keep(key);
+      }
+    };
+
     panel.webview.onDidReceiveMessage(async (message: FromTable) => {
       const refused = (error: unknown): void => {
         post({ type: "refused", message: errorMessage(error) });
@@ -258,13 +291,20 @@ export class TableTabs {
           if (filter !== null && panel.active) {
             panel.reveal();
           }
+          post(gridButtons());
+          showPreview();
           post({ type: "formats", formats: this.#formats.get(connection.id, path) ?? {} });
           await open().catch(refused);
           break;
         case "explore":
+          keepIfFiltered(message.filter);
           await explore(message);
           break;
         case "load":
+          keepIfFiltered(message.filter);
+          if (message.sort) {
+            this.#preview.keep(key);
+          }
           await load(message);
           break;
         case "cancel":
@@ -275,7 +315,7 @@ export class TableTabs {
           });
           break;
         case "focus":
-          setFocus(askSelection, message.focused);
+          setFocus(askGrid, message.focused);
           break;
         case "format": {
           const formatted = await chooseFormat(message, () => {
@@ -325,7 +365,23 @@ export class TableTabs {
             showError,
           );
           break;
+        case "goToColumn": {
+          const answer = await chooseColumn(message, () => {
+            panel.reveal();
+          });
+          if (answer) {
+            post(answer);
+          }
+          break;
+        }
+        case "chooseButtons":
+          await chooseButtons().catch(showError);
+          break;
+        case "keep":
+          this.#preview.keep(key);
+          break;
         case "pending":
+          this.#preview.keep(key);
           panel.title = `${message.count > 0 ? "● " : ""}${title}`;
           break;
         case "follow":
@@ -381,8 +437,11 @@ export class TableTabs {
       panel.reveal();
       void open();
     });
+    const buttons = onButtons(post);
     panel.onDidDispose(() => {
-      setFocus(askSelection, false);
+      buttons.dispose();
+      this.#preview.closed(key);
+      setFocus(askGrid, false);
       this.#open.delete(key);
       replaceBy(undefined).catch(() => undefined);
     });

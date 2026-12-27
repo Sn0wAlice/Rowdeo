@@ -1,6 +1,7 @@
 // What the extension and its webviews tell each other.
 
 import type { Token } from "marked";
+import type { ButtonName } from "./buttons.ts";
 
 /** A type of database, as its driver describes it (`Product` in rowdeo-core). */
 export interface Product {
@@ -111,6 +112,27 @@ export interface RowsJson {
   /** Or why there is none. */
   text: string;
 }
+
+/** The user wants to go to one of these. */
+export interface ColumnRequest {
+  type: "goToColumn";
+  columns: Column[];
+  current: number | null;
+}
+
+export interface GoToColumn {
+  type: "goToColumn";
+  column: number;
+}
+
+/** The buttons that the user does not want. */
+export interface GridButtons {
+  type: "buttons";
+  hidden: ButtonName[];
+}
+
+/** What a grid is asked for from the keyboard or from its menu. */
+export type GridCommand = "copyAs" | "askColumn";
 
 /** What a row has to draw on a map, which its driver reads. `id` comes back with the answer. */
 export interface PlacesRequest {
@@ -262,7 +284,9 @@ export type ToResults =
     }
   | { type: "opened" }
   /** From the menu and the shortcut: the answer is a `CopyRequest`. */
-  | { type: "copyAs" }
+  | { type: GridCommand }
+  | GoToColumn
+  | GridButtons
   /** The next rows of an export, please: the answer is `exportRows`. */
   | { type: "exportNext" }
   | { type: "exportEnd" }
@@ -280,6 +304,8 @@ export interface FromWelcome {
 export type FromResults =
   | { type: "ready" }
   | { type: "newQuery" }
+  | ColumnRequest
+  | { type: "chooseButtons" }
   | { type: "fetch" }
   | { type: "cancel" }
   /** Starts an export of the rows on screen, `count` of them. */
@@ -372,7 +398,11 @@ export type ToTable =
   | { type: "error"; id: number; message: string }
   /** `key` is there on a read-only connection too. */
   | { type: "editing"; id: number; readOnly: boolean; editing: Editing; key: string[] }
-  | { type: "copyAs" }
+  | { type: GridCommand }
+  /** Whether the next table takes the place of this one. */
+  | { type: "preview"; on: boolean }
+  | GoToColumn
+  | GridButtons
   | RowsJson
   | RowPlaces
   /** The links of the table at `path`, the one of the tab. */
@@ -398,6 +428,10 @@ export type FromTable =
   | { type: "ready" }
   | ({ type: "explore" } & ExploreRequest)
   | ({ type: "load" } & TableRequest)
+  | ColumnRequest
+  | { type: "chooseButtons" }
+  /** The tab of a preview stays. */
+  | { type: "keep" }
   | { type: "cancel" }
   | { type: "pending"; count: number }
   /** To the rows of another table, from a cell or from the whole row. */

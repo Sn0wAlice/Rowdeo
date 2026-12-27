@@ -2,7 +2,8 @@ import * as vscode from "vscode";
 import { AnswerCache } from "./cache.ts";
 import { Completion } from "./completion.ts";
 import { addressOf, Connections } from "./connections.ts";
-import { askSelection } from "./copy.ts";
+import { chooseButtons } from "./gridTools.ts";
+import { askGrid } from "./copy.ts";
 import { Documents } from "./documents.ts";
 import { exportQuery, exportTable } from "./export.ts";
 import { openConnectionForm, showError } from "./form.ts";
@@ -258,9 +259,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     command("clearDocuments", () => documents.clear()),
     command("cancelQuery", () => results.cancel()),
     command("copyAs", () => {
-      askSelection();
+      askGrid("copyAs");
       return undefined;
     }),
+    command("goToColumn", () => {
+      askGrid("askColumn");
+      return undefined;
+    }),
+    command("chooseButtons", chooseButtons),
     command("copy", async () =>
       vscode.commands.executeCommand("editor.action.clipboardCopyAction"),
     ),
@@ -271,7 +277,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     command(
       "openTable",
       (connection: Connection, path: string[], icon: string, filter: string | null = null) => {
-        tables.show(connection, path, icon, "rows", filter);
+        tables.show(connection, path, icon, "rows", filter, true);
         return undefined;
       },
     ),

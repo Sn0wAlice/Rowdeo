@@ -45,6 +45,8 @@ Scrolling is free, but loaded rows stay in memory. For a large table, a `LIMIT` 
 
 **Format…** shows the selected column [as amounts, percentages, links and more](Display-Formats).
 
+The last three buttons go [to a column by its name](Browse-Tables#go-to-a-column), [turn the grid](Browse-Tables#transpose) and choose [which buttons you see](Browse-Tables#choose-the-buttons).
+
 ## Cancel
 
 **Cancel**, in the results or in the command palette, stops the query on the server too, not only the wait for it.

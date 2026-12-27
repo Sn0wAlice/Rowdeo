@@ -9,6 +9,10 @@ import close from "@vscode/codicons/src/icons/close.svg";
 import copy from "@vscode/codicons/src/icons/copy.svg";
 import undo from "@vscode/codicons/src/icons/discard.svg";
 import error from "@vscode/codicons/src/icons/error.svg";
+import gear from "@vscode/codicons/src/icons/gear.svg";
+import pin from "@vscode/codicons/src/icons/pin.svg";
+import swap from "@vscode/codicons/src/icons/arrow-swap.svg";
+import target from "@vscode/codicons/src/icons/target.svg";
 import exported from "@vscode/codicons/src/icons/export.svg";
 import external from "@vscode/codicons/src/icons/link-external.svg";
 import filter from "@vscode/codicons/src/icons/filter.svg";
@@ -43,18 +47,22 @@ const ICONS = {
   external,
   filter,
   filtered,
+  gear,
   go,
   guess,
   graph,
   ok,
   panel,
+  pin,
   play,
   redo,
   references,
   refresh,
   ruler,
   search,
+  swap,
   table,
+  target,
   trash,
   undo,
   unlock,
