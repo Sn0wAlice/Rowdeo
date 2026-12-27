@@ -36,7 +36,8 @@ export async function downloadDuckdb(target: string): Promise<string> {
   const number = Number(duckdb.split(".")[1]);
   const version = [Math.floor(number / 10000), Math.floor(number / 100) % 100, number % 100];
   const folder = resolve("../target/duckdb-static", `${name}-${sha256.slice(0, 16)}`);
-  if (existsSync(folder)) return folder;
+  // The cache of GitHub keeps the folder, but not its files.
+  if (existsSync(join(folder, "duckdb.h"))) return folder;
 
   const url = `https://github.com/duckdb/duckdb/releases/download/v${version.join(".")}/duckdb-static-libs-${name}.tar.gz`;
   console.log(`Downloading ${url}`);
@@ -46,7 +47,8 @@ export async function downloadDuckdb(target: string): Promise<string> {
   const found = createHash("sha256").update(content).digest("hex");
   if (found !== sha256) throw new Error(`${url} is not the file we know: its SHA-256 is ${found}`);
 
-  // Only what was checked is unpacked, and a folder that exists is complete.
+  // Only what was checked is unpacked, and a folder that has its files has all of them.
+  rmSync(folder, { recursive: true, force: true });
   rmSync(`${folder}.part`, { recursive: true, force: true });
   mkdirSync(`${folder}.part`, { recursive: true });
   writeFileSync(join(`${folder}.part`, "archive.tar.gz"), content);

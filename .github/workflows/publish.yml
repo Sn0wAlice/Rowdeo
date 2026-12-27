@@ -50,14 +50,19 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-          # No cache here: what is published is built from the sources, and from the DuckDB that
-          # `scripts/duckdb.ts` checks.
           package-manager-cache: false
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - if: matrix.rust
         env:
           RUST: ${{ matrix.rust }}
         run: rustup target add "$RUST" && echo "CARGO_BUILD_TARGET=$RUST" >> "$GITHUB_ENV"
+      # The libraries, already compiled, for a trial. What is published is built without it, from the
+      # sources and from the DuckDB that `scripts/duckdb.ts` checks.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: ${{ !inputs.open-vsx && !inputs.vs-marketplace }}
+        with:
+          key: ${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: npm ci
       - run: npm run package -- --pre-release
         env:
