@@ -65,6 +65,7 @@ pub struct Definition {
 struct ServerError {
     number: i32,
     message: String,
+    line: Option<usize>,
 }
 
 /// A part of the answer of the server.
@@ -594,9 +595,20 @@ impl ServerError {
         let length = token.get(6..8).ok_or_else(unexpected)?;
         let length = usize::from(u16::from_le_bytes([length[0], length[1]])) * 2;
         let message = token.get(8..8 + length).ok_or_else(unexpected)?;
+        // Then the names of the server and of the procedure: a line in a procedure is not one of the
+        // statement.
+        let names = token.get(8 + length..).unwrap_or_default();
+        let after_name = |names: &[u8]| Some(1 + usize::from(*names.first()?) * 2);
+        let line = after_name(names).and_then(|at| {
+            let procedure = names.get(at..)?;
+            let line = procedure.get(after_name(procedure)?..)?.get(..4)?;
+            let line = u32::from_le_bytes(line.try_into().ok()?);
+            (procedure[0] == 0 && line > 0).then_some(line as usize)
+        });
         Ok(Self {
             number: i32::from_le_bytes(number.ok_or_else(unexpected)?),
             message: value::utf16(message),
+            line,
         })
     }
 
@@ -604,7 +616,9 @@ impl ServerError {
     fn all(errors: Vec<Self>) -> Option<Error> {
         /// "The cursor was not declared."
         const NO_CURSOR: i32 = 16945;
-        let code = errors.first()?.number;
+        let ServerError {
+            number: code, line, ..
+        } = *errors.first()?;
         let messages: Vec<_> = errors
             .into_iter()
             .filter(|error| error.number != NO_CURSOR || code == NO_CURSOR)
@@ -613,6 +627,7 @@ impl ServerError {
         Some(Error::Server {
             code: Some(code.to_string()),
             message: messages.join("\n"),
+            line,
         })
     }
 }

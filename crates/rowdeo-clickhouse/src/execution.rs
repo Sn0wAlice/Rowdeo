@@ -6,10 +6,14 @@ use std::{
 };
 
 use futures_util::{Stream, StreamExt};
-use nativeclick::{Client, NativeclickError, Type, Value, block::Block};
-use rowdeo_core::{Batch, Canceller, Column, Error, Execution, Result, async_trait};
+use nativeclick::{Client, NativeclickError, QueryOptions, Type, Value, block::Block};
+use rowdeo_core::{
+    Batch, Canceller, Column, Error, Execution, Result, Values, async_trait,
+    lex::{Kind, Token, tokens},
+    value_of,
+};
 
-use crate::{Connection, error, introspect::text_pairs, text};
+use crate::{Connection, DIALECT, error, introspect::text_pairs, text};
 
 type Blocks = Box<dyn Stream<Item = Result<Block, NativeclickError>> + Send + Unpin>;
 
@@ -32,17 +36,10 @@ impl ClickHouseExecution {
             running: None,
         }
     }
-}
 
-#[async_trait]
-impl Execution for ClickHouseExecution {
-    fn canceller(&self) -> Arc<dyn Canceller> {
-        Arc::new(ClickHouseCanceller(self.connection.socket.clone()))
-    }
-
-    async fn start(&mut self, statement: &str) -> Result<Vec<Column>> {
-        let client = &self.connection.client;
-        let described = describe(client, statement).await;
+    /// `client` is the one of the connection, with the values of the statement.
+    async fn launch(&mut self, client: Client, statement: &str) -> Result<Vec<Column>> {
+        let described = describe(&client, statement).await;
         let mut names = HashSet::new();
         if let Some((name, _)) = described.iter().find(|(name, _)| !names.insert(name)) {
             // The client library keeps only one of them, which would silently hide data.
@@ -82,6 +79,50 @@ impl Execution for ClickHouseExecution {
             columns: data,
         });
         Ok(columns)
+    }
+}
+
+/// ClickHouse has its own way to write them, with a type: `{name:UInt64}`. `:name` would not do,
+/// since `a ? b :c` and `json.a.:Int64` mean something else.
+pub fn parameters(statement: &str) -> Vec<String> {
+    let code: Vec<_> = tokens(statement, DIALECT).filter(Token::is_code).collect();
+    let mut names: Vec<String> = vec![];
+    for part in code.windows(4) {
+        let [open, name, colon, type_] = part else {
+            continue;
+        };
+        let is_one = open.text == "{"
+            && name.kind == Kind::Word
+            && colon.text == ":"
+            && type_.kind == Kind::Word;
+        if is_one && !names.iter().any(|known| known == name.text) {
+            names.push(name.text.to_owned());
+        }
+    }
+    names
+}
+
+#[async_trait]
+impl Execution for ClickHouseExecution {
+    fn canceller(&self) -> Arc<dyn Canceller> {
+        Arc::new(ClickHouseCanceller(self.connection.socket.clone()))
+    }
+
+    async fn start(&mut self, statement: &str) -> Result<Vec<Column>> {
+        self.launch(self.connection.client.clone(), statement).await
+    }
+
+    async fn start_with(&mut self, statement: &str, values: &Values) -> Result<Vec<Column>> {
+        let mut options = QueryOptions::new();
+        for name in parameters(statement) {
+            options = match value_of(values, &name)? {
+                Some(text) => options.param_string(name, text),
+                // As in the files with tabs.
+                None => options.param(name, "\\N"),
+            };
+        }
+        let client = self.connection.client.with_options(options);
+        self.launch(client, statement).await
     }
 
     async fn next_batch(&mut self, max_rows: usize) -> Result<Batch> {
@@ -156,5 +197,17 @@ impl Canceller for ClickHouseCanceller {
         // Fails only when the connection is already closed.
         self.0.shutdown(Shutdown::Both).ok();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_its_own_parameters() {
+        let sql =
+            "select {a:UInt8}, { b : Array(String) }, {a:UInt8}, {'x': y}, '{c:String}', 1 ? 2 :d";
+        assert_eq!(parameters(sql), ["a", "b"]);
     }
 }

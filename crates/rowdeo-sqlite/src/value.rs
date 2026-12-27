@@ -1,8 +1,10 @@
 //! SQLite gives a type to each value, not to each column. These are the rules to show a value as
 //! text, and to choose the type of a text the user typed.
 
-use rowdeo_core::{Cell, Error, Result};
+use rowdeo_core::{Cell, Error, Result, Values, lex::bind};
 use rusqlite::types::Value;
+
+use crate::split::DIALECT;
 
 /// What a column does to the values written in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,6 +137,20 @@ pub fn typed(typed: &Cell, affinity: Affinity, before: Option<&Value>) -> Result
     })
 }
 
+/// What a statement takes for its `:name`. A column turns a text into its own type, but nothing does
+/// in `count(*) > :n`: there, no number is above a text. So a number that reads back as it was
+/// typed is one.
+pub fn bound(statement: &str, values: &Values) -> Result<(String, Vec<Value>)> {
+    let (sql, cells) = bind(statement, DIALECT, values, false, |n| format!("?{n}"))?;
+    let values = cells.into_iter().map(|cell| match cell {
+        None => Value::Null,
+        Some(typed) => number(&typed)
+            .filter(|number| text(number).as_deref() == Some(&*typed))
+            .unwrap_or(Value::Text(typed)),
+    });
+    Ok((sql, values.collect()))
+}
+
 /// A column may turn a value into another: `007` into 7, or a long integer into a rounded real.
 pub fn check_stored(written: &Value, stored: &Value) -> Result<()> {
     let same = written == stored
@@ -188,6 +204,19 @@ mod tests {
         ] {
             assert_eq!(number(typed), expected, "{typed}");
         }
+    }
+
+    #[test]
+    fn a_number_is_bound_as_one_only_when_nothing_is_lost() {
+        let typed = ["5", "1.5", "007", "1.50", "x"];
+        let values = typed.map(|text| (format!("p{text}").replace('.', "_"), Some(text.into())));
+        let sql = "select :p5, :p1_5, :p007, :p1_50, :px, :p5";
+        let (sql, values) = bound(sql, &values.into()).unwrap();
+        assert_eq!(sql, "select ?1, ?2, ?3, ?4, ?5, ?1");
+        let text = |text: &str| Value::Text(text.into());
+        let numbers = [Value::Integer(5), Value::Real(1.5)];
+        assert_eq!(values[..2], numbers);
+        assert_eq!(values[2..], [text("007"), text("1.50"), text("x")]);
     }
 
     #[test]

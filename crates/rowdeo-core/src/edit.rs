@@ -50,8 +50,13 @@ impl Error {
         let place = |message| format!("Change {} of {total}: {message}", index + 1);
         match self {
             _ if total == 1 => self,
-            Self::Server { code, message } => Self::Server {
+            Self::Server {
                 code,
+                message,
+                line,
+            } => Self::Server {
+                code,
+                line,
                 message: place(message),
             },
             Self::Unsupported(message) => Self::Unsupported(place(message)),

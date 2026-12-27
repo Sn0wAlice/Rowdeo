@@ -6,12 +6,14 @@ use std::{
     time::Duration,
 };
 
-use rowdeo_core::{Batch, Canceller, Column, Error, Execution, Result, async_trait};
+use rowdeo_core::{
+    Batch, Canceller, Cell, Column, Error, Execution, Result, Values, async_trait, lex::bind,
+};
 
 use tokio::time::sleep;
 
 use crate::{
-    Connector,
+    Connector, DIALECT,
     client::{Client, Done, Reply},
 };
 
@@ -56,6 +58,30 @@ impl MysqlExecution {
         match self.guard.take() {
             Some(name) => unguard(&mut self.client, &name).await,
             None => Ok(()),
+        }
+    }
+
+    async fn launch(&mut self, sql: &str, values: Option<&[Cell]>) -> Result<Vec<Column>> {
+        if self.cancelled.load(Ordering::SeqCst) {
+            return Err(Error::Cancelled);
+        }
+        self.guard().await?;
+        self.starting.store(true, Ordering::SeqCst);
+        let reply = match values {
+            Some(values) => self.client.start_with(sql, values).await,
+            None => self.client.start(sql).await,
+        };
+        self.starting.store(false, Ordering::SeqCst);
+        match reply {
+            Ok(Reply::Rows(columns)) => {
+                self.state = State::Rows;
+                Ok(columns.iter().map(|column| column.column()).collect())
+            }
+            Ok(Reply::Done(done)) => {
+                self.state = State::Done(done);
+                Ok(vec![])
+            }
+            Err(error) => self.end(Err(error)).await,
         }
     }
 
@@ -141,24 +167,12 @@ impl Execution for MysqlExecution {
     }
 
     async fn start(&mut self, statement: &str) -> Result<Vec<Column>> {
-        if self.cancelled.load(Ordering::SeqCst) {
-            return Err(Error::Cancelled);
-        }
-        self.guard().await?;
-        self.starting.store(true, Ordering::SeqCst);
-        let reply = self.client.start(statement).await;
-        self.starting.store(false, Ordering::SeqCst);
-        match reply {
-            Ok(Reply::Rows(columns)) => {
-                self.state = State::Rows;
-                Ok(columns.iter().map(|column| column.column()).collect())
-            }
-            Ok(Reply::Done(done)) => {
-                self.state = State::Done(done);
-                Ok(vec![])
-            }
-            Err(error) => self.end(Err(error)).await,
-        }
+        self.launch(statement, None).await
+    }
+
+    async fn start_with(&mut self, statement: &str, values: &Values) -> Result<Vec<Column>> {
+        let (sql, values) = bind(statement, DIALECT, values, true, |_| "?".into())?;
+        self.launch(&sql, Some(&values)).await
     }
 
     async fn next_batch(&mut self, max_rows: usize) -> Result<Batch> {

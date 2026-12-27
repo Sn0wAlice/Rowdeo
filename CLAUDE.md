@@ -14,6 +14,8 @@ VS Code extension to browse and query databases: PostgreSQL, MySQL, ClickHouse, 
 
 The grid asks for each batch (`query`, then `fetch` until done), so the sidecar never holds a whole result. Values travel as text or null: JSON numbers would lose precision. Each run has its own server connection.
 
+`rowdeo-core/src/lex.rs` cuts SQL into tokens for all that reads it: the splitter, `:name` parameters, the warning about a missing `WHERE`. It helps the user and never protects data. Before a run, `src/launch.ts` asks for the `outline` of the script, then for what it needs: a confirmation, values. Those are bound by `Execution::start_with`, and only kept in memory. `webview/script.ts` lists the statements of a script; `webview/steps.ts` says what became of each, and is tested alone.
+
 Edits in the table tab wait in the webview (`webview/edits.ts`) until the user has reviewed the SQL (`preview`), then `apply` runs the same changes with bound values. The driver finds the key itself, and refuses to write over a row that changed since it was read. ClickHouse silently alters values that do not fit (300 becomes 44 in a UInt8): its driver checks each one on the server first.
 
 The Explore view of the table tab (`webview/explore.ts`) draws what `explore` returns: the driver writes one statement per column, `rowdeo-core/src/explore.rs` says what they return, and they run like any query. `Scope` says which rows were read, and the page always shows it. `webview/stats.ts` turns the answers into words, and is tested alone.

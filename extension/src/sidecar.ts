@@ -9,10 +9,13 @@ const STOP_TIMEOUT_MS = 3000;
 export class SidecarError extends Error {
   /** `cancelled`, `connection`, `server`, `unknownQuery`... */
   readonly kind: string;
+  /** Of the SQL that was sent, from 1, when the server says where the mistake is. */
+  readonly line: number | undefined;
 
-  constructor(kind: string, message: string) {
+  constructor(kind: string, message: string, line?: number) {
     super(message);
     this.kind = kind;
+    this.line = line;
   }
 }
 
@@ -90,7 +93,7 @@ interface Pending {
 interface Reply {
   id: number | null;
   result?: unknown;
-  error?: { message: string; data?: { kind?: string } };
+  error?: { message: string; data?: { kind?: string; line?: number } };
 }
 
 class Process {
@@ -164,7 +167,8 @@ class Process {
       }
       this.#pending.delete(reply.id);
       if (reply.error) {
-        pending.reject(new SidecarError(reply.error.data?.kind ?? "internal", reply.error.message));
+        const { message, data } = reply.error;
+        pending.reject(new SidecarError(data?.kind ?? "internal", message, data?.line));
       } else {
         pending.resolve(reply.result);
       }

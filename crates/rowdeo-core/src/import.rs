@@ -213,8 +213,13 @@ impl Error {
             _ => format!("Rows {first} to {}", first + count - 1),
         };
         match self {
-            Self::Server { code, message } => Self::Server {
+            Self::Server {
                 code,
+                message,
+                line,
+            } => Self::Server {
+                code,
+                line,
                 message: format!("{rows}: {message}"),
             },
             Self::Unsupported(message) => Self::Unsupported(format!("{rows}: {message}")),

@@ -217,8 +217,13 @@ async fn check(client: &mut Client, field: &Field, value: &Cell) -> Result<()> {
     }
     let stored = client.run(&format!("SELECT {sql}"), &values).await;
     let stored = stored.map_err(|error| match error {
-        Error::Server { code, message } => Error::Server {
+        Error::Server {
             code,
+            message,
+            line,
+        } => Error::Server {
+            code,
+            line,
             message: format!("Column \"{}\": {message}", field.name),
         },
         other => other,

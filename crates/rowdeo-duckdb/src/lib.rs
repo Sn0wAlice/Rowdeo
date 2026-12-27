@@ -17,7 +17,7 @@ use rowdeo_core::{
     ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Container, Dialect,
     Driver, Editing, Error, Execution, Exploration, ExploreQuery, Filters, Import, ImportPlan,
     ImportTable, Kind, Node, Place, Product, Relation, Result, Search, Session, Shape, Syntax,
-    TableQuery, Target, async_trait, search::Holds, split_statements,
+    TableQuery, Target, async_trait, lex::parameter_names, search::Holds, split_statements,
 };
 
 use connection::Connection;
@@ -107,6 +107,10 @@ impl Driver for DuckDbDriver {
         split_statements(text, DIALECT)
     }
 
+    fn dialect(&self) -> Dialect {
+        DIALECT
+    }
+
     fn syntax(&self) -> Syntax {
         Syntax {
             // A name matches whatever its case, with or without quotes.
@@ -170,8 +174,11 @@ impl Driver for DuckDbDriver {
 const DIALECT: Dialect = Dialect {
     backslash_escapes: false,
     backtick_quotes: false,
+    bracket_quotes: false,
+    dollar_quotes: true,
     nested_comments: true,
     hash_comments: false,
+    spaced_dashes: false,
 };
 
 /// Holds no connection: an open file keeps other programs from using it.
@@ -219,6 +226,10 @@ impl Session for DuckDbSession {
             [schema, name] => introspect::columns(&connection, schema, name).await,
             _ => Ok(vec![]),
         }
+    }
+
+    fn parameters(&self, statement: &str) -> Vec<String> {
+        parameter_names(statement, DIALECT)
     }
 
     async fn open(&self) -> Result<Box<dyn Execution>> {

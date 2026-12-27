@@ -12,7 +12,7 @@ use std::{
 };
 
 use rowdeo_core::{
-    Batch, Canceller, Column, Error, Execution, READ_ONLY_REFUSAL, Result, async_trait,
+    Batch, Canceller, Column, Error, Execution, READ_ONLY_REFUSAL, Result, Values, async_trait,
 };
 use rusqlite::{
     OpenFlags, Rows,
@@ -135,7 +135,7 @@ pub struct FileConnection {
 }
 
 enum Request {
-    Start(String, oneshot::Sender<Result<Vec<Column>>>),
+    Start(String, Vec<Value>, oneshot::Sender<Result<Vec<Column>>>),
     Next(usize, oneshot::Sender<Result<Batch>>),
     Query(String, Vec<Value>, oneshot::Sender<Result<Vec<Vec<Value>>>>),
 }
@@ -168,8 +168,13 @@ impl Execution for FileConnection {
     }
 
     async fn start(&mut self, statement: &str) -> Result<Vec<Column>> {
-        self.ask(|reply| Request::Start(statement.to_owned(), reply))
+        self.ask(|reply| Request::Start(statement.to_owned(), vec![], reply))
             .await
+    }
+
+    async fn start_with(&mut self, statement: &str, values: &Values) -> Result<Vec<Column>> {
+        let (sql, values) = value::bound(statement, values)?;
+        self.ask(|reply| Request::Start(sql, values, reply)).await
     }
 
     async fn next_batch(&mut self, max_rows: usize) -> Result<Batch> {
@@ -213,7 +218,7 @@ impl Worker {
     fn serve(&self, requests: &mpsc::Receiver<Request>) {
         while let Ok(request) = requests.recv() {
             match request {
-                Request::Start(sql, reply) => self.run(&sql, reply, requests),
+                Request::Start(sql, values, reply) => self.run(&sql, values, reply, requests),
                 Request::Next(_, reply) => {
                     let error = Error::Unsupported("no statement is running".into());
                     reply.send(Err(error)).ok();
@@ -230,6 +235,7 @@ impl Worker {
     fn run(
         &self,
         sql: &str,
+        values: Vec<Value>,
         reply: oneshot::Sender<Result<Vec<Column>>>,
         requests: &mpsc::Receiver<Request>,
     ) {
@@ -255,7 +261,7 @@ impl Worker {
             .collect();
         let writes = columns.is_empty();
         let changes_before = self.connection.total_changes();
-        let mut rows = match statement.query([]) {
+        let mut rows = match statement.query(rusqlite::params_from_iter(values)) {
             Ok(rows) => rows,
             Err(error) => {
                 reply.send(Err(refused(error))).ok();
@@ -340,12 +346,23 @@ pub fn type_name(declared: Option<&str>) -> String {
 }
 
 fn error(error: rusqlite::Error, read_only: bool) -> Error {
+    let mut line = None;
     let (code, mut message) = match error {
         rusqlite::Error::SqliteFailure(failure, message) => {
             let message = message.unwrap_or_else(|| failure.to_string());
             (failure.extended_code.get(), message)
         }
-        rusqlite::Error::SqlInputError { error, msg, .. } => (error.extended_code.get(), msg),
+        rusqlite::Error::SqlInputError {
+            error,
+            msg,
+            sql,
+            offset,
+        } => {
+            // -1 when it is nowhere in particular.
+            let before = usize::try_from(offset).ok().and_then(|end| sql.get(..end));
+            line = before.map(|before| 1 + before.matches('\n').count());
+            (error.extended_code.get(), msg)
+        }
         rusqlite::Error::InvalidParameterCount(..) => {
             return Error::Unsupported(
                 "this statement has parameters: replace them with values".into(),
@@ -372,5 +389,6 @@ fn error(error: rusqlite::Error, read_only: bool) -> Error {
     Error::Server {
         code: Some(code.to_string()),
         message,
+        line,
     }
 }

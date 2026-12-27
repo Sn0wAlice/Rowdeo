@@ -15,7 +15,9 @@ use std::{
 use futures_util::{FutureExt, future::BoxFuture, future::join_all};
 use rowdeo_core::{
     Batch, Canceller, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, ExploreQuery,
-    Session, TableQuery, Target, async_trait, filter, relations,
+    Session, TableQuery, Target, Values, async_trait, filter,
+    lex::{self, Token},
+    relations,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -36,6 +38,8 @@ use crate::{
 /// Changes with every incompatible change of the messages; the extension must have the same.
 const PROTOCOL_VERSION: u32 = 2;
 const MAX_ROWS: usize = 10_000;
+/// Of a statement, in the list of those of a script.
+const OUTLINE_CHARS: usize = 300;
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(10);
 
 type Reply = Result<Value, RpcError>;
@@ -164,9 +168,27 @@ struct Query {
     run: tokio::sync::Mutex<Run>,
 }
 
+struct Statement {
+    sql: String,
+    /// Where it starts in what the user ran, from 1.
+    line: usize,
+    /// For its parameters, when it has some.
+    values: Option<Values>,
+}
+
+impl From<String> for Statement {
+    fn from(sql: String) -> Self {
+        Self {
+            sql,
+            line: 1,
+            values: None,
+        }
+    }
+}
+
 struct Run {
     execution: Option<Box<dyn Execution>>,
-    statements: Vec<String>,
+    statements: Vec<Statement>,
     current: usize,
     started: bool,
 }
@@ -202,6 +224,15 @@ struct IntrospectParams {
 struct QueryParams {
     session_id: String,
     query_id: String,
+    sql: String,
+    /// By name. Without them, a `:name` goes to the server as it is.
+    parameters: Option<HashMap<String, Cell>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OutlineParams {
+    session_id: String,
     sql: String,
 }
 
@@ -371,6 +402,7 @@ impl Server {
             "connect" => rpc::params(params).map(|p| server.connect(p).boxed()),
             "disconnect" => rpc::params(params).and_then(|p| self.disconnect(&p)),
             "introspect" => rpc::params(params).and_then(|p| self.introspect(p)),
+            "outline" => rpc::params(params).and_then(|p| self.outline(&p)),
             "query" => rpc::params(params).and_then(|p| server.query(p)),
             "table" => rpc::params(params).and_then(|p| server.table(p)),
             "explore" => rpc::params(params).and_then(|p| server.explore(p)),
@@ -659,15 +691,58 @@ impl Server {
         .boxed())
     }
 
+    /// What a SQL text would run, before anything does. Nothing here protects the data: only the
+    /// server does, on a read-only connection.
+    fn outline(&self, params: &OutlineParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let OpenSession { session, driver } = self.session(&params.session_id)?;
+        let dialect = driver.dialect();
+        let lines = Lines::new(&params.sql);
+        let mut parameters: Vec<String> = vec![];
+        let mut statements = vec![];
+        for sql in driver.split(&params.sql) {
+            for name in session.parameters(sql) {
+                if !parameters.contains(&name) {
+                    parameters.push(name);
+                }
+            }
+            let start = lex::tokens(sql, dialect).find(Token::is_code);
+            let start = start.map_or(0, |token| token.at);
+            let words = sql[start..].split_whitespace();
+            let text: String = words.collect::<Vec<_>>().join(" ");
+            let verb = lex::verb(sql, dialect);
+            statements.push(json!({
+                "line": lines.of(sql, start),
+                "text": text.chars().take(OUTLINE_CHARS).collect::<String>(),
+                "warning": lex::unfiltered(sql, dialect),
+                "counts": matches!(&*verb, "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "REPLACE"),
+            }));
+        }
+        let outline = json!({ "statements": statements, "parameters": parameters });
+        Ok(async move { Ok(outline) }.boxed())
+    }
+
     fn query(self: Arc<Self>, params: QueryParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
         let open = self.session(&params.session_id)?;
         let session = open.session.clone();
-        let statements: Vec<_> = open
-            .driver
-            .split(&params.sql)
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
+        let lines = Lines::new(&params.sql);
+        let given = params.parameters.as_ref();
+        let statements = open.driver.split(&params.sql).into_iter().map(|sql| {
+            let values = given.and_then(|given| {
+                let names = session.parameters(sql).into_iter();
+                let values = names.filter_map(|name| {
+                    let value = given.get(&name)?.clone();
+                    Some((name, value))
+                });
+                let values: Values = values.collect();
+                (!values.is_empty()).then_some(values)
+            });
+            Statement {
+                sql: sql.to_owned(),
+                line: lines.of(sql, 0),
+                values,
+            }
+        });
+        let statements: Vec<_> = statements.collect();
         if statements.is_empty() {
             return Err(RpcError::app("emptyQuery", "there is nothing to run"));
         }
@@ -689,7 +764,7 @@ impl Server {
         Ok(async move {
             let opening = async {
                 let (execution, statement) = session.open_table(&params.table).await?;
-                query.open(execution, vec![statement]).await
+                query.open(execution, vec![statement.into()]).await
             };
             let opened = query.until_cancelled(opening).await;
             self.opened(&params.query_id, opened)?;
@@ -710,7 +785,10 @@ impl Server {
             let opening = async {
                 let (execution, exploration) = session.explore(&params.table).await?;
                 reply = json!(exploration);
-                query.open(execution, exploration.statements).await
+                let statements = exploration.statements.into_iter();
+                query
+                    .open(execution, statements.map(Statement::from).collect())
+                    .await
             };
             let opened = query.until_cancelled(opening).await;
             self.opened(&params.query_id, opened)?;
@@ -778,7 +856,9 @@ impl Server {
             batches,
         };
         Ok(async move {
-            query.open(Box::new(held), vec![String::new()]).await?;
+            query
+                .open(Box::new(held), vec![String::new().into()])
+                .await?;
             Ok(Value::Null)
         }
         .boxed())
@@ -875,7 +955,7 @@ impl Query {
     async fn open(
         &self,
         execution: Box<dyn Execution>,
-        statements: Vec<String>,
+        statements: Vec<Statement>,
     ) -> Result<(), Error> {
         let mut run = self.run.lock().await;
         run.statements = statements;
@@ -1047,18 +1127,35 @@ struct Step {
 impl Run {
     async fn step(&mut self, max_rows: usize) -> Result<Step, Error> {
         // Another request may have ended the query while this one waited for the lock.
-        let (Some(execution), Some(sql)) = (&mut self.execution, self.statements.get(self.current))
+        let (Some(execution), Some(running)) =
+            (&mut self.execution, self.statements.get(self.current))
         else {
             return Err(Error::Cancelled);
         };
         let statement = self.current;
+        let in_script = |error: Error| match error {
+            Error::Server {
+                code,
+                message,
+                line,
+            } => Error::Server {
+                code,
+                message,
+                line: line.map(|line| running.line + line - 1),
+            },
+            other => other,
+        };
         let columns = if self.started {
             None
         } else {
-            Some(execution.start(sql).await?)
+            let started = match &running.values {
+                Some(values) => execution.start_with(&running.sql, values).await,
+                None => execution.start(&running.sql).await,
+            };
+            Some(started.map_err(in_script)?)
         };
         self.started = true;
-        let batch = execution.next_batch(max_rows).await?;
+        let batch = execution.next_batch(max_rows).await.map_err(in_script)?;
         if batch.done {
             self.current += 1;
             self.started = false;
@@ -1069,6 +1166,25 @@ impl Run {
             batch,
             done: self.current == self.statements.len(),
         })
+    }
+}
+
+/// Finds the lines of the statements of a script, which may have many of both.
+struct Lines<'a> {
+    text: &'a str,
+    ends: Vec<usize>,
+}
+
+impl<'a> Lines<'a> {
+    fn new(text: &'a str) -> Self {
+        let ends = text.match_indices('\n').map(|(at, _)| at).collect();
+        Self { text, ends }
+    }
+
+    /// From 1, of what is `at` bytes into `part`, a slice of the text.
+    fn of(&self, part: &str, at: usize) -> usize {
+        let start = part.as_ptr().addr() - self.text.as_ptr().addr() + at;
+        1 + self.ends.partition_point(|end| *end < start)
     }
 }
 
@@ -1196,6 +1312,9 @@ mod tests {
         fn server_version(&self) -> String {
             "1.0".into()
         }
+        fn parameters(&self, statement: &str) -> Vec<String> {
+            lex::parameter_names(statement, Dialect::default())
+        }
         async fn introspect(&self, path: &[String]) -> Result<Vec<Node>> {
             Ok(vec![Node {
                 kind: NodeKind::Database,
@@ -1277,6 +1396,14 @@ mod tests {
                     return Err(Error::Server {
                         code: Some("42".into()),
                         message: "no".into(),
+                        line: None,
+                    });
+                }
+                _ if statement.trim_end() == "fail\nhere" => {
+                    return Err(Error::Server {
+                        code: None,
+                        message: "no".into(),
+                        line: Some(2),
                     });
                 }
                 _ => panic!("as asked by the test"),
@@ -1285,6 +1412,11 @@ mod tests {
                 name: "n".into(),
                 type_name: "int".into(),
             }])
+        }
+        async fn start_with(&mut self, _: &str, values: &Values) -> Result<Vec<Column>> {
+            let (_, count) = &values[0];
+            self.start(&format!("rows {}", count.as_deref().unwrap_or("0")))
+                .await
         }
         async fn next_batch(&mut self, max_rows: usize) -> Result<Batch> {
             let mut batch = Batch::default();
@@ -1739,6 +1871,49 @@ mod tests {
             json!({ "kind": "server", "code": "42" })
         );
         assert_eq!(client.error_kind("fetch", fetch(1)).await, "unknownQuery");
+    }
+
+    #[tokio::test]
+    async fn an_error_says_its_line_in_the_script() {
+        let mut client = Client::connected().await;
+        client.query("rows 1;\n\nfail\nhere").await;
+        client.ok("fetch", fetch(1)).await;
+        let reply = client.call("fetch", fetch(1)).await;
+        assert_eq!(reply["error"]["data"]["line"], 4);
+    }
+
+    #[tokio::test]
+    async fn outlines_a_script_without_running_it() {
+        let mut client = Client::connected().await;
+        let sql = "-- all\nDELETE\n  FROM t;\nselect :a, ':b';\nupdate t set a = :c where b = :a";
+        let outline = json!({ "sessionId": "1", "sql": sql });
+        assert_eq!(
+            client.ok("outline", outline).await,
+            json!({
+                "parameters": ["a", "c"],
+                "statements": [
+                    { "line": 2, "text": "DELETE FROM t", "warning": "DELETE", "counts": true },
+                    { "line": 4, "text": "select :a, ':b'", "warning": null, "counts": false },
+                    { "line": 5, "text": "update t set a = :c where b = :a", "warning": null,
+                      "counts": true },
+                ],
+            })
+        );
+        assert_eq!(client.fake.read.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn gives_its_values_to_each_statement() {
+        let mut client = Client::connected().await;
+        let query = json!({
+            "sessionId": "1", "queryId": "q", "sql": "rows :n; rows 1; rows :none",
+            "parameters": { "n": "2", "none": null },
+        });
+        client.ok("query", query).await;
+        for expected in [2, 1, 0] {
+            let rows = client.ok("fetch", fetch(9)).await["rows"].take();
+            assert_eq!(rows.as_array().unwrap().len(), expected);
+        }
     }
 
     #[tokio::test]

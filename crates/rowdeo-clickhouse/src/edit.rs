@@ -174,8 +174,13 @@ pub fn has_raw_byte(text: &str) -> bool {
 
 pub fn in_column(error: Error, name: &str) -> Error {
     match error {
-        Error::Server { code, message } => Error::Server {
+        Error::Server {
             code,
+            message,
+            line,
+        } => Error::Server {
+            code,
+            line,
             message: format!("Column \"{name}\": {message}"),
         },
         Error::Unsupported(message) => Error::Unsupported(format!("Column \"{name}\": {message}")),

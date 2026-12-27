@@ -60,10 +60,17 @@ impl From<Error> for RpcError {
         let message = error.to_string();
         match error {
             Error::Connection(_) => Self::app("connection", message),
-            Error::Server { code, .. } => Self {
-                data: Some(json!({ "kind": "server", "code": code })),
-                ..Self::standard(-32000, message)
-            },
+            Error::Server { code, line, .. } => {
+                let mut data = json!({ "kind": "server", "code": code });
+                // Of the SQL that was sent, from 1. Few errors have one.
+                if let Some(line) = line {
+                    data["line"] = json!(line);
+                }
+                Self {
+                    data: Some(data),
+                    ..Self::standard(-32000, message)
+                }
+            }
             Error::Unsupported(_) => Self::app("unsupported", message),
             Error::Cancelled => Self::app("cancelled", message),
         }

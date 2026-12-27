@@ -8,6 +8,7 @@ import { exportQuery, exportTable } from "./export.ts";
 import { openConnectionForm, showError } from "./form.ts";
 import { Imports } from "./import.ts";
 import { driverIcon, writableBadge } from "./icons.ts";
+import type { Source } from "./launch.ts";
 import type { Connection } from "./messages.ts";
 import { ResultsView } from "./results.ts";
 import { ByTable } from "./byTable.ts";
@@ -137,15 +138,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   };
 
   /** The selection of the SQL file, or all of it, and where it runs. */
-  const queryToRun = async (): Promise<[Connection, string, vscode.TextDocument] | undefined> => {
+  const queryToRun = async (): Promise<[Connection, Source] | undefined> => {
     const editor = vscode.window.activeTextEditor;
     if (!editor) {
       return undefined;
     }
     const { document, selection } = editor;
-    const sql = document.getText(selection.isEmpty ? undefined : selection);
+    const part = selection.isEmpty ? undefined : selection;
+    const sql = document.getText(part);
     const connection = connectionOf(document.uri) ?? (await selectConnection(document.uri));
-    return connection && [connection, sql, document];
+    return (
+      connection && [connection, { sql, uri: document.uri, linesBefore: part?.start.line ?? 0 }]
+    );
   };
 
   /** Without a connection, the first run asks for one. */
@@ -218,7 +222,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     connections.onDidChange(showWelcome),
     command("runQuery", async () => {
       const query = await queryToRun();
-      return query && results.run(query[0], query[1]);
+      return query && results.run(...query);
     }),
     command("exportQuery", async () => {
       const query = await queryToRun();

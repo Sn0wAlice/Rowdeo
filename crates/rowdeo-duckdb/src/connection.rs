@@ -19,10 +19,15 @@ use duckdb::{
     params_from_iter,
     types::{TimeUnit, Value, ValueRef},
 };
-use rowdeo_core::{Batch, Canceller, Cell, Column, Error, Execution, Result, async_trait};
+use rowdeo_core::{
+    Batch, Canceller, Cell, Column, Error, Execution, Result, Values, async_trait, lex::bind,
+};
 use tokio::sync::oneshot;
 
-use crate::source::{LOCK, Lease, Source};
+use crate::{
+    DIALECT,
+    source::{LOCK, Lease, Source},
+};
 
 /// Between two attempts at stopping a statement.
 const RETRY: Duration = Duration::from_millis(5);
@@ -62,7 +67,7 @@ pub struct Connection {
 }
 
 enum Request {
-    Start(String, oneshot::Sender<Result<Vec<Column>>>),
+    Start(String, Vec<Cell>, oneshot::Sender<Result<Vec<Column>>>),
     Next(usize, oneshot::Sender<Result<Batch>>),
     Query(String, Vec<Cell>, oneshot::Sender<Result<Vec<Vec<Cell>>>>),
 }
@@ -119,8 +124,13 @@ impl Execution for Connection {
     }
 
     async fn start(&mut self, statement: &str) -> Result<Vec<Column>> {
-        self.ask(|reply| Request::Start(statement.to_owned(), reply))
+        self.ask(|reply| Request::Start(statement.to_owned(), vec![], reply))
             .await
+    }
+
+    async fn start_with(&mut self, statement: &str, values: &Values) -> Result<Vec<Column>> {
+        let (sql, values) = bind(statement, DIALECT, values, false, |n| format!("${n}"))?;
+        self.ask(|reply| Request::Start(sql, values, reply)).await
     }
 
     async fn next_batch(&mut self, max_rows: usize) -> Result<Batch> {
@@ -158,8 +168,8 @@ impl Worker {
                 None => self.source.open(&self.control),
             };
             match (request, opened) {
-                (Request::Start(sql, reply), Ok(opened)) => {
-                    self.run(&opened, &sql, reply, requests);
+                (Request::Start(sql, values, reply), Ok(opened)) => {
+                    self.run(&opened, &sql, &values, reply, requests);
                     if self.keeps_state {
                         lease = Some(opened);
                     }
@@ -181,7 +191,7 @@ impl Worker {
                     let error = Error::Unsupported("no statement is running".into());
                     reply.send(Err(error)).ok();
                 }
-                (Request::Start(_, reply), Err(error)) => drop(reply.send(Err(error))),
+                (Request::Start(_, _, reply), Err(error)) => drop(reply.send(Err(error))),
                 (Request::Query(_, _, reply), Err(error)) => drop(reply.send(Err(error))),
             }
         }
@@ -219,6 +229,7 @@ impl Worker {
         &mut self,
         lease: &Lease,
         sql: &str,
+        values: &[Cell],
         reply: oneshot::Sender<Result<Vec<Column>>>,
         requests: &mpsc::Receiver<Request>,
     ) {
@@ -230,14 +241,14 @@ impl Worker {
                 return;
             }
         };
-        if statement.parameter_count() > 0 {
-            let error = "this statement has parameters: replace them with values";
+        if statement.parameter_count() != values.len() {
+            let error = "Rowdeo only gives values to :name";
             reply.send(Err(Error::Unsupported(error.into()))).ok();
             return;
         }
         // DuckDB writes the values as text itself: only it knows all its types. It can only do so
         // for what returns rows and writes nothing.
-        let texts = match self.running(lease, || as_text(connection, sql)) {
+        let texts = match self.running(lease, || as_text(connection, sql, values)) {
             Ok(texts) => texts,
             Err(error) => {
                 reply.send(Err(self.error(error))).ok();
@@ -245,7 +256,7 @@ impl Worker {
             }
         };
         let Some((mut texts, columns)) = texts else {
-            let ran = self.running(lease, || run_other(connection, &mut statement, sql));
+            let ran = self.running(lease, || run_other(connection, &mut statement, sql, values));
             match ran {
                 Ok((columns, batch)) => {
                     self.keeps_state |= !only_writes(sql);
@@ -257,7 +268,8 @@ impl Worker {
             return;
         };
         drop(statement);
-        let mut batches = match self.running(lease, || texts.stream_arrow([])) {
+        let mut batches = match self.running(lease, || texts.stream_arrow(params_from_iter(values)))
+        {
             Ok(batches) => batches,
             Err(error) => {
                 reply.send(Err(self.error(error))).ok();
@@ -374,6 +386,7 @@ fn is_syntax(sql: &str) -> bool {
 fn as_text<'a>(
     connection: &'a duckdb::Connection,
     sql: &str,
+    values: &[Cell],
 ) -> duckdb::Result<Option<(Statement<'a>, Vec<Column>)>> {
     // `BEGIN` alone would be read as the name of a table.
     let one_word = sql.bytes().all(|byte| byte.is_ascii_alphabetic());
@@ -383,7 +396,7 @@ fn as_text<'a>(
         return Ok(None);
     }
     let mut describe = connection.prepare(&describe)?;
-    let columns = describe.query_map([], |row| {
+    let columns = describe.query_map(params_from_iter(values), |row| {
         let type_name: String = row.get(1)?;
         Ok(Column {
             name: row.get(0)?,
@@ -404,6 +417,7 @@ fn run_other(
     connection: &duckdb::Connection,
     statement: &mut Statement<'_>,
     sql: &str,
+    values: &[Cell],
 ) -> duckdb::Result<(Vec<Column>, Batch)> {
     let mut batch = Batch::default();
     batch.done = true;
@@ -414,7 +428,7 @@ fn run_other(
     );
     if is_syntax(&texts) {
         let mut texts = connection.prepare(&texts)?;
-        let mut rows = texts.query([])?;
+        let mut rows = texts.query(params_from_iter(values))?;
         let names = rows.as_ref().map(|statement| statement.column_names());
         let names = names.unwrap_or_default();
         let width = names.len() / 2;
@@ -437,7 +451,7 @@ fn run_other(
         }
         return Ok(counted(columns, batch));
     }
-    let mut rows = statement.query([])?;
+    let mut rows = statement.query(params_from_iter(values))?;
     let mut columns = vec![];
     if let Some(statement) = rows.as_ref() {
         for index in 0..statement.column_count() {

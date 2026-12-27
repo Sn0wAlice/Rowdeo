@@ -1,4 +1,4 @@
-import type { FromResults, ToResults } from "../src/messages.ts";
+import type { FromResults, Statement, ToResults } from "../src/messages.ts";
 import { createEmpty, type Empty } from "./empty.ts";
 import { copyRequest } from "./copy.ts";
 import { createFormatter } from "./formatter.ts";
@@ -6,6 +6,8 @@ import { createPanel, ROW_KEYS } from "./panel.ts";
 import { createPivot } from "./pivoter.ts";
 import { createPlot } from "./plot.ts";
 import { Rows } from "./rows.ts";
+import { createScript } from "./script.ts";
+import { effect, progress, type RunState } from "./steps.ts";
 import { find, icon, keys, onFocus, showFacts, showMessage } from "./ui.ts";
 import { createViewer, duration, plural } from "./viewer.ts";
 
@@ -83,11 +85,27 @@ const drawn = {
 createPivot(drawn, pivotButton, createPlot(drawn, chartButton));
 const showEmpty = createEmpty(find("main"));
 
+const script = createScript(find("main"), {
+  open: (index) => {
+    choose(index);
+    picker.value = String(index);
+  },
+  goTo,
+});
+
 const RUN_KEYS = keys("⌘⌥Enter", "Ctrl+Alt+Enter");
 
+/** The list of the statements, in place of the rows of one. */
+const SCRIPT = -1;
+
 let statements: Rows[] = [];
+/** The same, as they were written. Empty until the user has answered every question. */
+let outline: Statement[] = [];
+/** How long each one took, for those that are over. */
+let times: number[] = [];
+let endedAt = 0;
 let shown = 0;
-let state: "idle" | "running" | "paused" | "done" | "failed" | "cancelled" = "idle";
+let state: RunState = "idle";
 let connection = "";
 let maxRows = 0;
 /** Rows loaded, all statements together, and how many before asking to continue. */
@@ -101,7 +119,7 @@ let elapsed = 0;
 /** What stands in for the rows of the statement on screen, when it has none. */
 function empty(): Empty | undefined {
   const rows = statements[shown];
-  if (rows?.count) {
+  if (rows?.count || shown === SCRIPT) {
     return undefined;
   }
   // A later statement has started, or all are over.
@@ -109,10 +127,10 @@ function empty(): Empty | undefined {
     if (rows.columns.length > 0) {
       return { scene: "tumbleweed", title: "No rows", text: "The query ran, and found nothing." };
     }
-    // PostgreSQL also counts 0 rows for a SET or a CREATE.
-    return rows.affected
-      ? { scene: "caught", title: `${plural(rows.affected, "row")} affected` }
-      : { scene: "caught", title: "Done", text: "The statement ran, and has no rows to show." };
+    const title = effect(outline[shown], rows);
+    return title === "Done"
+      ? { scene: "caught", title, text: "The statement ran, and has no rows to show." }
+      : { scene: "caught", title };
   }
   switch (state) {
     case "idle":
@@ -130,7 +148,9 @@ function empty(): Empty | undefined {
         ],
       };
     case "running":
-      return { scene: "twirl", title: "Rounding up your rows…" };
+      return outline.length > 0
+        ? { scene: "twirl", title: "Rounding up your rows…" }
+        : { scene: "twirl", title: "Getting ready…" };
     case "failed":
       return {
         scene: "broken",
@@ -152,7 +172,11 @@ function showStatus(): void {
   find("header").hidden = state === "idle";
   showEmpty(empty());
   const rows = statements[shown];
-  const time = duration(elapsed);
+  // In a script, a statement that is over has its own time, whatever became of the others.
+  const own = outline.length > 1 ? times[shown] : undefined;
+  const over = state === "done" || own !== undefined;
+  // Before that, it is the user who takes their time.
+  const time = outline.length > 0 ? duration(own ?? elapsed) : "";
   copy.hidden = rowButton.hidden = chartButton.hidden = pivotButton.hidden = !rows?.count;
   formatButton.hidden = !rows?.count;
   formatter.draw();
@@ -161,26 +185,33 @@ function showStatus(): void {
   exportButton.disabled = exporting !== undefined;
   const selection = viewer.describe();
   document.body.classList.toggle("working", state === "running");
-  if (state === "done" && rows?.count) {
+  if (over && rows?.count) {
     const roped = `${plural(rows.count, "row")} roped in ${time}`;
     showFacts(status, ...facts(roped, connection, selection));
+    return;
+  }
+  if (shown === SCRIPT) {
+    showFacts(
+      status,
+      ...facts(...progress(outline, statements, times.length, state), time, connection),
+    );
     return;
   }
   const parts: string[] = [];
   if (rows?.columns.length) {
     parts.push(plural(rows.count, "row"));
-  } else if (rows && rows.affected !== null) {
-    parts.push(`${plural(rows.affected, "row")} affected`);
+  } else if (rows) {
+    parts.push(effect(outline[shown], rows));
   }
   const now = {
     idle: "",
-    running: "Running…",
+    running: outline.length > 0 ? "Running…" : "Getting ready…",
     paused: "Paused: there may be more rows",
     done: "",
     failed: "Failed",
     cancelled: "Cancelled",
   }[state];
-  showFacts(status, ...facts(now, ...parts, time, connection, selection));
+  showFacts(status, ...facts(over ? "" : now, ...parts, time, connection, selection));
 }
 
 /** Without those that have nothing to say. */
@@ -207,6 +238,39 @@ function setState(next: typeof state): void {
   stop.hidden = state !== "running" && state !== "paused";
   stop.textContent = state === "paused" ? "Stop" : "Cancel";
   showStatus();
+  showScript();
+}
+
+function showScript(): void {
+  const list = { statements: outline, given: statements, times, state };
+  script.show(shown === SCRIPT ? list : undefined);
+}
+
+function choose(index: number): void {
+  shown = index;
+  viewer.show(statements[shown]);
+  formatter.show();
+  showStatus();
+  showScript();
+}
+
+function goTo(line: number): void {
+  vscode.postMessage({ type: "goTo", line });
+}
+
+/** The error, and a way to the mistake: where the server saw it, or where the statement starts. */
+function showError(message: string, line: number | null): void {
+  showMessage(errorBox, "error", message);
+  const at = line ?? outline[times.length]?.line;
+  if (at !== undefined) {
+    const go = document.createElement("button");
+    go.className = "quiet";
+    go.textContent = `Go to Line ${String(at)}`;
+    go.addEventListener("click", () => {
+      goTo(at);
+    });
+    errorBox.append(go);
+  }
 }
 
 function next(): void {
@@ -221,6 +285,9 @@ window.addEventListener("message", ({ data }: MessageEvent<ToResults>) => {
   switch (data.type) {
     case "start":
       statements = [];
+      outline = [];
+      times = [];
+      endedAt = 0;
       shown = loaded = 0;
       connection = data.connection;
       limit = maxRows = data.maxRows;
@@ -253,14 +320,27 @@ window.addEventListener("message", ({ data }: MessageEvent<ToResults>) => {
     case "places":
       panel.showPlaces(data);
       break;
+    case "script":
+      // The questions are over: from here, it is the server that takes its time.
+      startedAt = performance.now();
+      outline = data.statements;
+      if (outline.length > 1) {
+        shown = SCRIPT;
+        picker.add(new Option("Script", String(SCRIPT)));
+      }
+      setState("running");
+      break;
     case "opened":
       next();
       break;
     case "batch": {
       if (data.columns) {
         statements[data.statement] = new Rows(data.columns);
-        picker.add(new Option(`Statement ${String(data.statement + 1)}`));
-        pickerBox.hidden = statements.length < 2;
+        if (outline.length > 1 && data.columns.length > 0) {
+          const name = `Statement ${String(data.statement + 1)}`;
+          picker.add(new Option(name, String(data.statement)));
+          pickerBox.hidden = false;
+        }
       }
       const rows = statements[data.statement];
       if (rows) {
@@ -268,11 +348,16 @@ window.addEventListener("message", ({ data }: MessageEvent<ToResults>) => {
         rows.affected = data.affected;
       }
       loaded += data.count;
-      if (data.columns) {
-        picker.selectedIndex = shown = data.statement;
-        viewer.show(statements[shown]);
+      if (data.columns && outline.length < 2) {
+        viewer.show(rows);
         formatter.show();
       }
+      if (data.statementDone) {
+        measure();
+        times.push(elapsed - endedAt);
+        endedAt = elapsed;
+      }
+      script.draw();
       viewer.draw();
       panel.draw();
       if (data.done) {
@@ -283,7 +368,7 @@ window.addEventListener("message", ({ data }: MessageEvent<ToResults>) => {
       break;
     }
     case "error":
-      showMessage(errorBox, "error", data.message);
+      showError(data.message, data.line);
       setState("failed");
       break;
     case "cancelled":
@@ -310,10 +395,7 @@ stop.addEventListener("click", () => {
   vscode.postMessage({ type: "cancel" });
 });
 picker.addEventListener("change", () => {
-  shown = picker.selectedIndex;
-  viewer.show(statements[shown]);
-  formatter.show();
-  showStatus();
+  choose(Number(picker.value));
 });
 setInterval(() => {
   if (state === "running") {

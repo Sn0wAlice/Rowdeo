@@ -7,7 +7,7 @@ use rowdeo_core::{
     READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls, explore::Scope,
 };
 use rowdeo_postgres::PostgresDriver;
-use rowdeo_testkit::{check_filters, part, read_exploration};
+use rowdeo_testkit::{check_filters, part, read_exploration, run_with};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -229,6 +229,150 @@ async fn writes_when_asked_to() {
     assert_eq!(affected, Some(5));
     // Refused inside a transaction block, so statements run on their own.
     run(&mut execution, "VACUUM w").await.unwrap();
+}
+
+#[tokio::test]
+async fn values_are_never_part_of_the_sql() {
+    let session = connect(false).await;
+    let sql = "SELECT :a::int, ':b', x.c FROM (SELECT 1 AS \":c\", 2 AS c) x -- :d";
+    assert_eq!(session.parameters(sql), ["a"]);
+    let mut execution = session.open().await.unwrap();
+    for sql in [
+        "CREATE TEMP TABLE w (id int, name text, at timestamptz, big numeric, bits bytea)",
+        "SET TIME ZONE 'UTC'",
+    ] {
+        run(&mut execution, sql).await.unwrap();
+    }
+    let evil = "'); DROP TABLE w; --";
+    let row = [
+        ("id", Some("1")),
+        ("name", Some(evil)),
+        ("at", Some("2024-02-29 12:00:00.123456+02")),
+        ("big", Some("12345678901234567890.123456789")),
+        ("bits", Some("\\x00ff")),
+        // One value has one type for PostgreSQL, wherever it goes.
+        ("no_name", None),
+        ("no_date", None),
+        ("no_number", None),
+        ("no_bits", None),
+    ];
+    let insert = "INSERT INTO w VALUES (:id, :name, :at, :big, :bits), (2, :no_name, :no_date, :no_number, :no_bits)";
+    let (columns, rows) = run_with(&mut execution, insert, &row).await.unwrap();
+    assert!(columns.is_empty() && rows.is_empty());
+    // As the server prints them, whether a cursor reads them or not.
+    let printed = [
+        Some("1"),
+        Some(evil),
+        Some("2024-02-29 10:00:00.123456+00"),
+        Some("12345678901234567890.123456789"),
+        Some("\\x00ff"),
+    ];
+    for sql in [
+        "SELECT * FROM w WHERE name = :name",
+        "UPDATE w SET id = id WHERE name = :name RETURNING *",
+        "WITH one AS (SELECT :name AS n) UPDATE w SET id = id FROM one WHERE name = n RETURNING w.*",
+    ] {
+        let (columns, rows) = run_with(&mut execution, sql, &row).await.unwrap();
+        assert_eq!((columns.len(), &*columns[2].type_name), (5, "timestamptz"));
+        assert_eq!(rows, [printed.map(|cell| cell.map(str::to_owned))], "{sql}");
+    }
+    let none = "UPDATE w SET id = id WHERE id = :id + 1 RETURNING name, bits";
+    let (_, rows) = run_with(&mut execution, none, &row).await.unwrap();
+    assert_eq!(rows, [[None, None]]);
+    for sql in [
+        "EXPLAIN SELECT * FROM w WHERE id = :id",
+        "EXPLAIN (FORMAT JSON) DELETE FROM w WHERE id = :id",
+    ] {
+        let (_, rows) = run_with(&mut execution, sql, &row).await.unwrap();
+        assert!(rows[0][0].as_deref().unwrap().contains("w"), "{sql}");
+    }
+    // Several times the size of what the cursor fetches at once, and exactly one of them.
+    for count in ["2500", "1000", "0"] {
+        let sql = "SELECT generate_series(1, :n::int)";
+        let (_, rows) = run_with(&mut execution, sql, &[("n", Some(count))])
+            .await
+            .unwrap();
+        assert_eq!(rows.len().to_string(), count);
+    }
+}
+
+#[tokio::test]
+async fn values_leave_transactions_alone() {
+    let session = connect(false).await;
+    let mut execution = session.open().await.unwrap();
+    let one = [("n", Some("1"))];
+    run(&mut execution, "CREATE TEMP TABLE w (a int)")
+        .await
+        .unwrap();
+    let count = "SELECT count(*) FROM w";
+    // On its own, a statement is kept.
+    let insert = "INSERT INTO w VALUES (:n)";
+    run_with(&mut execution, insert, &one).await.unwrap();
+    run_with(&mut execution, "SELECT :n::int", &one)
+        .await
+        .unwrap();
+    run(&mut execution, "BEGIN").await.unwrap();
+    run_with(&mut execution, insert, &one).await.unwrap();
+    // Would end the transaction of the user if the cursor took it for its own.
+    run_with(&mut execution, "SELECT :n::int", &one)
+        .await
+        .unwrap();
+    assert_eq!(
+        run(&mut execution, count).await.unwrap().1,
+        [[Some("2".to_owned())]]
+    );
+    run(&mut execution, "ROLLBACK").await.unwrap();
+    assert_eq!(
+        run(&mut execution, count).await.unwrap().1,
+        [[Some("1".to_owned())]]
+    );
+}
+
+#[tokio::test]
+async fn values_cannot_escape_read_only() {
+    let session = connect(true).await;
+    let one = [("n", Some("1"))];
+    for sql in [
+        "INSERT INTO shop.customers (name) VALUES (:n)",
+        "DELETE FROM shop.customers WHERE id = :n RETURNING id",
+        "SELECT nextval('shop.customers_id_seq') + :n",
+    ] {
+        let mut execution = session.open().await.unwrap();
+        run_with(&mut execution, "SELECT :n::int", &one)
+            .await
+            .unwrap();
+        let error = run_with(&mut execution, sql, &one).await.unwrap_err();
+        assert!(
+            error.to_string().starts_with(READ_ONLY_REFUSAL),
+            "{sql}: {error}"
+        );
+    }
+    let mut execution = session.open().await.unwrap();
+    let two = run_with(&mut execution, "SELECT :n::int; SELECT 2", &one).await;
+    assert_eq!(code(two.unwrap_err()), "42601");
+}
+
+#[tokio::test]
+async fn errors_say_their_line() {
+    let session = connect(true).await;
+    let line = |error: Error| match error {
+        Error::Server { line, .. } => line,
+        other => panic!("{other}"),
+    };
+    for (sql, expected) in [
+        ("SELECT 'é🦀',\n 1,\n nope", Some(3)),
+        ("SELECT 1\nFORM t WHERE :n = 1", Some(2)),
+        ("SELECT 1 / 0", None),
+    ] {
+        let mut execution = session.open().await.unwrap();
+        let error = match sql.contains(":n") {
+            true => run_with(&mut execution, sql, &[("n", None)])
+                .await
+                .map(drop),
+            false => run(&mut execution, sql).await.map(drop),
+        };
+        assert_eq!(line(error.unwrap_err()), expected, "{sql}");
+    }
 }
 
 #[tokio::test]

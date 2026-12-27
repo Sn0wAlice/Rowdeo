@@ -9,7 +9,7 @@ use rowdeo_core::{
     explore::Scope,
 };
 use rowdeo_mysql::MysqlDriver;
-use rowdeo_testkit::{Parts, check_filters, part, read_exploration};
+use rowdeo_testkit::{Parts, check_filters, part, read_exploration, run_with};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -429,6 +429,60 @@ async fn reads_a_million_rows(server: Server) {
         (count, done) = (count + batch.rows.len(), batch.done);
     }
     assert_eq!(count, 1_000_000);
+}
+
+/// In a table of its own, which goes away with the connection.
+async fn values_are_never_part_of_the_sql(server: Server) {
+    let session = server.connect(false).await;
+    let sql = "SELECT :a, ':b', \":c\", `:d`, @x := 1 -- :e\n # :f";
+    assert_eq!(session.parameters(sql), ["a"]);
+    let mut execution = session.open().await.unwrap();
+    let create = "CREATE TEMPORARY TABLE w (id int, name text, at datetime(6), big decimal(40, 9))";
+    run(&mut execution, create).await.unwrap();
+    let evil = "\\'); DROP TABLE w; -- ' \" é🦀";
+    let row = [
+        ("id", Some("1")),
+        ("name", Some(evil)),
+        ("at", Some("2024-02-29 12:00:00.123456")),
+        ("big", Some("12345678901234567890.123456789")),
+        ("none", None),
+    ];
+    let insert = "INSERT INTO w VALUES (:id, :name, :at, :big), (2, :none, :none, :none)";
+    let (columns, _) = run_with(&mut execution, insert, &row).await.unwrap();
+    assert!(columns.is_empty());
+    let sql = "SELECT * FROM w WHERE name = :name AND (id = :id OR :none IS NOT NULL) AND id = :id";
+    let (columns, rows) = run_with(&mut execution, sql, &row).await.unwrap();
+    assert_eq!(columns.len(), 4);
+    let printed: Vec<Cell> = row[..4]
+        .iter()
+        .map(|(_, cell)| cell.map(Into::into))
+        .collect();
+    assert_eq!(rows, [printed]);
+    // A place that only takes an integer.
+    let page = "SELECT id FROM w ORDER BY id LIMIT :n OFFSET :id";
+    let read = run_with(&mut execution, page, &[("n", Some("5")), ("id", Some("1"))]).await;
+    match server.product {
+        // Values travel as texts, and it does not read a number in one there.
+        "tidb" => assert_eq!(code(read.unwrap_err()), "1210"),
+        _ => assert_eq!(read.unwrap().1, [[Some("2".to_owned())]]),
+    }
+
+    // TiDB has no read-only connection.
+    if server.product != "tidb" {
+        let session = server.connect(true).await;
+        let mut execution = session.open().await.unwrap();
+        let write = "INSERT INTO demo.contract VALUES (:n, 'no')";
+        let error = run_with(&mut execution, write, &[("n", Some("5"))]).await;
+        let error = error.unwrap_err().to_string();
+        assert!(error.starts_with(READ_ONLY_REFUSAL), "{error}");
+    }
+    let error = run(&mut execution, "SELECT 1,\n 2\n FORM t")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, Error::Server { line: Some(3), .. }),
+        "{error:?}"
+    );
 }
 
 /// Longer than a packet of the protocol, both ways.
@@ -1194,6 +1248,7 @@ macro_rules! server {
 }
 
 server! { mysql, 55500, heavy: any(),
+    values_are_never_part_of_the_sql()
     keeps_the_common_contract()
     follows_relations()
     reads_places()
@@ -1222,6 +1277,7 @@ server! { mysql, 55500, heavy: any(),
 }
 
 server! { mariadb, 55501, heavy: any(),
+    values_are_never_part_of_the_sql()
     keeps_the_common_contract()
     follows_relations()
     reads_places()
@@ -1251,6 +1307,7 @@ server! { mariadb, 55501, heavy: any(),
 }
 
 server! { tidb, 55502, heavy: any(),
+    values_are_never_part_of_the_sql()
     keeps_the_common_contract()
     follows_relations()
     copies_every_type_as_sql()

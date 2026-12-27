@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import * as vscode from "vscode";
 import type { Connections } from "./connections.ts";
 import { showError } from "./form.ts";
+import { prepare, type Source } from "./launch.ts";
 import type { Column, Connection, TableRequest } from "./messages.ts";
 import { SidecarError, type Sidecar } from "./sidecar.ts";
 
@@ -217,16 +218,21 @@ export async function exportQuery(
   sidecar: Sidecar,
   connections: Connections,
   connection: Connection,
-  sql: string,
-  document: vscode.TextDocument,
+  source: Source,
 ): Promise<void> {
-  const file = document.isUntitled ? undefined : document.uri.path.split("/").at(-1);
+  const launch = await prepare(sidecar, connections, connection, source);
+  if (!launch) {
+    return;
+  }
+  const { sql, uri } = source;
+  const { parameters } = launch;
+  const file = uri.scheme === "untitled" ? undefined : uri.path.split("/").at(-1);
   await exportRows(sidecar, {
     what: `the query on ${connection.name}`,
     name: file?.replace(/\.[^.]+$/, "") ?? "query-result",
     open: async (queryId) => {
       const sessionId = await connections.session(connection.id);
-      await sidecar.request("query", { sessionId, queryId, sql });
+      await sidecar.request("query", { sessionId, queryId, sql, parameters });
     },
   });
 }
