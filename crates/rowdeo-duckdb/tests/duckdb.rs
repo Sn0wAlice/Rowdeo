@@ -16,7 +16,7 @@ use rowdeo_core::{
     ExploreQuery, NodeKind, READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls, action,
     backup::{Copied, Copying},
     explore::{Measure, Scope},
-    plan::Weight,
+    plan::{How, Weight},
 };
 use rowdeo_duckdb::DuckDbDriver;
 use rowdeo_testkit::{Sample, check_filters, part, read_exploration};
@@ -978,4 +978,26 @@ async fn an_action_never_reaches_other_tables() {
     .unwrap();
     let seen = rowdeo_testkit::run(&mut execution, "SELECT * FROM act_seen").await;
     seen.unwrap_err();
+}
+
+#[tokio::test]
+async fn a_plan_says_how_a_table_is_read() {
+    let folder = Folder::new();
+    let session = folder.connect(false).await;
+    for sql in [
+        "CREATE TABLE reads (id BIGINT PRIMARY KEY, x BIGINT)",
+        "INSERT INTO reads SELECT n, n FROM range(500000) r(n)",
+    ] {
+        once(&session, sql).await.unwrap();
+    }
+    for (condition, how) in [
+        ("x + id != 1", How::Table),
+        // The server knows the least and the most of each group.
+        ("x = 5", How::Part("1 of 5 row groups".into())),
+        ("id = 5", How::Index),
+    ] {
+        let sql = format!("SELECT * FROM reads WHERE {condition}");
+        let reads = rowdeo_testkit::reads(&*session, &sql, true).await;
+        assert_eq!((reads.how, reads.index), (how, None), "{condition}");
+    }
 }

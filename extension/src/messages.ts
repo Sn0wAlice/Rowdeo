@@ -906,17 +906,50 @@ export interface PlanStep {
   /** From 0 to 1. */
   share: number | null;
   heaviest: boolean;
+  reads: PlanReads | null;
   facts: [string, string][];
   steps: PlanStep[];
 }
 
+/** How a step reads a table, with the names of the server (`Reads` in rowdeo-core). */
+export interface PlanReads {
+  table: string;
+  how: { type: "table" | "wholeIndex" | "index" } | { type: "part"; of: string };
+  index: string | null;
+}
+
+/** A plan as its tab shows it. */
+export interface PlanTab {
+  connection: string;
+  sql: string;
+  /** When it was made, for the user. */
+  time: string;
+  plan: Plan;
+}
+
+/** Two plans of the same database product, the older one on the left. */
+export interface PlanPair {
+  product: string;
+  left: PlanTab;
+  right: PlanTab;
+  sameConnection: boolean;
+  /** Of the parameters. */
+  sameValues: boolean;
+}
+
+export type ToPlans = { type: "plans" } & PlanPair;
+export type FromPlans = { type: "ready" };
+
 export type ToPlan =
+  /** Whether there is another plan to compare this one with. */
+  | { type: "others"; some: boolean; product: string }
   | { type: "explaining"; product: string; connection: string; sql: string; measure: boolean }
   | { type: "plan"; plan: Plan; canMeasure: boolean }
   | { type: "failed"; message: string }
   | { type: "cancelled" };
 
-export type FromPlan = { type: "ready" } | { type: "cancel" } | { type: "measure" };
+export type FromPlan =
+  { type: "ready" } | { type: "cancel" } | { type: "measure" } | { type: "compare" };
 
 /** What can be done to a whole table or view (`Action` in rowdeo-core). */
 export type Action = { type: "rename"; name: string } | { type: "empty" } | { type: "drop" };

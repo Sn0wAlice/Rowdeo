@@ -13,7 +13,9 @@ use rowdeo_core::{
     explore::{Measure, Scope},
     filter::{self, Test},
     layout::{self, layout},
-    list, plan, relations, script,
+    list,
+    plan::{self, Reads},
+    relations, script,
 };
 use tokio::time::timeout;
 
@@ -1574,6 +1576,23 @@ pub fn lay_out(driver: &dyn Driver, script: &str) -> String {
     let laid = apply(script);
     assert_eq!(apply(&laid), laid, "the second time");
     laid
+}
+
+/// How the plan of a statement says that it reads its only table.
+pub async fn reads(session: &dyn Session, sql: &str, measure: bool) -> Reads {
+    let mut execution = session.open().await.unwrap();
+    let ways = session.explain(sql, measure);
+    let plan = plan::explain(&mut *execution, &ways, &vec![], measure).await;
+    let mut steps = plan.unwrap().steps;
+    let mut found = vec![];
+    while let Some(mut step) = steps.pop() {
+        found.extend(step.reads.take());
+        steps.append(&mut step.steps);
+    }
+    let [reads] = &*found else {
+        panic!("one table: {found:?} in {sql}");
+    };
+    reads.clone()
 }
 
 /// `table` must have a number `id`, from 1 to 3, and a `name`; `value` is a parameter named `id`.

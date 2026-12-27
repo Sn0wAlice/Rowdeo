@@ -4,8 +4,9 @@ use std::{sync::Arc, time::Duration};
 
 use rowdeo_core::{
     Action, Batch, Cell, Change, Column, ConnectConfig, Editing, Error, Execution, ExploreQuery,
-    NodeKind, READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls, action, explore::Scope,
-    plan::Weight,
+    NodeKind, READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls, action,
+    explore::Scope,
+    plan::{How, Reads, Weight},
 };
 use rowdeo_postgres::PostgresDriver;
 use rowdeo_testkit::{check_filters, check_listen, part, read_exploration, run_with};
@@ -1415,4 +1416,32 @@ async fn keeps_what_the_form_does_not_show() {
     run(&mut execution, &format!("DROP SCHEMA {schema} CASCADE"))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn a_plan_says_how_a_table_is_read() {
+    let (session, _) = scratch("reads", "id int PRIMARY KEY, x int, y int").await;
+    let mut execution = session.open().await.unwrap();
+    let table = r#""edit ""reads""#;
+    for sql in [
+        format!("INSERT INTO {table} SELECT n, n, n FROM generate_series(1, 5000) n"),
+        format!("CREATE INDEX by_x ON {table} (x)"),
+        format!("ANALYZE {table}"),
+    ] {
+        run(&mut execution, &sql).await.unwrap();
+    }
+    for (condition, how, index) in [
+        ("y = 5", How::Table, None),
+        ("x = 5", How::Index, Some("by_x")),
+        (
+            "x IN (5, 900, 4000) OR id = 7",
+            How::Index,
+            Some("by_x, edit \"reads_pkey"),
+        ),
+    ] {
+        let sql = format!("SELECT * FROM {table} WHERE {condition}");
+        let reads = rowdeo_testkit::reads(&*session, &sql, false).await;
+        let wanted = Reads::new("edit \"reads", how, index.map(str::to_owned));
+        assert_eq!(Some(reads), wanted, "{condition}");
+    }
 }

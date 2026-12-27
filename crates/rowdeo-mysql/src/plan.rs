@@ -1,7 +1,7 @@
 //! Reads the plans of MySQL, a text whose lines are indented, of MariaDB, in JSON, and of TiDB, a
 //! table.
 
-use rowdeo_core::plan::{Answer, Plan, Step, Way, facts, nest, number, words};
+use rowdeo_core::plan::{Answer, How, Plan, Reads, Step, Way, facts, nest, number, words};
 use serde_json::{Map, Value};
 
 pub fn ways(product: &str, statement: &str, measure: bool) -> Vec<Way> {
@@ -77,6 +77,7 @@ fn branch(line: &str, measured: bool) -> Step {
     };
     let cost = find(guess, "cost");
     Step {
+        reads: reads(line.trim_end()),
         estimated: find(guess, "rows"),
         cost,
         rows: find(actual, "rows"),
@@ -88,6 +89,41 @@ fn branch(line: &str, measured: bool) -> Step {
         total: if measured { find(actual, "time") } else { cost },
         ..Step::new(line.trim_end())
     }
+}
+
+/// `Table scan on t`, `Covering index scan on t using i` or `Index lookup on t using i (a=1)`.
+// ponytail: names come without quotes, so one that holds ` using ` is cut there, in every plan.
+fn reads(name: &str) -> Option<Reads> {
+    let (kind, rest) = name.split_once(" on ")?;
+    let how = match kind {
+        "Table scan" => How::Table,
+        "Index scan" | "Covering index scan" => How::WholeIndex,
+        "Index lookup"
+        | "Covering index lookup"
+        | "Single-row index lookup"
+        | "Single-row covering index lookup"
+        | "Multi-range index lookup"
+        | "Full-text index search"
+        | "Index range scan"
+        | "Covering index range scan"
+        | "Index skip scan"
+        | "Covering index skip scan" => How::Index,
+        _ => return None,
+    };
+    // What the server made itself, such as `<temporary>`, is no table.
+    if rest.starts_with('<') {
+        return None;
+    }
+    let (table, index) = match rest.split_once(" using ") {
+        Some((table, index)) => (table, Some(index)),
+        None => (rest, None),
+    };
+    let index = index.map(|index| {
+        let ends = [" (", " over ", ", with index condition"];
+        let end = ends.iter().filter_map(|end| index.find(end)).min();
+        index[..end.unwrap_or(index.len())].to_owned()
+    });
+    Reads::new(table, how, index)
 }
 
 /// Cuts the numbers off the end of a line. The rest may hold any text of the statement.
@@ -161,6 +197,16 @@ fn block(name: &str, fields: &Map<String, Value>, measured: bool) -> Step {
     }
     let access = fields.get("access_type").map(words);
     let is_table = fields.contains_key("table_name");
+    let reads = fields.get("table_name").and_then(|table| {
+        let how = match &**access.as_ref()? {
+            "ALL" => How::Table,
+            "index" => How::WholeIndex,
+            "const" | "eq_ref" | "ref" | "ref_or_null" | "range" | "fulltext" | "index_merge"
+            | "unique_subquery" | "index_subquery" => How::Index,
+            _ => return None,
+        };
+        Reads::new(words(table), how, fields.get("key").map(words))
+    });
     let loops = get("r_loops").filter(|_| measured);
     let all = if !measured {
         get("cost")
@@ -175,6 +221,7 @@ fn block(name: &str, fields: &Map<String, Value>, measured: bool) -> Step {
         _ => own + weight(&steps),
     });
     Step {
+        reads,
         target: fields.get("table_name").map(words),
         estimated: get("rows").or_else(|| get("rows_examined_per_scan")),
         rows: get("r_rows"),
@@ -285,6 +332,38 @@ mod tests {
     }
 
     #[test]
+    fn says_how_a_table_is_read() {
+        let index = |name: &str| Some(name.to_owned());
+        for (name, how, key) in [
+            ("Table scan on a", How::Table, None),
+            (
+                "Covering index scan on a using k",
+                How::WholeIndex,
+                index("k"),
+            ),
+            (
+                "Index lookup on a using k (id=c.id), with index condition: (a.x > 1)",
+                How::Index,
+                index("k"),
+            ),
+            (
+                "Index range scan on a using k over (NULL < x < 5)",
+                How::Index,
+                index("k"),
+            ),
+        ] {
+            assert_eq!(reads(name), Reads::new("a", how, key), "{name}");
+        }
+        for name in [
+            "Table scan on <temporary>",
+            "Filter: (a.x on 5)",
+            "Nested loop inner join",
+        ] {
+            assert_eq!(reads(name), None, "{name}");
+        }
+    }
+
+    #[test]
     fn a_text_on_several_lines_stays_in_its_step() {
         let text =
             "-> Filter: (a = 'x\n  y')  (cost=1 rows=1)\n    -> Table scan on a  (cost=1 rows=5)\n";
@@ -317,6 +396,9 @@ mod tests {
         let range = find(&plan.steps, "table (range)");
         assert_eq!(range.target.as_deref(), Some("o"));
         assert!(range.heaviest);
+        assert_eq!(range.reads, Reads::new("o", How::Index, None));
+        let all = find(&plan.steps, "table (ALL)");
+        assert_eq!(all.reads, Reads::new("p", How::Table, None));
         let stats = ("r_engine_stats".into(), "pages_accessed: 15".into());
         assert!(range.facts.contains(&stats));
         assert_eq!(find(&plan.steps, "table (eq_ref)").loops, Some(0.0));

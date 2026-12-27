@@ -15,7 +15,7 @@ In a SQL file, right-click the play button of the editor, or open the arrow next
 
 Both are in the command palette too. They take the statement that the cursor is in, or the selection, which must hold a single one. [Parameters](Run-Queries#parameters) are asked for, and sent apart from the SQL as for any run.
 
-Each plan opens in its own tab, so you can put two side by side.
+Each plan opens in its own tab. To see what changed between two of them, [compare them](#compare-two-plans).
 
 ## Measuring runs the statement
 
@@ -53,6 +53,37 @@ Click a step to read the rest of what the server says about it. Costs have no un
 **Answer of…**, at the bottom, is the whole text of the server.
 
 With the keyboard, `↑` and `↓` move from step to step, `→` and `←` open and close one or go down and up a level, and `Home` and `End` go to the ends.
+
+## Compare two plans
+
+Open both plans, for example before and after you add an index, then choose **Compare With…** in one of them and pick the other. Both must come from the same kind of database, such as two of PostgreSQL. The button is disabled while there is no other plan to compare with.
+
+The older plan is on the left, the newer one on the right. Above them, a list says what changed on the right:
+
+- **The whole cost**, as the server estimates it, when both plans come from the same connection.
+- **How a table is read**: *Reads the table without an index instead of using the index orders_date*.
+- **Estimated rows**, and for two measured plans the rows, the runs and the times.
+- **The share** of the cost or of the time that a step takes.
+- **Only on the left**, **Only on the right**: the steps that have no clear match on the other side.
+
+The trees are side by side when the tab is wide enough, and one above the other when it is not.
+
+Click a line to see its step in both trees, or a step to see its match. The whole answer of the server and the statement are under each tree.
+
+It says what is different, not what is better: reading a whole table is often the fastest way when it is small.
+
+- Small changes are left out: rows and times under 2 times, times under 1 ms, shares under 10 points.
+- Times and counted rows are compared between two measured plans. Shares need two estimates, or two measures.
+- The page warns when the two statements, their parameters or their connections are not the same.
+- When a table is read several times, Rowdeo matches the readings by alias. If it cannot tell them apart, it says that they are on one side only.
+- The page keeps the two plans as they were, even if you close their tabs. Nothing is saved: it goes away with VS Code.
+
+| Database | What says how a table is read |
+|---|---|
+| PostgreSQL, MySQL, MariaDB, SQLite, libSQL, PocketBase | No index, or the name of the index |
+| DuckDB, data files | Only when measured: an index without its name, or how many groups of rows were read |
+| ClickHouse | How many granules (blocks of rows) are left to read, after its indexes |
+| TiDB | Nothing yet: only its steps and rows are compared |
 
 ## Databases
 

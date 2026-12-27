@@ -85,7 +85,7 @@ Join tables with the mouse or the keyboard, pick columns, conditions and totals,
 
 ### Slow query? See why
 
-The [execution plan](https://github.com/Sn0wAlice/Rowdeo/wiki/Execution-Plans) shows how the server runs a statement, with the heaviest step in words. An estimate does not run the statement. Measuring it does, so Rowdeo asks first where it could write.
+The [execution plan](https://github.com/Sn0wAlice/Rowdeo/wiki/Execution-Plans) shows how the server runs a statement, with the heaviest step in words. An estimate does not run the statement. Measuring it does, so Rowdeo asks first where it could write. Two plans can be compared side by side.
 
 ![A query, and its measured plan with the step that takes the most time](https://raw.githubusercontent.com/Sn0wAlice/Rowdeo/main/wiki/images/plan.webp)
 
