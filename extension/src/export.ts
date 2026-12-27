@@ -43,6 +43,8 @@ const CHOICES: Choice[] = [
 ];
 
 interface Job {
+  /** Id of the one that the rows come from. */
+  product: string;
   /** In the title of the menu. */
   what: string;
   /** Of the file, without its extension. */
@@ -68,8 +70,10 @@ function defaultFolder(): vscode.Uri {
 
 /** Asks for a format and a file, then writes it. The sidecar only names the file once complete. */
 async function exportRows(sidecar: Sidecar, job: Job): Promise<void> {
+  const language = await sidecar.language(job.product);
+  const choices = CHOICES.filter(({ format }) => format !== "insert" || language === "sql");
   const picked = await vscode.window.showQuickPick(
-    CHOICES.map((choice) =>
+    choices.map((choice) =>
       choice.format === "insert" && !job.path
         ? { ...choice, description: "Into table_name: put the name of your table instead" }
         : choice,
@@ -202,6 +206,7 @@ export async function exportTable(
 ): Promise<void> {
   const name = path.at(-1) ?? "";
   await exportRows(sidecar, {
+    product: connection.driver,
     what: `${view.filter.trim() === "" ? "" : "the filtered rows of "}${name}`,
     name,
     path,
@@ -233,6 +238,7 @@ export async function exportQuery(
   let sent = false;
   const file = uri.scheme === "untitled" ? undefined : uri.path.split("/").at(-1);
   const exporting = exportRows(sidecar, {
+    product: connection.driver,
     what: `the query on ${connection.name}`,
     name: file?.replace(/\.[^.]+$/, "") ?? "query-result",
     open: async (queryId) => {
@@ -266,6 +272,7 @@ export async function exportHeld(
   name = "query-result",
 ): Promise<void> {
   await exportRows(sidecar, {
+    product,
     what: `${rows.toLocaleString("en-US")} loaded row${rows === 1 ? "" : "s"}`,
     name,
     open: (queryId) => sidecar.request("rows", { queryId, product, columns }),

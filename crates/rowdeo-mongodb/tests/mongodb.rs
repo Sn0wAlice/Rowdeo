@@ -1,0 +1,529 @@
+//! Against the real servers of testdata/mongodb/compose.yml, which must be running.
+//!
+//! `check` of rowdeo-testkit writes SQL: what it asks of every database is asked here too, in the
+//! language of MongoDB.
+
+use std::{sync::Arc, time::Duration};
+
+use rowdeo_core::{
+    ALL_ROWS, Cell, Column, ConnectConfig, Driver, Editing, Error, Node, NodeKind,
+    READ_ONLY_REFUSAL, Result, Secret, Session, Sort, TableQuery, Tls,
+};
+use rowdeo_mongodb::MongoDriver;
+use rowdeo_testkit::{CONTRACT, connect, run};
+use tokio::time::{sleep, timeout};
+
+const REPLICA_SET: u16 = 56700;
+const MONGODB_8: u16 = 56701;
+const MONGODB_7: u16 = 56702;
+const PERCONA: u16 = 56703;
+
+const CONTRACT_QUERY: &str = "db.contract.find().sort({ _id: 1 })";
+const SLOW: &str = "db.contract.find({ $where: 'while (true) {}' })";
+
+fn config(port: u16, read_only: bool) -> ConnectConfig {
+    ConnectConfig {
+        host: "127.0.0.1".into(),
+        port,
+        user: "rowdeo".into(),
+        file: None,
+        password: Secret::new("rowdeo_dev"),
+        database: Some("demo".into()),
+        tls: Tls::Disable,
+        read_only,
+    }
+}
+
+async fn session(port: u16, read_only: bool) -> Arc<dyn Session> {
+    connect(&MongoDriver, "mongodb", config(port, read_only))
+        .await
+        .expect("the databases of testdata/mongodb/compose.yml must be running")
+}
+
+async fn read(session: &Arc<dyn Session>, text: &str) -> Result<(Vec<String>, Vec<Vec<Cell>>)> {
+    let mut execution = session.open().await?;
+    let (columns, rows) = run(&mut execution, text).await?;
+    Ok((headings(&columns), rows))
+}
+
+fn headings(columns: &[Column]) -> Vec<String> {
+    let headings = columns
+        .iter()
+        .map(|column| format!("{} {}", column.name, column.type_name));
+    headings.collect()
+}
+
+fn path(collection: &str) -> Vec<String> {
+    ["demo", collection].map(Into::into).into()
+}
+
+fn page(collection: &str) -> TableQuery {
+    TableQuery {
+        path: path(collection),
+        filter: String::new(),
+        sort: None,
+        limit: 1000,
+        offset: 0,
+    }
+}
+
+async fn table(session: &Arc<dyn Session>, query: &TableQuery) -> Result<Vec<Vec<Cell>>> {
+    let (mut execution, statement) = session.open_table(query).await?;
+    Ok(run(&mut execution, &statement).await?.1)
+}
+
+fn contract() -> Vec<Vec<Cell>> {
+    let row = |(id, name): (&str, Option<&str>)| vec![Some(id.into()), name.map(Into::into)];
+    CONTRACT.into_iter().map(row).collect()
+}
+
+fn some(text: &str) -> Cell {
+    Some(text.into())
+}
+
+/// What every server must do.
+async fn check(port: u16, version: &str) {
+    let writable = session(port, false).await;
+    assert!(
+        writable.server_version().starts_with(version),
+        "{}",
+        writable.server_version()
+    );
+    assert_eq!(writable.location(), ["demo"]);
+    browse(&writable).await;
+    assert!(names(&writable, &["nowhere"]).await.is_empty());
+
+    // Several statements on one connection, one of them refused.
+    let mut execution = writable.open().await.unwrap();
+    let (columns, rows) = run(&mut execution, CONTRACT_QUERY).await.unwrap();
+    assert_eq!(headings(&columns), ["_id long", "name string"]);
+    assert_eq!(rows, contract());
+    for refused in ["this is not a statement", "db.contract.find({ $nope: 1 })"] {
+        let refused = run(&mut execution, refused).await;
+        assert!(matches!(refused, Err(Error::Server { .. })), "{refused:?}");
+    }
+    let (_, rows) = run(&mut execution, CONTRACT_QUERY).await.unwrap();
+    assert_eq!(rows, contract());
+
+    tables(&writable).await;
+    read_only(port).await;
+    for read_only in [true, false] {
+        cancel(&session(port, read_only).await).await;
+    }
+
+    let mut wrong = config(port, true);
+    wrong.password = Secret::new("wrong-hunter2");
+    let error = connect(&MongoDriver, "mongodb", wrong).await.err();
+    let error = error.expect("a wrong password was accepted");
+    assert!(!format!("{error} {error:?}").contains("hunter2"));
+}
+
+async fn names(session: &Arc<dyn Session>, path: &[&str]) -> Vec<Node> {
+    let path: Vec<_> = path.iter().map(ToString::to_string).collect();
+    session.introspect(&path).await.unwrap()
+}
+
+async fn browse(session: &Arc<dyn Session>) {
+    let has = |nodes: &[Node], kind, name: &str, detail: Option<&str>| {
+        let found = nodes.iter().find(|node| node.name == name);
+        let found = found.unwrap_or_else(|| panic!("no {name} in {nodes:?}"));
+        assert_eq!(
+            (found.kind, found.detail.as_deref()),
+            (kind, detail),
+            "{name}"
+        );
+    };
+    has(&names(session, &[]).await, NodeKind::Database, "demo", None);
+    let collections = names(session, &["demo"]).await;
+    has(&collections, NodeKind::Table, "contract", None);
+    has(&collections, NodeKind::Table, "odd \"name\".x", None);
+    has(
+        &collections,
+        NodeKind::Table,
+        "metrics",
+        Some("time series"),
+    );
+    has(&collections, NodeKind::View, "paid", None);
+    assert!(
+        collections
+            .iter()
+            .all(|node| !node.name.starts_with("system."))
+    );
+    let fields = names(session, &["demo", "orders"]).await;
+    has(&fields, NodeKind::Column, "amount", Some("decimal"));
+    has(
+        &fields,
+        NodeKind::Column,
+        "note",
+        Some("string, in 13 of the 100 read"),
+    );
+    assert!(names(session, &["demo", "empty"]).await.is_empty());
+}
+
+async fn tables(session: &Arc<dyn Session>) {
+    let sort = |column: &str, descending| {
+        Some(Sort {
+            column: column.into(),
+            descending,
+        })
+    };
+    let mut query = page("contract");
+    assert_eq!(table(session, &query).await.unwrap(), contract());
+    (query.sort, query.limit, query.offset) = (sort("_id", true), 1, 1);
+    assert_eq!(table(session, &query).await.unwrap(), contract()[1..2]);
+    let mut query = page("contract");
+    query.filter = "{ name: /^ada/i } // note".into();
+    assert_eq!(table(session, &query).await.unwrap(), contract()[..1]);
+    query.filter = "{ _id: NumberLong('9007199254740993') }".into();
+    assert_eq!(table(session, &query).await.unwrap(), contract()[2..]);
+    for odd in ["{ $nope: 1 }", "_id = 1", "{}).limit(1"] {
+        query.filter = odd.into();
+        let refused = table(session, &query).await;
+        assert!(matches!(refused, Err(Error::Server { .. })), "{refused:?}");
+    }
+
+    // Pages of rows that have the same value do not overlap.
+    let mut query = page("orders");
+    (query.sort, query.limit) = (sort("status", false), 700);
+    let mut seen = std::collections::HashSet::new();
+    loop {
+        let rows = table(session, &query).await.unwrap();
+        query.offset += 700;
+        seen.extend(rows.iter().map(|row| row[0].clone()));
+        if rows.len() < 700 {
+            break;
+        }
+    }
+    assert_eq!(seen.len(), 5000);
+    let mut whole = page("orders");
+    whole.limit = ALL_ROWS;
+    assert_eq!(table(session, &whole).await.unwrap().len(), 5000);
+
+    for (collection, rows) in [
+        ("paid", 1000),
+        ("metrics", 2),
+        ("odd \"name\".x", 1),
+        ("empty", 0),
+    ] {
+        let found = table(session, &page(collection)).await.unwrap();
+        assert_eq!(found.len(), rows, "{collection}");
+    }
+}
+
+/// The server itself refuses to write, whatever the rights of the user.
+async fn read_only(port: u16) {
+    let session = session(port, true).await;
+    for stage in [
+        "{ $merge: 'contract' }",
+        "{ $out: 'contract' }",
+        "{ $merge: { into: { db: 'other', coll: 'written' } } }",
+        "{ $out: { db: 'other', coll: 'written' } }",
+    ] {
+        let text = format!("db.orders.aggregate([{{ $limit: 1 }}, {stage}])");
+        for text in [text.clone(), format!("{text}.explain('executionStats')")] {
+            match read(&session, &text).await {
+                Err(Error::Server { message, .. }) => {
+                    assert!(message.starts_with(READ_ONLY_REFUSAL), "{text}: {message}");
+                }
+                other => panic!("a read-only connection could write: {other:?}"),
+            }
+        }
+    }
+    // Hidden in another stage.
+    let nested = "db.orders.aggregate([{ $facet: { a: [{ $out: 'contract' }] } }])";
+    assert!(read(&session, nested).await.is_err());
+    assert_eq!(read(&session, CONTRACT_QUERY).await.unwrap().1, contract());
+    assert!(names(&session, &["other"]).await.is_empty());
+    assert_eq!(
+        session.editing(&path("contract")).await.unwrap(),
+        Editing::default()
+    );
+    browse(&session).await;
+    tables(&session).await;
+}
+
+/// The connections that the server still works for.
+async fn is_running(session: &Arc<dyn Session>) -> bool {
+    let text = "db.getSiblingDB('admin').aggregate([{ $currentOp: {} }, { $match: { active: true, 'command.filter.$where': { $exists: true } } }])";
+    !read(session, text).await.unwrap().1.is_empty()
+}
+
+async fn cancel(session: &Arc<dyn Session>) {
+    let mut execution = session.open().await.unwrap();
+    let canceller = execution.canceller();
+    let stop = async {
+        sleep(Duration::from_secs(1)).await;
+        canceller.cancel().await.unwrap();
+    };
+    let both = async { tokio::join!(run(&mut execution, SLOW), stop).0 };
+    let ended = timeout(Duration::from_secs(5), both).await;
+    let ended = ended.expect("the query went on after it was cancelled");
+    assert!(ended.is_err(), "the slow query ended too soon: {ended:?}");
+}
+
+#[tokio::test]
+async fn mongodb_9_in_a_replica_set() {
+    check(REPLICA_SET, "MongoDB 9.0").await;
+}
+
+#[tokio::test]
+async fn mongodb_8() {
+    check(MONGODB_8, "MongoDB 8.0").await;
+}
+
+#[tokio::test]
+async fn mongodb_7() {
+    check(MONGODB_7, "MongoDB 7.0").await;
+}
+
+#[tokio::test]
+async fn percona_9() {
+    check(PERCONA, "Percona Server for MongoDB 9.0").await;
+}
+
+/// A test alone on its server, since it looks at everything that runs there.
+#[tokio::test]
+async fn stops_the_query_on_the_server_too() {
+    let watcher = session(REPLICA_SET, false).await;
+    let session = session(REPLICA_SET, true).await;
+    let mut execution = session.open().await.unwrap();
+    let canceller = execution.canceller();
+    let text = "db.ready.find({ $where: 'while (true) {}' })";
+    let slow = tokio::spawn(async move { run(&mut execution, text).await.is_err() });
+    let wait = async |expected: bool| {
+        let until = async {
+            while is_running(&watcher).await != expected {
+                sleep(Duration::from_millis(100)).await;
+            }
+        };
+        timeout(Duration::from_secs(20), until)
+            .await
+            .expect("the server does not follow");
+    };
+    wait(true).await;
+    canceller.cancel().await.unwrap();
+    assert!(slow.await.unwrap());
+    wait(false).await;
+}
+
+#[tokio::test]
+async fn reads_every_type() {
+    let session = session(REPLICA_SET, true).await;
+    let (columns, rows) = read(&session, "db.types.find()").await.unwrap();
+    let found: Vec<_> = columns.iter().zip(&rows[0]).collect();
+    let expected = [
+        ("_id objectId", "65a000000000000000000001"),
+        ("int int", "7"),
+        ("long long", "9223372036854775807"),
+        ("double double", "0.1"),
+        ("whole double", "7.0"),
+        ("large double", "1e300"),
+        ("nan double", "NaN"),
+        ("infinite double", "-Infinity"),
+        ("zero double", "-0.0"),
+        ("decimal decimal", "1.10"),
+        (
+            "digits decimal",
+            "9.999999999999999999999999999999999E+6144",
+        ),
+        ("text string", "é🦀\n\"q\""),
+        ("empty string", ""),
+        ("yes bool", "true"),
+        ("nothing null", ""),
+        ("date date", "2024-02-29 12:34:56.123+00"),
+        ("second date", "1950-01-01 00:00:00+00"),
+        (
+            "far date",
+            r#"{"$date":{"$numberLong":"8640000000000000"}}"#,
+        ),
+        (
+            "binary binData",
+            r#"{"$binary":{"base64":"AP8=","subType":"00"}}"#,
+        ),
+        ("uuid uuid", "00112233-4455-6677-8899-aabbccddeeff"),
+        ("timestamp timestamp", r#"{"$timestamp":{"t":5,"i":6}}"#),
+        (
+            "regex regex",
+            r#"{"$regularExpression":{"pattern":"^a\"b","options":"i"}}"#,
+        ),
+        ("smallest minKey", r#"{"$minKey":1}"#),
+        (
+            "list array",
+            r#"[1,{"$numberLong":"2"},7.5,"a",null,{"b":2.0}]"#,
+        ),
+        ("nested object", r#"{"a":{"b.c":{"$numberDecimal":"1.0"}}}"#),
+        ("dot.ted int", "1"),
+        ("$dollar int", "2"),
+    ];
+    assert_eq!(found.len(), expected.len());
+    for ((column, cell), (heading, text)) in found.into_iter().zip(expected) {
+        let text = (heading != "nothing null").then(|| text.to_owned());
+        assert_eq!((&**column, cell), (heading, &text));
+    }
+}
+
+#[tokio::test]
+async fn shows_the_fields_that_come_later() {
+    let session = session(REPLICA_SET, true).await;
+    let (columns, rows) = read(&session, "db.mixed.find().sort({ _id: 1 })")
+        .await
+        .unwrap();
+    assert_eq!(
+        columns,
+        ["_id int", "v mixed", "n number", "(other fields) object"]
+    );
+    assert_eq!(rows.len(), 1505);
+    assert_eq!(rows[0], [some("1"), some("1"), some("1"), None]);
+    assert_eq!(rows[1], [some("2"), some("\"1\""), some("2.5"), None]);
+    assert_eq!(rows[2], [some("3"), some("[1]"), some("3.10"), None]);
+    assert_eq!(
+        rows[1503],
+        [some("2000"), None, some("5"), some(r#"{"late":"é"}"#)]
+    );
+    assert_eq!(
+        rows[1504],
+        [some("2001"), None, None, some(r#"{"n":"text"}"#)]
+    );
+    // A page has them all.
+    let (mut execution, statement) = session.open_table(&page("mixed")).await.unwrap();
+    let (columns, _) = run(&mut execution, &statement).await.unwrap();
+    assert_eq!(
+        headings(&columns),
+        ["_id int", "v mixed", "n int"]
+            .map(|name| { if name == "n int" { "n number" } else { name } })
+    );
+}
+
+#[tokio::test]
+async fn runs_what_it_says_it_runs() {
+    let session = session(REPLICA_SET, true).await;
+    for (text, columns, first, count) in [
+        (
+            "db.orders.countDocuments({ status: 'paid' })",
+            &["count long"][..],
+            &["1250"][..],
+            1,
+        ),
+        (
+            "db.orders.estimatedDocumentCount()",
+            &["count long"],
+            &["5000"],
+            1,
+        ),
+        ("db.nowhere.countDocuments()", &["count long"], &["0"], 1),
+        ("db.nowhere.find()", &[], &[], 0),
+        (
+            "db.orders.find().skip(4990).count()",
+            &["count long"],
+            &["10"],
+            1,
+        ),
+        (
+            "db.orders.distinct('status')",
+            &["status string"],
+            &["cancelled"],
+            4,
+        ),
+        (
+            "db.orders.findOne({ _id: 2 }, { status: 1 })",
+            &["_id int", "status string"],
+            &["2", "cancelled"],
+            1,
+        ),
+        (
+            "db.orders.find({ at: { $gte: ISODate('2025-07-01'), $lt: new Date('2025-07-02') } }, { _id: 1 })\n  .sort({ _id: -1 }).limit(3).hint({ _id: 1 }).comment('c').allowDiskUse()",
+            &["_id int"],
+            &["4368"],
+            3,
+        ),
+        (
+            "db.orders.aggregate([\n  { $group: { _id: '$status', total: { $sum: '$amount' }, n: { $sum: 1 } } },\n  { $sort: { _id: 1 } },\n], { allowDiskUse: true })",
+            &["_id string", "total decimal", "n int"],
+            &["cancelled", "624762.50", "1250"],
+            4,
+        ),
+        (
+            "db.aggregate([{ $documents: [{ a: 1 }] }])",
+            &["a int"],
+            &["1"],
+            1,
+        ),
+        (
+            "db.getSiblingDB('demo').ready.find()",
+            &["_id int"],
+            &["1"],
+            1,
+        ),
+        (
+            "db['odd \"name\".x'].find()",
+            &["_id int", "Été bool"],
+            &["1", "true"],
+            1,
+        ),
+    ] {
+        let (headings, rows) = read(&session, text)
+            .await
+            .unwrap_or_else(|e| panic!("{text}: {e}"));
+        assert_eq!(headings, columns, "{text}");
+        assert_eq!(rows.len(), count, "{text}");
+        if let Some(row) = rows.first() {
+            let row: Vec<_> = row.iter().flatten().collect();
+            assert_eq!(row, first, "{text}");
+        }
+    }
+    for text in [
+        "db.orders.find({ _id: 1 }).explain('executionStats')",
+        "db.orders.explain().aggregate([{ $match: { _id: 1 } }])",
+        "db.orders.explain().countDocuments({})",
+        "db.orders.explain().distinct('status')",
+    ] {
+        let (columns, rows) = read(&session, text)
+            .await
+            .unwrap_or_else(|e| panic!("{text}: {e}"));
+        assert_eq!(rows.len(), 1);
+        assert!(
+            columns.contains(&"queryPlanner object".into()),
+            "{text}: {columns:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn says_where_the_mistake_is() {
+    let session = session(REPLICA_SET, true).await;
+    let text = "db.orders.find({\n  status: paid\n})";
+    let Err(Error::Server { line, message, .. }) = read(&session, text).await else {
+        panic!("no error");
+    };
+    assert_eq!(line, Some(2), "{message}");
+}
+
+/// Users who can only read one database, with an account there or in `admin`.
+#[tokio::test]
+async fn works_for_a_user_with_few_rights() {
+    for user in ["reader", "local"] {
+        let mut config = config(REPLICA_SET, true);
+        config.user = user.into();
+        let session = connect(&MongoDriver, "mongodb", config).await.unwrap();
+        browse(&session).await;
+        assert_eq!(read(&session, CONTRACT_QUERY).await.unwrap().1, contract());
+    }
+}
+
+#[tokio::test]
+async fn never_goes_on_in_plaintext() {
+    let mut config = config(REPLICA_SET, true);
+    config.tls = Tls::Verify;
+    let refused = connect(&MongoDriver, "mongodb", config).await;
+    assert!(matches!(refused, Err(Error::Connection(_))));
+}
+
+#[test]
+fn every_product_can_enforce_read_only() {
+    assert!(
+        MongoDriver
+            .products()
+            .iter()
+            .all(|product| product.read_only)
+    );
+}

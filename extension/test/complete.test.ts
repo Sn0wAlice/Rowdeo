@@ -4,13 +4,21 @@ import { complete, define, enumValues, type Catalog } from "../src/complete.ts";
 import type { Node, Syntax } from "../src/messages.ts";
 
 const POSTGRES: Syntax = {
+  language: "sql",
   quote: '"',
   foldsCase: true,
   backslashEscapes: false,
   hashComments: false,
 };
-const MYSQL: Syntax = { quote: "`", foldsCase: false, backslashEscapes: true, hashComments: true };
+const MYSQL: Syntax = {
+  language: "sql",
+  quote: "`",
+  foldsCase: false,
+  backslashEscapes: true,
+  hashComments: true,
+};
 const SQL_SERVER: Syntax = {
+  language: "sql",
   quote: "[",
   foldsCase: false,
   backslashEscapes: false,

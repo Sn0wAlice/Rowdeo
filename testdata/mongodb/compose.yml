@@ -1,0 +1,45 @@
+# Local test databases. Throwaway credentials, reachable from this machine only.
+name: rowdeo-mongodb
+
+x-server: &server
+  mem_limit: 900m
+  environment:
+    MONGO_INITDB_ROOT_USERNAME: rowdeo
+    MONGO_INITDB_ROOT_PASSWORD: rowdeo_dev
+  volumes: ["./init.js:/docker-entrypoint-initdb.d/init.js:ro"]
+  command: ["--wiredTigerCacheSizeGB", "0.25"]
+  healthcheck: &healthy
+    # `ready` is the last collection of the seed file. The shell is slow to start.
+    test: ["CMD", "mongosh", "-u", "rowdeo", "-p", "rowdeo_dev", "--quiet", "--eval", "if (!db.getSiblingDB('demo').ready.findOne()) quit(1)"]
+    interval: 5s
+    timeout: 20s
+    retries: 30
+
+services:
+  # A replica set of one server.
+  mongodb:
+    <<: *server
+    image: mongo:9.0.9
+    entrypoint:
+      - bash
+      - -c
+      - |
+        head -c 48 /dev/urandom | base64 > /tmp/key && chmod 400 /tmp/key && chown mongodb /tmp/key
+        exec docker-entrypoint.sh mongod --replSet rs --keyFile /tmp/key --wiredTigerCacheSizeGB 0.25
+    command: []
+    healthcheck:
+      <<: *healthy
+      test: ["CMD", "mongosh", "-u", "rowdeo", "-p", "rowdeo_dev", "--quiet", "--eval", "try { rs.status() } catch { rs.initiate({ _id: 'rs', members: [{ _id: 0, host: 'localhost:27017' }] }) } if (!db.hello().isWritablePrimary || !db.getSiblingDB('demo').ready.findOne()) quit(1)"]
+    ports: ["127.0.0.1:56700:27017"]
+  mongodb8:
+    <<: *server
+    image: mongo:8.0.40
+    ports: ["127.0.0.1:56701:27017"]
+  mongodb7:
+    <<: *server
+    image: mongo:7.0.50
+    ports: ["127.0.0.1:56702:27017"]
+  percona:
+    <<: *server
+    image: percona/percona-server-mongodb:9.0.9-2
+    ports: ["127.0.0.1:56703:27017"]

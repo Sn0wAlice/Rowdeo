@@ -13,7 +13,7 @@ Rowdeo is in beta.
 ## What it does
 
 - **Documents.** Write Markdown in a `.rdeo` file, with blocks that hold a query: they become bars, lines, donuts, activity calendars and more when you run them. The last results stay on your computer, never in the file.
-- **Connect.** PostgreSQL, TimescaleDB, CockroachDB, YugabyteDB, Greenplum, RisingWave, QuestDB, H2, MySQL, MariaDB, TiDB, SingleStore, Apache Doris, StarRocks, SQL Server, ClickHouse, SQLite, PocketBase, libSQL and DuckDB. CSV, Parquet, Excel, Avro and Arrow files too.
+- **Connect.** PostgreSQL, TimescaleDB, CockroachDB, YugabyteDB, Greenplum, RisingWave, QuestDB, H2, MySQL, MariaDB, TiDB, SingleStore, Apache Doris, StarRocks, SQL Server, ClickHouse, MongoDB, SQLite, PocketBase, libSQL and DuckDB. CSV, Parquet, Excel, Avro and Arrow files too.
 - **Browse.** Databases, schemas, tables, views and columns, in a tree.
 - **Look.** Click a table to see its rows. Filter a column by value or by period, write your own `WHERE`, save the filters you use often, sort by a column, search what is loaded; more rows load as you scroll.
 - **History and library.** Find and rerun what you ran, keep your queries in folders and your tables at hand. All of it stays on your computer.

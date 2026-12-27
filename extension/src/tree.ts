@@ -23,7 +23,7 @@ const NOTHING: Can = {
 export type Element =
   | { type: "connection"; connection: Connection }
   | { type: "node"; connection: Connection; path: string[]; node: Node; can: Can }
-  | { type: "group"; label: string; children: Element[] }
+  | { type: "group"; label: string; open: boolean; children: Element[] }
   | { type: "message"; text: string; failed: boolean };
 
 export const ICONS: Record<NodeKind, string> = {
@@ -98,8 +98,8 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
       return item;
     }
     if (element.type === "group") {
-      const { label, children } = element;
-      const item = new vscode.TreeItem(label, label === GROUPS.table ? Expanded : Collapsed);
+      const { label, open, children } = element;
+      const item = new vscode.TreeItem(label, open ? Expanded : Collapsed);
       item.description = String(children.length);
       return item;
     }
@@ -189,10 +189,12 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
       if (!nodes.some(({ kind }) => kind in GROUPS)) {
         return children;
       }
+      const collections = (await this.#sidecar.language(connection.driver)) === "mongodb";
       return Object.entries(GROUPS)
         .map(([kind, label]) => ({
           type: "group" as const,
-          label,
+          label: collections && kind === "table" ? "Collections" : label,
+          open: kind === "table",
           children: children.filter(({ node }) => node.kind === kind),
         }))
         .filter((group) => group.children.length > 0);

@@ -57,6 +57,7 @@ Rowdeo is in beta. [Install it](Getting-Started#install) from the VS Code Market
 | [StarRocks](MySQL#editing) | yes | no | no |
 | [SQL Server](SQL-Server) | yes | add, update, delete | yes |
 | [ClickHouse](ClickHouse) | yes | add only | yes |
+| [MongoDB, Percona Server for MongoDB](MongoDB) | yes | no | yes |
 | [SQLite](SQLite) | yes | add, update, delete | yes |
 | [PocketBase](SQLite#pocketbase) | yes | add, update, delete | yes |
 | [libSQL](SQLite#libsql) | yes | add, update, delete | no |

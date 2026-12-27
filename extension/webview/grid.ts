@@ -148,7 +148,7 @@ function empty(): Empty | undefined {
       return {
         scene: "logo",
         title: "Run a query to rope in some rows",
-        text: `Open a SQL file and press ${RUN_KEYS}. With a selection, only the selection runs.`,
+        text: `Open a query file and press ${RUN_KEYS}. With a selection, only the selection runs.`,
         actions: [
           {
             label: "New Query",

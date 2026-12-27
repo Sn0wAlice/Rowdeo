@@ -45,7 +45,7 @@ document.body.innerHTML = `
     <button class="show-explore quiet" aria-pressed="false">Explore</button>
   </span>
   <form class="field">
-    <label>WHERE <input class="filter" spellcheck="false" placeholder="amount > 100 AND name LIKE 'A%'"></label>
+    <label><span class="language">WHERE</span> <input class="filter" spellcheck="false" placeholder="amount > 100 AND name LIKE 'A%'"></label>
     ${tool("saved-filters", "bookmark", "Saved Filters")}
     <button class="apply quiet">Apply</button>
   </form>
@@ -378,7 +378,7 @@ function empty(): Empty | undefined {
       ? {
           scene: "miss",
           title,
-          text: `Only the ${number.format(rows.count)} loaded rows were searched. To search the whole table, use WHERE.`,
+          text: `Only the ${number.format(rows.count)} loaded rows were searched. To search the whole table, use ${find(".language").textContent}.`,
           actions: [clear, { label: "Load More", run: loadMore }],
         }
       : { scene: "miss", title, actions: [clear] };
@@ -701,6 +701,10 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
   switch (data.type) {
     case "open":
       find(".views").hidden = !data.canExplore;
+      if (data.language === "mongodb") {
+        find(".language").textContent = "FIND";
+        filter.placeholder = '{ status: "paid", amount: { $gt: 100 } }';
+      }
       if (data.filter !== null) {
         if (hasUnsaved()) {
           return;

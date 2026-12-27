@@ -37,6 +37,13 @@ const CLICKHOUSE: &str = "SELECT * FROM values('id Nullable(Int64), name String,
     (2, 'b', -0.001, false, '1999-12-31 23:59:59'),
     (1, 'é🦀 \\'q\\' \\\\ ;', 1.5, true, '2024-02-29 01:02:03.5'),
     (NULL, 'none', NULL, NULL, NULL))";
+const MONGODB: &str = r#"db.aggregate([{ $documents: [
+    { id: NumberLong(2), name: 'b', price: NumberDecimal('-0.001'), active: false,
+      moment: ISODate('1999-12-31T23:59:59Z') },
+    { id: NumberLong(1), name: "é🦀 'q' \\ ;", price: NumberDecimal('1.5'), active: true,
+      moment: ISODate('2024-02-29T01:02:03.5Z') },
+    { id: null, name: 'none', price: null, active: null, moment: null },
+] }])"#;
 
 struct Combiner {
     sidecar: Sidecar,
@@ -143,13 +150,18 @@ fn combines(product: &str, sql: &str, typed: bool) {
         } else {
             "BIGINT"
         };
+        // Its dates are moments in UTC, and say so.
+        let moment = match product {
+            "mongodb" => "TIMESTAMP WITH TIME ZONE",
+            _ => "TIMESTAMP",
+        };
         let expected = [
             "VARCHAR",
             "BIGINT",
             "VARCHAR",
             "DECIMAL(38,3)",
             boolean,
-            "TIMESTAMP",
+            moment,
         ];
         assert_eq!(types, expected, "{product}");
     }
@@ -171,6 +183,7 @@ combines! {
     duckdb: DUCKDB, true;
     postgres: POSTGRES, true;
     clickhouse: CLICKHOUSE, true;
+    mongodb: MONGODB, true;
     mysql: MYSQL, true;
     mariadb: MYSQL, true;
     sqlserver: SQLSERVER, true;

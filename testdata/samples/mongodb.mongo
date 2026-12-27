@@ -1,0 +1,16 @@
+// Select a statement and press Cmd+Alt+Enter, or run the whole file with the ▷ button.
+
+db.orders.find({ status: "paid", amount: { $gt: NumberDecimal("900") } }).sort({ at: -1 }).limit(50)
+
+db.orders.aggregate([
+  { $group: { _id: "$status", total: { $sum: "$amount" }, orders: { $sum: 1 } } },
+  { $sort: { total: -1 } },
+])
+
+// Every awkward type: nothing may be rounded or lost.
+db.types.find()
+
+// Fields and types that change on the way: see the last column.
+db.mixed.find().sort({ _id: 1 })
+
+db.orders.find({ "customer.city": "Lyon" }).explain("executionStats")

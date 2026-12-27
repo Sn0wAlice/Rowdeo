@@ -6,6 +6,7 @@ import type {
   CopyRequest,
   GridCommand,
   JsonRequest,
+  Language,
   PlacesRequest,
   RowPlaces,
   RowsJson,
@@ -81,7 +82,11 @@ export async function rowPlaces(
 }
 
 /** `target` is undefined when the rows are not those of a table. */
-function choices({ columns, keys }: CopiedRows & { keys: unknown }, target?: Target): Choice[] {
+function choices(
+  { columns, keys }: CopiedRows & { keys: unknown },
+  language: Language,
+  target?: Target,
+): Choice[] {
   const fixed = [...(target?.computed ?? []), target?.rowid];
   const written = columns.filter(({ name }) => !fixed.includes(name));
   const updated = written.filter(({ name }) => !target?.key.includes(name));
@@ -104,7 +109,7 @@ function choices({ columns, keys }: CopiedRows & { keys: unknown }, target?: Tar
     { format: "markdown", label: "Markdown" },
     { format: "html", label: "HTML" },
     { format: "xml", label: "XML" },
-    ...(sql.length > 0 ? [separator, ...sql] : []),
+    ...(sql.length > 0 && language === "sql" ? [separator, ...sql] : []),
   ];
 }
 
@@ -124,8 +129,9 @@ export async function copyAs(
     return;
   }
   const { columns, rows, keys } = request;
+  const language = await sidecar.language(product);
   const size = `${count(rows.length, "row")} × ${count(columns.length, "column")}`;
-  const picked = await vscode.window.showQuickPick(choices(request, target), {
+  const picked = await vscode.window.showQuickPick(choices(request, language, target), {
     title: `Copy ${size} as`,
     placeHolder: "Choose a format",
   });

@@ -34,6 +34,7 @@
 - [MySQL, MariaDB, TiDB…](MySQL)
 - [SQL Server](SQL-Server)
 - [ClickHouse](ClickHouse)
+- [MongoDB](MongoDB)
 - [SQLite, PocketBase, libSQL](SQLite)
 - [DuckDB, CSV, Parquet, Excel…](DuckDB)
 

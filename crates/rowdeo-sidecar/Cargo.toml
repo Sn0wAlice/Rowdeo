@@ -16,6 +16,7 @@ parquet.workspace = true
 rowdeo-clickhouse = { path = "../rowdeo-clickhouse" }
 rowdeo-core.workspace = true
 rowdeo-duckdb = { path = "../rowdeo-duckdb", default-features = false }
+rowdeo-mongodb = { path = "../rowdeo-mongodb" }
 rowdeo-mysql = { path = "../rowdeo-mysql" }
 rowdeo-postgres = { path = "../rowdeo-postgres" }
 rowdeo-sqlite = { path = "../rowdeo-sqlite" }

@@ -21,7 +21,7 @@ const PICTURES: Record<Picture, readonly string[]> = {
   table: [],
 };
 const SETTINGS = ["connection", "chart", "title", "x", "y", "order"];
-const EXAMPLE = "Leave an empty line between the settings and the SQL.";
+const EXAMPLE = "Leave an empty line between the settings and the query.";
 
 export interface Rdeo {
   /** As marked reads it, with a `rowdeo` token in place of each block. */
@@ -45,7 +45,7 @@ export function parseDocument(text: string): Rdeo {
   return { content, blocks };
 }
 
-/** Settings, one `name: value` per line, then an empty line, then SQL. */
+/** Settings, one `name: value` per line, then an empty line, then the query. */
 export function parseBlock(text: string): Block {
   const lines = text.split(/\r?\n/);
   const start = lines.findIndex((line) => line.trim() !== "");

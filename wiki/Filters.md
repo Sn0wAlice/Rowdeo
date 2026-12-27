@@ -1,6 +1,6 @@
 # Filter rows
 
-A [table tab](Browse-Tables#the-table-tab) has one filter: the text after `WHERE`. Write it yourself, let the columns write it for you, or do both. The server filters, so the whole table is searched. **Rows**, [**Explore**](Explore-Tables) and [**Export…**](Export-Rows) all use it.
+A [table tab](Browse-Tables#the-table-tab) has one filter: the text after `WHERE`. On MongoDB it is [an object](MongoDB#the-table-tab), and columns have no filter of their own yet. Write it yourself, let the columns write it for you, or do both. The server filters, so the whole table is searched. **Rows**, [**Explore**](Explore-Tables) and [**Export…**](Export-Rows) all use it.
 
 ## Filter a column
 
