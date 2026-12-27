@@ -6,6 +6,9 @@
 | --- | --- |
 | `Cmd+Alt+Enter`, `Ctrl+Alt+Enter` | Run the file, or the selection |
 | `Ctrl+Space` | Show the [suggestions](Run-Queries#suggestions) |
+| `Shift+Alt+F`, `Ctrl+Shift+I` on Linux | [Format](Run-Queries#format) the file |
+| `Cmd+K Cmd+F`, `Ctrl+K Ctrl+F` | Format the selected statements |
+| `F12`, `Alt+F12` | [Go to the definition](Run-Queries#go-to-a-definition) of a table or an alias, or peek at it |
 
 Change them in the Keyboard Shortcuts of VS Code: the command that runs is `rowdeo.runQuery`, and those of a grid are `rowdeo.copyAs` and `rowdeo.goToColumn`.
 

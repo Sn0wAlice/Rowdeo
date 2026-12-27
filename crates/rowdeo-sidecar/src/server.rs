@@ -18,7 +18,7 @@ use futures_util::{
 };
 use rowdeo_core::{
     Batch, Canceller, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, ExploreQuery,
-    Session, TableQuery, Target, Transaction, Values, async_trait, filter,
+    Session, TableQuery, Target, Transaction, Values, async_trait, filter, layout,
     lex::{self, Control, Token},
     relations,
 };
@@ -320,6 +320,15 @@ struct ListenParams {
     channels: Vec<String>,
 }
 
+#[derive(Deserialize)]
+struct LayoutParams {
+    /// Each database reads SQL its own way.
+    product: String,
+    sql: String,
+    /// Of one level.
+    indent: String,
+}
+
 /// Like a query, on the statements of a dashboard.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -555,6 +564,8 @@ impl Server {
             "apply" => rpc::params(params).and_then(|p| self.apply(p)),
             "search" => rpc::params(params).and_then(|p| self.search(p)),
             "relations" => rpc::params(params).and_then(|p| self.relations(p)),
+            "definition" => rpc::params(params).and_then(|p| self.definition(p)),
+            "layout" => rpc::params(params).and_then(|p| self.layout(&p)),
             "filters" => rpc::params(params).and_then(|p| self.filters(p)),
             "filter" => rpc::params(params).and_then(|p| self.filter(p)),
             "related" => rpc::params(params).and_then(|p| self.related(&p)),
@@ -928,6 +939,18 @@ impl Server {
     fn target(&self, params: IntrospectParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
         let session = self.session(&params.session_id)?.session;
         Ok(async move { Ok(json!(session.target(&params.path).await?)) }.boxed())
+    }
+
+    fn definition(&self, params: IntrospectParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let session = self.session(&params.session_id)?.session;
+        Ok(async move { Ok(json!({ "sql": session.definition(&params.path).await? })) }.boxed())
+    }
+
+    /// Needs no connection, and runs nothing.
+    fn layout(&self, params: &LayoutParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let driver = self.driver(&params.product)?;
+        let edits = layout::edits(&params.sql, driver.as_ref(), &params.indent)?;
+        Ok(async move { Ok(json!({ "edits": edits })) }.boxed())
     }
 
     fn relations(&self, params: IntrospectParams) -> Result<BoxFuture<'static, Reply>, RpcError> {

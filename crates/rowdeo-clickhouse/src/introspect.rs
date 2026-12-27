@@ -66,6 +66,17 @@ pub async fn sorting_key(client: &Client, database: &str, table: &str) -> Result
     Ok(keys.pop().map(|(key, _)| key).unwrap_or_default())
 }
 
+/// The statement that makes a table or a view, where the server hides the passwords.
+pub async fn definition(client: &Client, database: &str, table: &str) -> Result<Option<String>> {
+    let options = QueryOptions::new()
+        .param_string("database", database)
+        .param_string("table", table);
+    let sql = "SELECT create_table_query, '' FROM system.tables
+        WHERE database = {database:String} AND name = {table:String}";
+    let mut found = text_pairs(&client.with_options(options), sql).await?;
+    Ok(found.pop().map(|(sql, _)| sql))
+}
+
 /// Neither a view, a dictionary nor a table of the server itself.
 pub async fn accepts_rows(client: &Client, database: &str, table: &str) -> Result<bool> {
     let options = QueryOptions::new()

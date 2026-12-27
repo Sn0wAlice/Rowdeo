@@ -1,5 +1,6 @@
 //! PostgreSQL, and the databases that speak its protocol.
 
+mod definition;
 mod edit;
 mod execution;
 mod explore;
@@ -267,6 +268,15 @@ impl Session for PostgresSession {
         let path = table_path(path)?;
         let browsing = self.browse(&path[0]).await?;
         introspect::relations(&browsing.client, &self.connector.flavor, path).await
+    }
+
+    async fn definition(&self, path: &[String]) -> Result<Option<String>> {
+        let [database, schema, relation] = table_path(path)?;
+        if !self.connector.flavor.definitions {
+            return Ok(None);
+        }
+        let browsing = self.browse(database).await?;
+        definition::read(&browsing.client, schema, relation).await
     }
 
     async fn filters(&self, path: &[String]) -> Result<Filters> {

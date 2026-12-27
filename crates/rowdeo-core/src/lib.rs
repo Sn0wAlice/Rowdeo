@@ -4,6 +4,7 @@ mod edit;
 pub mod explore;
 pub mod filter;
 pub mod import;
+pub mod layout;
 pub mod lex;
 mod place;
 mod product;
@@ -271,6 +272,10 @@ pub trait Driver: Send + Sync {
         let name = name.replace(end, &format!("{end}{end}"));
         format!("{quote}{name}{end}")
     }
+    /// Whether a column without a name gets the very text of its expression, spaces included.
+    fn headings_are_text(&self) -> bool {
+        false
+    }
     /// Whether a statement may commit the transaction it runs in, even when it then fails.
     fn commits(&self, _statement: &str) -> bool {
         false
@@ -326,6 +331,11 @@ pub trait Session: Send + Sync {
     /// what the names suggest where nothing is declared.
     async fn relations(&self, _path: &[String]) -> Result<Vec<Relation>> {
         Ok(vec![])
+    }
+    /// The statements that make the table or the view at `path`: those of the server where it keeps
+    /// them, or else written from its catalog. `None` when Rowdeo cannot read them there.
+    async fn definition(&self, _path: &[String]) -> Result<Option<String>> {
+        Ok(None)
     }
     /// How to find `text` in the table at `path`, as the grid would show it. Only for the products
     /// that have `Capabilities::search`.

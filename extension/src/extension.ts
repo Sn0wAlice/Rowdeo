@@ -6,8 +6,10 @@ import { Completion } from "./completion.ts";
 import { addressOf, Connections } from "./connections.ts";
 import { chooseButtons } from "./gridTools.ts";
 import { askGrid } from "./copy.ts";
+import { connectionBehind, Definitions } from "./definitions.ts";
 import { Documents } from "./documents.ts";
 import { exportQuery, exportTable } from "./export.ts";
+import { Formatting } from "./formatting.ts";
 import { openConnectionForm, showError } from "./form.ts";
 import { Imports } from "./import.ts";
 import { driverIcon, writableBadge } from "./icons.ts";
@@ -87,7 +89,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // Which connection each SQL file runs on.
   const fileKey = (uri: vscode.Uri): string => `connection:${uri.toString()}`;
   const connectionOf = (uri: vscode.Uri): Connection | undefined =>
-    connections.get(workspaceState.get(fileKey(uri), ""));
+    connections.get(connectionBehind(uri) ?? workspaceState.get(fileKey(uri), ""));
 
   const transactions = new Transactions(started, connections, context, () => {
     const document = vscode.window.activeTextEditor?.document;
@@ -95,6 +97,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   });
 
   const completion = new Completion(started, connections, connectionOf);
+  const definitions = new Definitions(started, connections, completion, connectionOf);
+  const formatting = new Formatting(started, connectionOf);
 
   /** The user chose it for a file: suggestions need it open. Running the file tells the errors. */
   const openFor = (connection: Connection): void => {
@@ -244,6 +248,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.window.registerFileDecorationProvider(writableBadge),
     vscode.window.registerCustomEditorProvider(Documents.id, documents),
     vscode.languages.registerCompletionItemProvider("sql", completion, ...Completion.triggers),
+    definitions,
+    vscode.languages.registerDefinitionProvider("sql", definitions),
+    vscode.workspace.registerTextDocumentContentProvider(Definitions.scheme, definitions),
+    vscode.languages.registerDocumentFormattingEditProvider("sql", formatting),
+    vscode.languages.registerDocumentRangeFormattingEditProvider("sql", formatting),
     tree.onDidChangeTreeData(() => {
       completion.forget();
     }),

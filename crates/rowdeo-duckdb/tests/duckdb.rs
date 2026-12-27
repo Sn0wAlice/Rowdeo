@@ -715,3 +715,51 @@ async fn reads_places() {
     rowdeo_testkit::check_places(&DuckDbDriver, &*session, sql, &texts).await;
     assert!(DuckDbDriver.place("GEOMETRY[]", "[]").is_none());
 }
+
+#[tokio::test]
+async fn a_query_laid_out_gives_the_same_rows() {
+    let queries = [
+        "select a+  1,count( * ) ,  ( 2 ),  a  from (select 1 as a) t group by a",
+        "select [1,2,3][1:2]  as b, {'x':  1} as c, 5//2 as d",
+        "select * exclude (a)  from (select 1 as a,2 as b) t where b=2",
+    ];
+    let folder = Folder::new();
+    let session = connect("duckdb", &folder.path("test.duckdb"), true).await;
+    rowdeo_testkit::check_layout(&DuckDbDriver, session.unwrap().as_ref(), &queries).await;
+}
+
+#[tokio::test]
+async fn shows_definitions() {
+    let folder = Folder::new();
+    let session = connect("duckdb", &folder.path("test.duckdb"), false).await;
+    let session = session.unwrap();
+    let table = r#"CREATE TABLE "def ""x""" (
+            id bigint PRIMARY KEY, a text DEFAULT 'b;' NOT NULL,
+            c struct(d int, e text), CHECK (id > 0));
+        CREATE INDEX def_a ON "def ""x""" (a);"#;
+    let drop = r#"DROP TABLE IF EXISTS "def ""x""""#;
+    let check = rowdeo_testkit::check_definition;
+    let path = ["main", r#"def "x""#];
+    let found = check(&DuckDbDriver, session.as_ref(), &path, table, drop).await;
+    assert!(found.contains("CREATE INDEX"), "{found}");
+    let view = "CREATE VIEW def_view AS SELECT 1 AS a, 'b' AS c WHERE 1 = 1";
+    let drop = "DROP VIEW IF EXISTS def_view";
+    check(
+        &DuckDbDriver,
+        session.as_ref(),
+        &["main", "def_view"],
+        view,
+        drop,
+    )
+    .await;
+}
+
+#[test]
+fn lays_out_whole_scripts() {
+    for script in [
+        include_str!("../../../testdata/duckdb/init.sql"),
+        include_str!("../../../testdata/samples/duckdb.sql"),
+    ] {
+        rowdeo_testkit::lay_out(&DuckDbDriver, script);
+    }
+}

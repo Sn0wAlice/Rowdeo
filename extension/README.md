@@ -24,6 +24,7 @@ Rowdeo is in beta.
 - **Format.** Show a column as amounts, percentages, links, indented JSON, UUID or hexadecimal. Only the display changes: copies, edits and exports keep the exact values.
 - **Query.** Run a whole `.sql` file or just the selection. Several statements give several results.
 - **Complete.** Tables, columns, keywords and enum values are suggested as you type.
+- **Read SQL.** Format a file or a selection: only spaces and line breaks change. `F12` goes to an alias, or to the statements that make a table or a view.
 - **Make the grid yours.** Go to a column by its name, show rows as columns to compare them, and hide the buttons you never use. A click on a table opens a preview, and the next one takes its place.
 - **Handle big results.** Rows load in batches and the grid only draws what you see. Loading pauses after a million rows; change that with `rowdeo.results.maxRows`.
 - **Copy.** Select cells, rows or columns and copy them as CSV, JSON, Markdown, HTML, XML, `INSERT`, `UPDATE` or an `IN` list, in the SQL of your database.

@@ -1129,3 +1129,79 @@ async fn ends_nested_transactions_and_sees_those_that_an_error_ends() {
     let state = execution.transaction().await.unwrap();
     assert_eq!(state, rowdeo_core::Transaction::None);
 }
+
+#[tokio::test]
+async fn a_query_laid_out_gives_the_same_rows() {
+    let queries = [
+        "select [a  b]  from (select 1 [a  b]) t where [a  b]=1",
+        "select x, y  from (values (1),(2)) v(x) cross apply (select 3 y) w
+            order by x offset 0 rows fetch next 1 rows only",
+        "select top 1 N'c  d'  as e from sys.objects with (nolock) where object_id> -1",
+    ];
+    let session = connect(true).await;
+    rowdeo_testkit::check_layout(&SqlServerDriver, session.as_ref(), &queries).await;
+}
+
+#[tokio::test]
+async fn shows_definitions() {
+    let session = connect(false).await;
+    let mut execution = session.open().await.unwrap();
+    for sql in [
+        "DROP TABLE IF EXISTS scratch.[def [x]]]",
+        "DROP TABLE IF EXISTS scratch.def_parents",
+        "CREATE TABLE scratch.def_parents (a int, b nvarchar(9), PRIMARY KEY (a, b))",
+    ] {
+        run(&mut execution, sql).await.unwrap();
+    }
+    let table = "CREATE TABLE scratch.[def [x]]] (
+            id bigint IDENTITY(5, 2) NOT NULL CONSTRAINT def_key PRIMARY KEY NONCLUSTERED,
+            name varchar(20) COLLATE Latin1_General_BIN2 NOT NULL
+                CONSTRAINT def_name DEFAULT 'a''b',
+            twice AS id * 2 PERSISTED NOT NULL,
+            half AS id / 2,
+            parent int NULL, code nvarchar(9) NULL, price decimal(10, 2) NULL, big varchar(max),
+            CONSTRAINT def_unique UNIQUE (code DESC, parent),
+            CONSTRAINT def_check CHECK (id > 0),
+            CONSTRAINT def_parent FOREIGN KEY (parent, code) REFERENCES scratch.def_parents
+                ON DELETE SET NULL
+        );
+        CREATE INDEX def_index ON scratch.[def [x]]] (name, parent DESC) INCLUDE (price)
+            WHERE parent > 5;";
+    let drop = "DROP TABLE IF EXISTS scratch.[def [x]]]";
+    let check = rowdeo_testkit::check_definition;
+    let path = ["demo", "scratch", "def [x]"];
+    let found = check(&SqlServerDriver, session.as_ref(), &path, table, drop).await;
+    run(&mut execution, "DROP TABLE scratch.def_parents")
+        .await
+        .unwrap();
+    for part in [
+        "IDENTITY(5, 2)",
+        "COLLATE Latin1_General_BIN2",
+        "PERSISTED",
+        "ON DELETE SET NULL",
+        "[code] DESC, [parent]",
+        "INCLUDE ([price]) WHERE",
+    ] {
+        assert!(found.contains(part), "{part}: {found}");
+    }
+    let view = "CREATE VIEW scratch.def_view AS  SELECT 1 AS a";
+    let drop = "DROP VIEW IF EXISTS scratch.def_view";
+    let path = ["demo", "scratch", "def_view"];
+    check(&SqlServerDriver, session.as_ref(), &path, view, drop).await;
+}
+
+#[test]
+fn lays_out_whole_scripts() {
+    let script = "select  1\nGO 3\ndeclare @a  int = 1; select  @a\ngo\nselect  2 as [a  b]\nGO\n";
+    let laid = rowdeo_testkit::lay_out(&SqlServerDriver, script);
+    let expected = script
+        .replace("select  1", "select 1")
+        .replace("select  2", "select 2");
+    assert_eq!(laid, expected);
+    for script in [
+        include_str!("../../../testdata/sqlserver/sqlserver.sql"),
+        include_str!("../../../testdata/samples/sqlserver.sql"),
+    ] {
+        rowdeo_testkit::lay_out(&SqlServerDriver, script);
+    }
+}

@@ -1,6 +1,7 @@
 //! SQL Server driver.
 
 mod client;
+mod definition;
 mod edit;
 mod execution;
 mod explore;
@@ -235,6 +236,10 @@ impl Session for SqlServerSession {
 
     async fn relations(&self, path: &[String]) -> Result<Vec<Relation>> {
         introspect::relations(&mut *self.browse().await?, path).await
+    }
+
+    async fn definition(&self, path: &[String]) -> Result<Option<String>> {
+        definition::read(&mut *self.browse().await?, Path::of(path)?).await
     }
 
     async fn search(&self, path: &[String], text: &str) -> Result<Search> {

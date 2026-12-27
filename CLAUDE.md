@@ -34,6 +34,8 @@ Links between tables come from `Session::relations` (`rowdeo-core/src/relations.
 
 `src/complete.ts` decides what the SQL editor suggests, and is tested alone; `completion.ts` feeds it with `introspect`. What depends on the database comes from its driver: `Driver::syntax` (quotes, case), `Session::location` (where a table named alone is looked for), and enum values in the type of the column.
 
+`src/formatting.ts` gives VS Code the edits that `rowdeo-core/src/layout.rs` writes (`layout` in the sidecar, without a connection). Only whitespace changes: the result is read again, and what differs in any other way, or is not known, stays as it was. `src/definitions.ts` goes to aliases, `WITH` names and tables (`define` in `complete.ts`, tested alone); the statements of a table come from `Session::definition` and open in a read-only document.
+
 `webview/viewer.ts` is the grid of results and tables. `webview/selection.ts` says which cells are selected, and `src/copy.ts` copies them: the sidecar writes every format (`format.rs`), and the driver every value and name in SQL (`rowdeo-core/src/script.rs`). That SQL is text for the user; what Rowdeo runs has bound values. VS Code does not say which webview has the keyboard, so grids tell it (`rowdeo.gridFocus`).
 
 `src/live.ts` opens the tab with the messages of some channels (`webview/live.ts`; `webview/heard.ts` holds its logic, and is tested alone). For the sidecar, `listen` is a query whose rows never end: `fetch` answers when there is a message, and `cancel` ends it. The driver (`rowdeo-postgres/src/listen.rs`) always reads the socket, since a listener that falls behind fills the queue of the server: it drops the oldest messages, and the gap in their numbers says so.

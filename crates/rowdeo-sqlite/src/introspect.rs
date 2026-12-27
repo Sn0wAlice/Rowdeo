@@ -107,6 +107,17 @@ pub async fn columns(connection: &mut dyn Connection, relation: &str) -> Result<
     Ok(nodes.collect())
 }
 
+/// The text SQLite keeps, as the user wrote it, with that of its indexes and triggers.
+pub async fn definition(connection: &mut dyn Connection, relation: &str) -> Result<Option<String>> {
+    let sql = "SELECT sql FROM sqlite_schema
+        WHERE tbl_name = ?1 AND sql IS NOT NULL
+        ORDER BY type NOT IN ('table', 'view'), type, name";
+    let name = vec![Value::Text(relation.into())];
+    let rows = connection.query(sql, name).await?;
+    let statements: Vec<_> = rows.iter().map(|row| text(&row[0])).collect();
+    Ok((!statements.is_empty()).then(|| format!("{};\n", statements.join(";\n\n"))))
+}
+
 pub async fn table(connection: &mut dyn Connection, relation: &str) -> Result<Table> {
     let name = || vec![Value::Text(relation.into())];
     let sql = "SELECT type, wr, strict FROM pragma_table_list WHERE schema = 'main' AND name = ?1";

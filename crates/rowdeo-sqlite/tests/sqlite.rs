@@ -992,3 +992,45 @@ async fn reads_loose_foreign_keys() {
     let expected = [("Pairs", "y,z", "b,a"), ("users_x", "x", "ID")].map(owned);
     assert_eq!(found, expected);
 }
+
+#[tokio::test]
+async fn a_query_laid_out_gives_the_same_rows() {
+    let queries = [
+        // The name of a column is the text of its expression.
+        "select a+  1,count( * ) ,  ( 2 ),  a  from (select 1 as a) t group by a",
+        "select [a+  1]  from (select a+  1 from (select 1 as a) t) u",
+        r#"select '{"a":  1}'->>'a'  as b, x'ff' as c , 1==1 as d"#,
+    ];
+    let folder = Folder::new();
+    let session = connect(&folder.path("test.db"), true).await.unwrap();
+    rowdeo_testkit::check_layout(&SqliteDriver, session.as_ref(), &queries).await;
+}
+
+#[tokio::test]
+async fn shows_definitions() {
+    let folder = Folder::new();
+    let session = connect(&folder.path("test.db"), false).await.unwrap();
+    let table = r#"CREATE TABLE "def ""x""" (id INTEGER PRIMARY KEY,  -- the key
+            a text DEFAULT 'b;');
+        CREATE INDEX def_a ON "def ""x""" (a) WHERE a > '';"#;
+    let drop = r#"DROP TABLE IF EXISTS "def ""x""""#;
+    let check = rowdeo_testkit::check_definition;
+    let path = [r#"def "x""#];
+    let found = check(&SqliteDriver, session.as_ref(), &path, table, drop).await;
+    // As it was written.
+    assert!(found.contains("-- the key"), "{found}");
+    assert!(found.contains("CREATE INDEX"), "{found}");
+    let view = "CREATE VIEW def_view AS SELECT 1 AS a";
+    let drop = "DROP VIEW IF EXISTS def_view";
+    check(&SqliteDriver, session.as_ref(), &["def_view"], view, drop).await;
+}
+
+#[test]
+fn lays_out_whole_scripts() {
+    for script in [
+        include_str!("../../../testdata/sqlite/init.sql"),
+        include_str!("../../../testdata/samples/sqlite.sql"),
+    ] {
+        rowdeo_testkit::lay_out(&SqliteDriver, script);
+    }
+}

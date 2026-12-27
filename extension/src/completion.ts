@@ -1,7 +1,7 @@
 // Suggestions of the SQL editor: feeds `complete.ts` with what the servers say.
 
 import * as vscode from "vscode";
-import { complete, type Suggestion } from "./complete.ts";
+import { complete, type Catalog, type Suggestion } from "./complete.ts";
 import type { Connections } from "./connections.ts";
 import type { Connection, Node, Syntax } from "./messages.ts";
 import type { Sidecar } from "./sidecar.ts";
@@ -58,7 +58,7 @@ export class Completion implements vscode.CompletionItemProvider {
     const { start, end, items } = await complete(
       sql,
       document.offsetAt(position),
-      await this.#catalog(this.#connectionOf(document.uri)),
+      await this.catalog(this.#connectionOf(document.uri)),
     );
     const range = new vscode.Range(document.positionAt(start), document.positionAt(end));
     // The editor only accepts to replace something on the line of the cursor.
@@ -87,8 +87,8 @@ export class Completion implements vscode.CompletionItemProvider {
     });
   }
 
-  /** Typing never opens a connection: without one, only the words of SQL are suggested. */
-  async #catalog(connection: Connection | undefined): Promise<Parameters<typeof complete>[2]> {
+  /** Typing never opens a connection: without one, nothing is known of the database. */
+  async catalog(connection: Connection | undefined): Promise<Catalog> {
     const nothing = { syntax: STANDARD, location: [], children: () => Promise.resolve([]) };
     if (!connection || !this.#connections.isConnected(connection.id)) {
       return nothing;

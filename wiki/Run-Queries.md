@@ -19,6 +19,38 @@ Names that need quotes get them. `Ctrl+Space` shows the list again.
 
 Typing never opens a connection. Choosing one for the file does, and so does running it; until then, only keywords are suggested. A table created a moment ago can take a minute to show up: **Refresh** in the Connections view makes it immediate.
 
+## Format
+
+**Format Document** (`Shift+Alt+F` on macOS and Windows, `Ctrl+Shift+I` on Linux) puts each clause on its line and breaks what is too long. **Format Selection** (`Cmd+K Cmd+F` or `Ctrl+K Ctrl+F`) does it for the statements that the selection touches. The indentation is the one of the editor.
+
+Only spaces and line breaks change. The case, the quotes, the texts and the comments stay as you wrote them, and Rowdeo reads the result again before it touches the file: if anything but the spacing differs, the statement stays as it was.
+
+- The file needs [its connection](#which-connection), since databases do not read SQL alike. It can be closed.
+- Procedures, functions, triggers, `GRANT`, `COPY` and the scripts of SQL Server with variables are left alone. So is a statement with a missing quote or parenthesis.
+- On MySQL, MariaDB, SQLite and their cousins, a column without a name is called like its expression, spaces included. In such a column, spaces do not change: `a+1` stays `a+1`.
+
+## Go to a definition
+
+`F12`, or `Cmd`+click on macOS and `Ctrl`+click elsewhere:
+
+- on an alias, goes to where the query gives it;
+- on a name of `WITH`, goes to its query;
+- on a table or a view, opens the statements that make it, in a tab that cannot be edited. `F12` works there too.
+
+`Alt+F12` shows them without leaving the file. Columns and functions have no definition yet.
+
+Tables need the connection of the file to be open. As for suggestions, this never opens one.
+
+| Database | Where the definition of a table comes from |
+|---|---|
+| MySQL, MariaDB, ClickHouse, DuckDB | The server writes it |
+| SQLite, libSQL, PocketBase | The text that made it, with its indexes and triggers |
+| PostgreSQL | Rowdeo writes it from the catalog: columns, constraints, indexes, triggers. Comments, privileges, policies and other options are not in it |
+| SQL Server | Rowdeo writes it from the catalog: columns, constraints, indexes. Triggers, permissions, partitions and other options are not in it |
+| The others, data files | Not yet |
+
+The query of a view always comes from the server.
+
 ## Several statements
 
 Separate them with `;`, or with `GO` [on SQL Server](SQL-Server#sql-files). They run in order. If one fails, the following ones do not run.

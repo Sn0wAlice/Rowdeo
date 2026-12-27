@@ -98,6 +98,10 @@ impl Driver for SqliteDriver {
         split::DIALECT
     }
 
+    fn headings_are_text(&self) -> bool {
+        true
+    }
+
     fn kind(&self, type_name: &str) -> Kind {
         script::kind(type_name)
     }
@@ -236,6 +240,11 @@ impl Session for SqliteSession {
     async fn relations(&self, path: &[String]) -> Result<Vec<Relation>> {
         let mut connection = self.connector.connect().await?;
         introspect::relations(&mut *connection, table_name(path)?).await
+    }
+
+    async fn definition(&self, path: &[String]) -> Result<Option<String>> {
+        let mut connection = self.connector.connect().await?;
+        introspect::definition(&mut *connection, table_name(path)?).await
     }
 
     async fn filters(&self, path: &[String]) -> Result<Filters> {
