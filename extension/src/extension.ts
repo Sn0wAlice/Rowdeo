@@ -20,6 +20,7 @@ import { driverIcon, writableBadge } from "./icons.ts";
 import { isQuery, openQuery, speak } from "./languages.ts";
 import type { Source } from "./launch.ts";
 import { Library, type Item } from "./library.ts";
+import { Agreements } from "./linked.ts";
 import { LibraryView, type LibraryItem } from "./libraryView.ts";
 import type { Connection } from "./messages.ts";
 import { openLive } from "./live.ts";
@@ -74,7 +75,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     new ByTable(context.globalState, "formats"),
   );
   const cache = new AnswerCache(vscode.Uri.joinPath(context.globalStorageUri, "documents").fsPath);
-  const documents = new Documents({ extensionUri, sidecar: started, connections, cache });
+  const documents = new Documents({
+    ...{ extensionUri, sidecar: started, connections, cache },
+    agreements: new Agreements(context.globalState),
+  });
   const stored = (name: string): string =>
     vscode.Uri.joinPath(context.globalStorageUri, name).fsPath;
   const history = new History(stored("history"));

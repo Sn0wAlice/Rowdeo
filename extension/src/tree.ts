@@ -14,6 +14,7 @@ const NOTHING: Can = {
   explore: false,
   search: false,
   builder: false,
+  lists: false,
   import: false,
   listen: false,
   backup: false,

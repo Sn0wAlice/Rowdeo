@@ -48,6 +48,8 @@ A block reads 10,000 rows at most, or about 2 million characters. The line above
 | `x` | Column that goes across, or that names the bars and slices. The first one if you do not say. |
 | `y` | Columns of numbers to draw, separated by commas. The other columns that hold numbers if you do not say. `rows` counts the rows. |
 | `order` | For bars, pies and donuts: `largest` first, or as in the `rows`. |
+| `name` | What the other blocks call this one, to [use its values](#use-the-values-of-another-block). |
+| `values` | The values that this block takes from others. |
 
 | Chart | What it draws |
 | --- | --- |
@@ -67,6 +69,59 @@ This calendar only needs `SELECT created_at FROM orders`:
 
 A block draws one result. When something is wrong, in its settings or in its query, the block says what.
 
+## Use the values of another block
+
+A block can look for the values that another one found, even in another database. Give the first one a `name`, take a column of it with `values`, and write `IN (:ids)` in the query:
+
+````markdown
+```rowdeo
+name: failed
+connection: Shop
+
+SELECT DISTINCT customer_id
+FROM payments
+WHERE status = 'failed'
+```
+
+```rowdeo
+values: ids = failed.customer_id
+connection: Support
+title: Their open tickets
+
+SELECT customer_id, subject
+FROM tickets
+WHERE closed_at IS NULL AND customer_id IN (:ids)
+```
+````
+
+`values: ids = failed.customer_id, days = late.day` takes several lists. A name has letters, digits, `_` and `-`. A column whose name has a comma needs another one, with `AS`.
+
+The block says which blocks it needs, and in which order they run, before you run anything. Running it always runs them first, to never look for old values.
+
+- **Values are sent apart from the SQL**, never pasted into it. So they cannot be the name of a table, and `IN (:ids)` is the only place for them, alone between the brackets.
+- **Each value counts once**, and **`NULL` is left out**: `IN` never finds it. The block says how many there were.
+- **1,000 different values at most.** Above that, the block stops and says so. It never cuts a list. It also stops when the first block has more rows than a document reads.
+- **With no value, the query does not run**, and the block says that there is nothing to look for. That is also true of `NOT IN (:ids)`.
+- **When a block fails or is cancelled, those that need it do not run.** The others go on.
+- **When a block runs again alone, the results made from its values are marked as old.**
+
+A mistake in the links, such as two blocks with the same name or blocks that wait for each other, is written in the block, and nothing runs.
+
+### Between two connections
+
+Values that go from one connection to another leave a database for another one, whose server may keep them in its logs. So Rowdeo shows both connections, the columns and the queries, and asks before the first time. **Cancel** runs nothing at all.
+
+It asks again as soon as one of these queries, the link or one of the connections changes, even if a connection keeps its name. Your answer stays on this computer, never in the file: whoever opens the document is asked too. **Rowdeo: Clear the Results of All Documents** also forgets these answers.
+
+### Which databases
+
+PostgreSQL, MySQL, MariaDB, ClickHouse, SQLite, PocketBase, libSQL, DuckDB and the data files can take values. Any database can give them. The others, such as MongoDB, SQL Server or TiDB, cannot take any yet: their block says so.
+
+- On ClickHouse, write the type of one value, as for its other parameters: `IN ({ids:UInt64})`.
+- MySQL and MariaDB read any text as a number when they compare it with one: `abc` finds the rows with 0. Take a column of the same type.
+- Bytes and bits cannot be sent. Neither can times with a time zone, to another type of database: write them as text in the first query, in the way that the second one reads.
+- SQLite compares dates as texts: they must be written in the same way on both sides.
+
 ## The last results stay
 
 When you open a document again, its charts are there without a query, with the date, the time and the connection of their last run. If you have changed a query since, the block says so and keeps the old chart until you run it again.
@@ -76,7 +131,7 @@ These results are rows of your database, so Rowdeo keeps them out of your projec
 - They are **never written in the `.rdeo` file or next to it**. You can commit and share the document without its data.
 - They are in the storage that VS Code gives to Rowdeo on your computer, in files that only your user account can read. They are not encrypted.
 - They take 50 MB at most for all your documents. The oldest ones go first.
-- **Clear Results**, in the preview, deletes those of the document. **Rowdeo: Clear the Results of All Documents**, in the command palette, deletes them all.
+- **Clear Results**, in the preview, deletes those of the document. **Rowdeo: Clear the Results of All Documents**, in the command palette, deletes them all, and what you agreed to [send between connections](#between-two-connections).
 
 A document that you rename or move starts without results. One that was never saved keeps none.
 

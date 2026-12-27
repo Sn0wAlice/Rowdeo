@@ -184,6 +184,9 @@ figure :is(.quietly, .when, .drawn) {
   margin: 8px 0 0;
   color: var(--muted);
 }
+.links {
+  white-space: pre-line;
+}
 .when {
   font-variant-numeric: tabular-nums;
 }

@@ -966,6 +966,14 @@ async fn explores_the_first_rows_of_a_big_table() {
 }
 
 #[tokio::test]
+async fn finds_lists_of_values() {
+    let folder = Folder::new();
+    let config = config(&folder.path("test.db"), false);
+    let types = ["integer", "decimal(20, 2)", "date", "datetime", "text"];
+    rowdeo_testkit::check_lists(&SqliteDriver, "sqlite", config, types, "").await;
+}
+
+#[tokio::test]
 async fn follows_relations() {
     let folder = Folder::new();
     let config = config(&folder.path("test.db"), false);

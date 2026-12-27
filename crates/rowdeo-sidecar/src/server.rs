@@ -20,9 +20,11 @@ use rowdeo_core::{
     Batch, Canceller, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, ExploreQuery,
     READ_ONLY_REFUSAL, Session, TableQuery, Target, Transaction, Values, async_trait,
     backup::{Copying, Place},
-    compose, filter, keep, layout,
+    compose, filter,
+    import::is_bytes,
+    keep, layout,
     lex::{self, Control, Token},
-    plan, relations,
+    list, plan, relations, script,
 };
 use rowdeo_duckdb::combine::{Combination, Rows};
 use rowdeo_duckdb::compare::{Comparison, Counts, Kind as Found, Row, Side};
@@ -38,6 +40,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     combine::{Combining, How},
     compare::{Comparing, Pair, Source, Wanted},
+    dates,
     export::{Export, FileFormat},
     format::{self, Format},
     import::{self, Destination, Importing},
@@ -286,9 +289,22 @@ struct QueryParams {
     sql: String,
     /// By name. Without them, a `:name` goes to the server as it is.
     parameters: Option<HashMap<String, Cell>>,
+    /// By name, for `IN (:name)`.
+    #[serde(default)]
+    lists: HashMap<String, List>,
     /// Nothing is saved before `endTransaction`. The transaction goes on with the next such query.
     #[serde(default)]
     manual_commit: bool,
+}
+
+/// Values that another query gave.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct List {
+    /// The database they come from, and their type there.
+    product: String,
+    type_name: String,
+    values: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -1203,9 +1219,26 @@ impl Server {
                 values,
             }
         });
-        let statements: Vec<_> = statements.collect();
+        let mut statements: Vec<_> = statements.collect();
         if statements.is_empty() {
             return Err(RpcError::app("emptyQuery", "there is nothing to run"));
+        }
+        if !params.lists.is_empty() {
+            let [statement] = &mut *statements else {
+                return Err(Error::Unsupported(
+                    "Only one statement can take values from another query.".into(),
+                )
+                .into());
+            };
+            let lists = self.lists(params.lists, open.driver.as_ref())?;
+            let (sql, values) = list::spread(
+                session.as_ref(),
+                open.driver.dialect(),
+                &statement.sql,
+                &lists,
+            )?;
+            statement.sql = sql;
+            statement.values.get_or_insert_default().extend(values);
         }
         let count = statements.len();
         let manual = params.manual_commit;
@@ -1238,6 +1271,49 @@ impl Server {
             Ok(json!({ "statements": count }))
         }
         .boxed())
+    }
+
+    /// As the other database reads them. Refuses those that it could take for something else.
+    fn lists(
+        &self,
+        lists: HashMap<String, List>,
+        target: &dyn Driver,
+    ) -> Result<Vec<(String, Vec<String>)>, RpcError> {
+        let mut read = vec![];
+        for (name, list) in lists {
+            let source = self.driver(&list.product)?;
+            let kind = source.kind(&list.type_name);
+            let same = target.products().iter().any(|one| one.id == list.product);
+            let refuse = |why: &str| Error::Unsupported(format!("The values for \"{name}\" {why}"));
+            // What the grid shows of them is not what a query compares.
+            if is_bytes(&list.type_name) || list.type_name.to_lowercase().starts_with("bit") {
+                return Err(refuse(
+                    "are bytes or bits\nWrite them as text or numbers in the query that gives them.",
+                )
+                .into());
+            }
+            let mut values = vec![];
+            for value in list.values {
+                // The source says when it does not show the whole value.
+                let whole = source.literal(&list.type_name, &Some(value.clone()));
+                whole.map_err(|error| refuse(&format!("cannot be used: {error}")))?;
+                if kind == script::Kind::Timestamp
+                    && !same
+                    && dates::timestamp(&value).is_some_and(|time| time.has_offset)
+                {
+                    return Err(refuse(
+                        "have a time zone, which the other database may ignore\nWrite them as text, in the time zone it uses, in the query that gives them.",
+                    )
+                    .into());
+                }
+                values.push(match kind {
+                    script::Kind::Boolean => import::convert(kind, script::Kind::Number, &value),
+                    _ => value,
+                });
+            }
+            read.push((name, values));
+        }
+        Ok(read)
     }
 
     /// The statement that a line is in, for a command that takes only one.
@@ -2299,6 +2375,7 @@ mod tests {
                         explore: true,
                         search: false,
                         builder: true,
+                        lists: true,
                         import: false,
                         listen: false,
                         backup: false,
@@ -3019,6 +3096,39 @@ ORDER BY COUNT(*) DESC";
         for expected in [2, 1, 0] {
             let rows = client.ok("fetch", fetch(9)).await["rows"].take();
             assert_eq!(rows.as_array().unwrap().len(), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn gives_a_list_to_a_query() {
+        let mut client = Client::connected().await;
+        let query = |sql: &str, type_name: &str, values: Value| {
+            let list = json!({ "product": "fake", "typeName": type_name, "values": values });
+            json!({ "sessionId": "1", "queryId": "q", "sql": sql, "lists": { "n": list } })
+        };
+        // The fake gives as many rows as its first value says.
+        client
+            .ok("query", query("rows IN (:n)", "int", json!(["2", "5"])))
+            .await;
+        let rows = client.ok("fetch", fetch(9)).await["rows"].take();
+        assert_eq!(rows.as_array().unwrap().len(), 2);
+        let many: Vec<_> = (0..1001).map(|n| n.to_string()).collect();
+        for (sql, type_name, values, why) in [
+            ("rows = :n", "int", json!(["1"]), "only goes in IN (:n)"),
+            ("rows 1", "int", json!(["1"]), "does not use"),
+            ("rows IN (:n)", "int", json!([]), "has 0"),
+            ("rows IN (:n)", "int", json!(many), "has 1001"),
+            ("rows IN (:n)", "bytea", json!(["\\x00"]), "bytes"),
+            (
+                "rows IN (:n); rows 1",
+                "int",
+                json!(["1"]),
+                "Only one statement",
+            ),
+        ] {
+            let reply = client.call("query", query(sql, type_name, values)).await;
+            let message = reply["error"]["message"].as_str().unwrap();
+            assert!(message.contains(why), "{message}");
         }
     }
 

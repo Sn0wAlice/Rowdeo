@@ -1326,6 +1326,13 @@ async fn follows_relations(server: Server) {
     rowdeo_testkit::check_relations(&MysqlDriver, server.product, config, &parent, create).await;
 }
 
+async fn finds_lists_of_values(server: Server) {
+    let types = ["bigint", "decimal(20, 2)", "date", "datetime(6)", "text"];
+    let mut config = server.config(false);
+    config.database = Some("scratch".into());
+    rowdeo_testkit::check_lists(&MysqlDriver, server.product, config, types, "").await;
+}
+
 macro_rules! server {
     ($name:ident, $port:literal, heavy: $heavy:meta, $($test:ident($($argument:expr),*))*) => {
         mod $name {
@@ -1349,6 +1356,7 @@ server! { mysql, 55500, heavy: any(),
     a_query_laid_out_gives_the_same_rows()
     shows_definitions()
     follows_relations()
+    finds_lists_of_values()
     reads_places()
     copies_every_type_as_sql()
     explores_every_table_and_view()
@@ -1382,6 +1390,7 @@ server! { mariadb, 55501, heavy: any(),
     a_query_laid_out_gives_the_same_rows()
     shows_definitions()
     follows_relations()
+    finds_lists_of_values()
     reads_places()
     copies_every_type_as_sql()
     explores_every_table_and_view()

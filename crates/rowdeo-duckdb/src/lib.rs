@@ -42,6 +42,7 @@ const DATABASE: Capabilities = Capabilities {
     explore: true,
     search: true,
     builder: true,
+    lists: true,
     import: true,
     listen: false,
     backup: true,

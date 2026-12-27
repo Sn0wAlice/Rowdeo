@@ -57,6 +57,8 @@ pub struct Capabilities {
     pub search: bool,
     /// The queries of `compose` were run on a real server.
     pub builder: bool,
+    /// `list::spread` was tried on a real server: linked blocks can look for a list of values.
+    pub lists: bool,
     /// `Session::import` works.
     pub import: bool,
     /// `Session::listen` works.

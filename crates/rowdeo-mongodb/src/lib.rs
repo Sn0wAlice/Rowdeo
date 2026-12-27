@@ -57,6 +57,7 @@ const fn product(id: &'static str, name: &'static str) -> Product {
             explore: false,
             search: true,
             builder: false,
+            lists: false,
             import: false,
             listen: false,
             backup: false,

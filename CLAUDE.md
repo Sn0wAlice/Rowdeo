@@ -68,6 +68,8 @@ MySQL and MariaDB are only backed up (`rowdeo-mysql/src/backup.rs`), each by its
 
 `.rdeo` documents are Markdown whose `rowdeo` blocks are queries to draw. The text stays in the editor of VS Code, and `src/documents.ts` shows the preview next to it (a custom editor) and runs the blocks, one at a time, only when the user asks. `src/rdeo.ts` reads the blocks and finds the answer of each one; `webview/picture.ts` says what to draw, `webview/calendar.ts` where days go: these three are tested alone. The charts are `createChart` of `plot.ts`, as in the dialog of the grids. marked reads the Markdown in the extension host, and `webview/markdown.ts` turns its tokens into elements: no HTML string ever exists.
 
+Blocks can take the values of others (`name`, `values`). `src/linked.ts` holds the order, the lists, what makes a result old and what the user agreed to send between two connections, and is tested alone. The agreement covers the texts, the link and both connections whole, and is checked again right before the values leave, since a connection may have been edited meanwhile. `rowdeo-core/src/list.rs` turns `IN (:ids)` into one parameter for each value, which the driver binds as usual.
+
 Where there are no rows, the webviews show `webview/empty.ts`: a drawing from `scenes.ts`, what happened, and what to do next. The markup of a scene is its final state and `empty.css` animates the way there, so reduced motion loses nothing. While there is no connection, the `rowdeo.welcome` webview replaces the tree.
 
 ## Security rules

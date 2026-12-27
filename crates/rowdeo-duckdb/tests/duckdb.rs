@@ -651,6 +651,14 @@ async fn copies_every_type() {
 }
 
 #[tokio::test]
+async fn finds_lists_of_values() {
+    let folder = Folder::new();
+    let config = config(&folder.path("test.duckdb"), false);
+    let types = ["bigint", "decimal(20, 2)", "date", "timestamptz", "text"];
+    rowdeo_testkit::check_lists(&DuckDbDriver, "duckdb", config, types, "").await;
+}
+
+#[tokio::test]
 async fn follows_relations() {
     let folder = Folder::new();
     let config = config(&folder.path("test.duckdb"), false);
