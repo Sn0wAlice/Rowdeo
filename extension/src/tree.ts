@@ -13,6 +13,7 @@ const NOTHING: Can = {
   import: false,
   listen: false,
   newTable: null,
+  transactions: false,
 };
 
 export type Element =

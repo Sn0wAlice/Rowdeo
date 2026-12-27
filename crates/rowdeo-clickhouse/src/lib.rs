@@ -61,6 +61,7 @@ const PRODUCTS: &[Product] = &[Product {
         import: true,
         listen: false,
         new_table: Some(Container::Database),
+        transactions: false,
     },
 }];
 

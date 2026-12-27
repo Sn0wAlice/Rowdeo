@@ -35,6 +35,7 @@ pub const PRODUCTS: &[Product] = &[
             import: true,
             listen: true,
             new_table: Some(Container::Schema),
+            transactions: true,
         },
     },
     Product {
@@ -53,6 +54,7 @@ pub const PRODUCTS: &[Product] = &[
             import: true,
             listen: true,
             new_table: Some(Container::Schema),
+            transactions: true,
         },
     },
     Product {
@@ -72,6 +74,8 @@ pub const PRODUCTS: &[Product] = &[
             import: true,
             listen: false,
             new_table: Some(Container::Schema),
+            // Not checked on this server yet.
+            transactions: false,
         },
     },
     Product {
@@ -90,6 +94,8 @@ pub const PRODUCTS: &[Product] = &[
             import: true,
             listen: false,
             new_table: Some(Container::Schema),
+            // Not checked on this server yet.
+            transactions: false,
         },
     },
     Product {
@@ -110,6 +116,8 @@ pub const PRODUCTS: &[Product] = &[
             import: true,
             listen: false,
             new_table: Some(Container::Schema),
+            // Not checked on this server yet.
+            transactions: false,
         },
     },
     Product {
@@ -129,6 +137,7 @@ pub const PRODUCTS: &[Product] = &[
             import: false,
             listen: false,
             new_table: None,
+            transactions: false,
         },
     },
     Product {
@@ -150,6 +159,7 @@ pub const PRODUCTS: &[Product] = &[
             import: false,
             listen: false,
             new_table: None,
+            transactions: false,
         },
     },
     Product {
@@ -169,6 +179,7 @@ pub const PRODUCTS: &[Product] = &[
             import: false,
             listen: false,
             new_table: None,
+            transactions: false,
         },
     },
 ];

@@ -6,6 +6,7 @@ import { showError } from "./form.ts";
 import { prepare, type Source } from "./launch.ts";
 import type { Column, Connection, TableRequest } from "./messages.ts";
 import { SidecarError, type Sidecar } from "./sidecar.ts";
+import type { Transactions } from "./transactions.ts";
 
 const PROGRESS_MS = 500;
 
@@ -217,6 +218,7 @@ export async function exportTable(
 export async function exportQuery(
   sidecar: Sidecar,
   connections: Connections,
+  transactions: Transactions,
   connection: Connection,
   source: Source,
 ): Promise<void> {
@@ -226,14 +228,31 @@ export async function exportQuery(
   }
   const { sql, uri } = source;
   const { parameters } = launch;
+  const manualCommit = transactions.isManual(connection);
+  const wasOpen = transactions.isOpen(connection.id);
+  let sent = false;
   const file = uri.scheme === "untitled" ? undefined : uri.path.split("/").at(-1);
-  await exportRows(sidecar, {
+  const exporting = exportRows(sidecar, {
     what: `the query on ${connection.name}`,
     name: file?.replace(/\.[^.]+$/, "") ?? "query-result",
     open: async (queryId) => {
       const sessionId = await connections.session(connection.id);
-      await sidecar.request("query", { sessionId, queryId, sql, parameters });
+      if (manualCommit) {
+        sent = true;
+        transactions.started(connection);
+      }
+      await sidecar.request("query", { sessionId, queryId, sql, parameters, manualCommit });
     },
+  });
+  await exporting.finally(async () => {
+    if (sent) {
+      await transactions.refresh(connection);
+      if (wasOpen && !transactions.isOpen(connection.id)) {
+        void vscode.window.showWarningMessage(
+          `The transaction on ${connection.name} ended with this export.`,
+        );
+      }
+    }
   });
 }
 

@@ -1090,3 +1090,22 @@ async fn listening_ends_on_both_sides() {
     }
     assert_eq!(left, "0");
 }
+
+#[tokio::test]
+async fn an_error_in_a_query_with_values_leaves_a_transaction_to_roll_back() {
+    let session = connect(false).await;
+    let mut execution = session.open().await.unwrap();
+    execution.begin().await.unwrap();
+    // The cursor fails while it is read.
+    let sql = "SELECT 1 / (1500 - i) FROM generate_series(1, 2000) i WHERE i > :a::int";
+    let failed = rowdeo_testkit::run_with(&mut execution, sql, &[("a", Some("0"))]).await;
+    assert!(failed.is_err());
+    let state = execution.transaction().await.unwrap();
+    assert_eq!(state, rowdeo_core::Transaction::Failed);
+    // As the user may write it.
+    rowdeo_testkit::run(&mut execution, "ROLLBACK")
+        .await
+        .unwrap();
+    let state = execution.transaction().await.unwrap();
+    assert_eq!(state, rowdeo_core::Transaction::None);
+}

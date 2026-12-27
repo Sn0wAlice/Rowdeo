@@ -7,7 +7,8 @@ use std::{
 };
 
 use rowdeo_core::{
-    Batch, Canceller, Cell, Column, Error, Execution, Result, Values, async_trait, lex::bind,
+    Batch, Canceller, Cell, Column, Error, Execution, Result, Transaction, Values, async_trait,
+    lex::bind,
 };
 
 use tokio::time::sleep;
@@ -81,12 +82,12 @@ impl MysqlExecution {
                 self.state = State::Done(done);
                 Ok(vec![])
             }
-            Err(error) => self.end(Err(error)).await,
+            Err(error) => self.finished(Err(error)).await,
         }
     }
 
     /// What the statement ended with, once the connection is ready for the next one.
-    async fn end<T>(&mut self, result: Result<T>) -> Result<T> {
+    async fn finished<T>(&mut self, result: Result<T>) -> Result<T> {
         self.state = State::Idle;
         let unguarded = match self.client.is_usable() {
             true => self.unguard().await,
@@ -190,14 +191,21 @@ impl Execution for MysqlExecution {
                 match self.client.next_row().await {
                     Ok(Ok(row)) => batch.push(row),
                     Ok(Err(done)) => break done,
-                    Err(error) => return self.end(Err(error)).await,
+                    Err(error) => return self.finished(Err(error)).await,
                 }
             },
         };
         let finished = self.finish(done).await;
-        self.end(finished).await?;
+        self.finished(finished).await?;
         batch.done = true;
         Ok(batch)
+    }
+
+    async fn transaction(&mut self) -> Result<Transaction> {
+        Ok(match self.client.in_transaction().await? {
+            true => Transaction::Open,
+            false => Transaction::None,
+        })
     }
 }
 

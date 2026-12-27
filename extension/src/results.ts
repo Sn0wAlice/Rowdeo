@@ -17,6 +17,7 @@ import type {
 } from "./messages.ts";
 import { openLink } from "./openLink.ts";
 import { SidecarError, type Sidecar } from "./sidecar.ts";
+import type { Transactions } from "./transactions.ts";
 import { webviewHtml, webviewRoot } from "./webview.ts";
 
 /** Upper bound of a batch; the sidecar also bounds its size. */
@@ -28,6 +29,11 @@ interface Run {
   sent: boolean;
   /** `undefined` for rows that were combined. */
   source: Source | undefined;
+  statements: Statement[];
+  /** The connection, when its auto-commit is off. */
+  manual: Connection | undefined;
+  /** Something else is in its transaction. */
+  joined: boolean;
   /** Closes the question on screen. */
   stop: AbortController;
 }
@@ -48,6 +54,7 @@ export class ResultsView implements vscode.WebviewViewProvider {
   readonly #extensionUri: vscode.Uri;
   readonly #sidecar: Sidecar;
   readonly #connections: Connections;
+  readonly #transactions: Transactions;
   readonly #askGrid = (type: GridCommand): void => {
     this.#post({ type });
   };
@@ -66,12 +73,14 @@ export class ResultsView implements vscode.WebviewViewProvider {
     extensionUri: vscode.Uri,
     sidecar: Sidecar,
     connections: Connections,
+    transactions: Transactions,
     compare: (connection: Connection, sql: string) => Promise<void>,
   ) {
     this.#compare = compare;
     this.#extensionUri = extensionUri;
     this.#sidecar = sidecar;
     this.#connections = connections;
+    this.#transactions = transactions;
   }
 
   resolveWebviewView(view: vscode.WebviewView): void {
@@ -136,7 +145,7 @@ export class ResultsView implements vscode.WebviewViewProvider {
           view.show(false);
         }).catch(showError);
       } else {
-        await this.cancel();
+        await this.askCancel();
       }
     });
     const buttons = onButtons((message) => {
@@ -157,14 +166,22 @@ export class ResultsView implements vscode.WebviewViewProvider {
   async #begin(queryId: string, from: From): Promise<Run | undefined> {
     if (this.#run) {
       const replace = "Cancel It and Run";
-      const question = "Rowdeo is still running a query.";
+      const loses = this.#run.manual !== undefined && this.#run.sent;
+      const question = loses
+        ? "Rowdeo is still running a query. Cancelling it rolls back its whole transaction."
+        : "Rowdeo is still running a query.";
       if ((await vscode.window.showWarningMessage(question, replace)) !== replace) {
         return undefined;
       }
       await this.cancel();
     }
     const stop = new AbortController();
-    const run: Run = { queryId, sent: false, source: from.last?.source, stop };
+    const { connection, source } = from.last ?? {};
+    const manual = connection && this.#transactions.isManual(connection) ? connection : undefined;
+    const run: Run = {
+      ...{ queryId, sent: false, source, stop, manual },
+      ...{ statements: [], joined: false },
+    };
     this.#run = run;
     if (this.#view) {
       this.#view.show(true);
@@ -222,8 +239,15 @@ export class ResultsView implements vscode.WebviewViewProvider {
       }
       this.#post({ type: "script", statements: launch.statements });
       const { parameters } = launch;
-      const query = { sessionId, queryId: run.queryId, sql: source.sql, parameters };
+      const { queryId } = run;
+      const manualCommit = run.manual !== undefined;
+      const query = { sessionId, queryId, sql: source.sql, parameters, manualCommit };
       run.sent = true;
+      run.statements = launch.statements;
+      if (manualCommit) {
+        run.joined = this.#transactions.isOpen(connection.id);
+        this.#transactions.started(connection);
+      }
       await sidecar.request("query", query);
       if (this.#run === run) {
         // From here the webview asks for each batch, when it has room for it.
@@ -232,6 +256,26 @@ export class ResultsView implements vscode.WebviewViewProvider {
     } catch (error) {
       this.#fail(run, error);
     }
+  }
+
+  /** Cancelling closes the connection of the run, and its transaction goes with it. */
+  async askCancel(): Promise<void> {
+    const run = this.#run;
+    if (run?.manual && run.joined) {
+      const cancel = "Cancel and Roll Back";
+      const answer = await vscode.window.showWarningMessage(
+        "Cancel this query and roll back the open transaction?",
+        {
+          modal: true,
+          detail: `What you ran before in the transaction on ${run.manual.name} is undone too.`,
+        },
+        cancel,
+      );
+      if (answer !== cancel || this.#run !== run) {
+        return;
+      }
+    }
+    await this.cancel();
   }
 
   async cancel(): Promise<void> {
@@ -244,12 +288,22 @@ export class ResultsView implements vscode.WebviewViewProvider {
     this.#post({ type: "cancelled" });
     if (run.sent) {
       try {
-        await this.#sidecar.request("cancel", { queryId: run.queryId });
+        const { queryId } = run;
+        const { cancelled } = await this.#sidecar.request<{ cancelled: boolean }>("cancel", {
+          queryId,
+        });
+        if (cancelled && run.manual) {
+          void vscode.window.showInformationMessage(
+            `Query cancelled: its transaction on ${run.manual.name} was rolled back.`,
+          );
+        }
       } catch (error) {
         void vscode.window.showErrorMessage(
           `Rowdeo could not cancel the query: ${errorMessage(error)}`,
         );
       }
+      // Before another run starts.
+      await this.#over(run);
     }
   }
 
@@ -268,6 +322,13 @@ export class ResultsView implements vscode.WebviewViewProvider {
       }
       if (batch.done) {
         this.#run = undefined;
+        void this.#over(run);
+      }
+      if (batch.transactionEnded && run.manual) {
+        const line = run.statements[batch.statement]?.line ?? 1;
+        void vscode.window.showWarningMessage(
+          `Line ${String(line)} ended the transaction on ${run.manual.name}: it can no longer be rolled back, nor what ran before it.`,
+        );
       }
       const rows = JSON.stringify(batch.rows);
       this.#post({ type: "batch", ...batch, rows, count: batch.rows.length });
@@ -281,6 +342,7 @@ export class ResultsView implements vscode.WebviewViewProvider {
       return;
     }
     this.#run = undefined;
+    void this.#over(run);
     // The connection was closed or edited meanwhile.
     const cancelled = error instanceof SidecarError && error.kind === "cancelled";
     const line = error instanceof SidecarError ? error.line : undefined;
@@ -293,6 +355,13 @@ export class ResultsView implements vscode.WebviewViewProvider {
             line: line === undefined || !run.source ? null : line + run.source.linesBefore,
           },
     );
+  }
+
+  /** Whatever happened, the sidecar knows what is still open. */
+  async #over({ sent, manual }: Run): Promise<void> {
+    if (sent && manual) {
+      await this.#transactions.refresh(manual).catch(showError);
+    }
   }
 
   /** The text may have changed since it ran: VS Code keeps to the lines that exist. */

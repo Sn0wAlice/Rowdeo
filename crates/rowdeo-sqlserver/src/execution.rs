@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use rowdeo_core::{
-    Batch, Canceller, Column, Error, Execution, READ_ONLY_REFUSAL, Result, async_trait,
+    Batch, Canceller, Column, Error, Execution, READ_ONLY_REFUSAL, Result, Transaction, async_trait,
 };
 
 use crate::client::{Client, Definition, Event, Stopper};
@@ -202,6 +202,28 @@ impl Execution for SqlServerExecution {
             self.state = State::Idle;
         }
         Ok(batch)
+    }
+
+    async fn transaction(&mut self) -> Result<Transaction> {
+        let rows = self.client.run("SELECT XACT_STATE()", &[]).await?;
+        Ok(match rows.iter().flatten().flatten().next().map(|s| &**s) {
+            Some("0") => Transaction::None,
+            Some("-1") => Transaction::Failed,
+            _ => Transaction::Open,
+        })
+    }
+
+    async fn begin(&mut self) -> Result<()> {
+        self.client.execute("BEGIN TRANSACTION").await
+    }
+
+    /// `BEGIN TRANSACTION` can be nested: only the last COMMIT saves.
+    async fn end(&mut self, commit: bool) -> Result<()> {
+        let sql = match commit {
+            true => "WHILE @@TRANCOUNT > 0 COMMIT TRANSACTION",
+            false => "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION",
+        };
+        self.client.execute(sql).await
     }
 }
 

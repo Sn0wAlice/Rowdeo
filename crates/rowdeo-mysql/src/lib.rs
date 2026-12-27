@@ -19,7 +19,9 @@ use rowdeo_core::{
     Address, Applied, Capabilities, Cell, Change, ConnectConfig, Container, Dialect, Driver,
     Editing, Error, Execution, Exploration, ExploreQuery, Filters, Import, ImportPlan, ImportTable,
     Kind, Node, Place, Product, READ_ONLY_REFUSAL, Relation, Result, Search, Session, Shape,
-    Syntax, TableQuery, Target, Tls, async_trait, import::hexadecimal, lex::parameter_names,
+    Syntax, TableQuery, Target, Tls, async_trait,
+    import::hexadecimal,
+    lex::{parameter_names, verb},
     tls_config,
 };
 use rustls::pki_types::ServerName;
@@ -56,6 +58,7 @@ const MYSQL: Product = Product {
         import: true,
         listen: false,
         new_table: Some(Container::Database),
+        transactions: true,
     },
 };
 
@@ -93,6 +96,7 @@ const PRODUCTS: &[Product] = &[
             import: true,
             listen: false,
             new_table: Some(Container::Database),
+            transactions: true,
         },
     },
     // Accepts `transaction_read_only`, and ignores it.
@@ -113,6 +117,8 @@ const PRODUCTS: &[Product] = &[
             import: true,
             listen: false,
             new_table: Some(Container::Database),
+            // Not checked on this server yet.
+            transactions: false,
         },
     },
     DORIS,
@@ -141,6 +147,7 @@ const DORIS: Product = Product {
         import: false,
         listen: false,
         new_table: None,
+        transactions: false,
     },
 };
 
@@ -158,6 +165,15 @@ impl Driver for MysqlDriver {
 
     fn dialect(&self) -> Dialect {
         DIALECT
+    }
+
+    /// Most statements commit before they run, and again after: CREATE, ALTER, DROP, GRANT...
+    fn commits(&self, statement: &str) -> bool {
+        const NEVER: [&str; 11] = [
+            "SELECT", "INSERT", "UPDATE", "DELETE", "REPLACE", "WITH", "TABLE", "VALUES", "SHOW",
+            "EXPLAIN", "DESCRIBE",
+        ];
+        !NEVER.contains(&&*verb(statement, DIALECT))
     }
 
     fn syntax(&self) -> Syntax {

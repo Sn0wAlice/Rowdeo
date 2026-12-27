@@ -107,6 +107,21 @@
         "category": "Rowdeo"
       },
       {
+        "command": "rowdeo.toggleAutoCommit",
+        "title": "Turn Auto-Commit On or Off",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.commit",
+        "title": "Commit",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.rollback",
+        "title": "Roll Back",
+        "category": "Rowdeo"
+      },
+      {
         "command": "rowdeo.selectConnection",
         "title": "Select Connection for This File",
         "category": "Rowdeo"
@@ -484,6 +499,18 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "rowdeo.toggleAutoCommit",
+          "when": "editorLangId == sql"
+        },
+        {
+          "command": "rowdeo.commit",
+          "when": "rowdeo.transaction == open"
+        },
+        {
+          "command": "rowdeo.rollback",
+          "when": "rowdeo.transaction"
+        },
         {
           "command": "rowdeo.previewDocument",
           "when": "editorLangId == rdeo"
