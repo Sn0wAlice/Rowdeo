@@ -4,6 +4,7 @@
 mod client;
 mod command;
 mod describe;
+mod edit;
 mod execution;
 mod find;
 mod keep;
@@ -11,20 +12,22 @@ mod lex;
 mod parse;
 mod scram;
 mod value;
+mod write;
 
 use std::sync::Arc;
 
 use bson::{Document, doc};
 use rowdeo_core::{
     ALL_ROWS, Address, Applied, Capabilities, Cell, Change, Column, ConnectConfig, Driver, Editing,
-    Error, Execution, Filters, Kind, Language, Node, NodeKind, Product, Relation, Result, Search,
-    Session, Syntax, TableQuery, Target, async_trait, filter::Test, keep::Kept, relations,
+    Effect, Error, Execution, Filters, Kind, Language, Node, NodeKind, Product, Relation, Result,
+    Search, Session, Syntax, TableQuery, Target, async_trait, filter::Test, keep::Kept, relations,
 };
 use tokio::sync::Mutex;
 
 use crate::{
     client::{Catalog, Client, Connector, opened},
-    execution::MongoExecution,
+    edit::Place,
+    execution::{MongoExecution, Shape},
     value::{Table, quoted},
 };
 
@@ -105,6 +108,10 @@ impl Driver for MongoDriver {
         Some(find::condition(column, type_name, test))
     }
 
+    fn effect(&self, statement: &str) -> Effect {
+        write::effect(statement)
+    }
+
     fn keep(&self, script: &str) -> Option<Kept> {
         Some(keep::keep(script))
     }
@@ -173,6 +180,39 @@ impl MongoSession {
         Ok(documents)
     }
 
+    /// The collection to change. The server refuses on a read-only connection too, but then nothing
+    /// is even tried.
+    async fn writable(&self, client: &mut Client, path: &[String]) -> Result<Place> {
+        let place = match self.connector.config.read_only {
+            true => None,
+            false => Place::find(client, table_path(path)?).await?,
+        };
+        place.ok_or_else(|| {
+            Error::Unsupported("The documents of this collection cannot be changed here.".into())
+        })
+    }
+
+    async fn open_shape(
+        &self,
+        query: &TableQuery,
+        shape: Shape,
+    ) -> Result<(Box<dyn Execution>, String)> {
+        let (database, collection) = table_path(&query.path)?;
+        let is_page = query.limit != ALL_ROWS;
+        // Views and time series have no index on `_id`: sorting by it would read them whole.
+        let found = self.catalog(database, Catalog::Collections(Some(collection)));
+        let has_key = is_page && {
+            let found = found.await?;
+            found
+                .iter()
+                .any(|one| matches!(one.get_str("type"), Ok("collection")))
+        };
+        let statement = select(collection, query, has_key)?;
+        let client = self.connector.connect().await?;
+        let execution = MongoExecution::new(client, database.to_owned(), shape);
+        Ok((Box::new(execution), statement))
+    }
+
     async fn columns(&self, path: &[String]) -> Result<Vec<Column>> {
         let (database, collection) = table_path(path)?;
         let documents = self.sample(database, collection).await?;
@@ -230,24 +270,25 @@ impl Session for MongoSession {
 
     async fn open(&self) -> Result<Box<dyn Execution>> {
         let client = self.connector.connect().await?;
-        Ok(Box::new(MongoExecution::new(client, self.database.clone())))
+        let database = self.database.clone();
+        Ok(Box::new(MongoExecution::new(client, database, Shape::Free)))
     }
 
     async fn open_table(&self, query: &TableQuery) -> Result<(Box<dyn Execution>, String)> {
-        let (database, collection) = table_path(&query.path)?;
-        let is_page = query.limit != ALL_ROWS;
-        // Views and time series have no index on `_id`: sorting by it would read them whole.
-        let found = self.catalog(database, Catalog::Collections(Some(collection)));
-        let has_key = is_page && {
-            let found = found.await?;
-            found
-                .iter()
-                .any(|one| matches!(one.get_str("type"), Ok("collection")))
+        let shape = match query.limit {
+            ALL_ROWS => Shape::Free,
+            limit => Shape::Page(limit),
         };
-        let statement = select(collection, query, has_key)?;
-        let client = self.connector.connect().await?;
-        let execution = MongoExecution::new(client, database.to_owned());
-        Ok((Box::new(execution), statement))
+        self.open_shape(query, shape).await
+    }
+
+    /// Without the columns of the first page, those of this one could be others, in another order.
+    async fn open_next(
+        &self,
+        query: &TableQuery,
+        columns: &[Column],
+    ) -> Result<(Box<dyn Execution>, String)> {
+        self.open_shape(query, Shape::Next(columns.to_vec())).await
     }
 
     async fn filters(&self, path: &[String]) -> Result<Filters> {
@@ -290,16 +331,43 @@ impl Session for MongoSession {
         })
     }
 
-    async fn editing(&self, _path: &[String]) -> Result<Editing> {
-        Ok(Editing::default())
+    async fn editing(&self, path: &[String]) -> Result<Editing> {
+        if self.connector.config.read_only {
+            return Ok(Editing::default());
+        }
+        let mut client = self.connector.connect().await?;
+        let place = Place::find(&mut client, table_path(path)?).await?;
+        Ok(place.map(|place| place.editing()).unwrap_or_default())
     }
 
     async fn preview(&self, _path: &[String], _changes: &[Change]) -> Result<String> {
-        Err(no_edit())
+        Err(no_types())
     }
 
     async fn apply(&self, _path: &[String], _changes: &[Change]) -> Result<Applied> {
-        Err(no_edit())
+        Err(no_types())
+    }
+
+    async fn preview_shown(
+        &self,
+        path: &[String],
+        columns: &[Column],
+        changes: &[Change],
+    ) -> Result<String> {
+        let mut client = self.connector.connect().await?;
+        let place = self.writable(&mut client, path).await?;
+        edit::preview(&mut client, &place, columns, changes).await
+    }
+
+    async fn apply_shown(
+        &self,
+        path: &[String],
+        columns: &[Column],
+        changes: &[Change],
+    ) -> Result<Applied> {
+        let mut client = self.connector.connect().await?;
+        let place = self.writable(&mut client, path).await?;
+        edit::apply(&mut client, &place, columns, changes).await
     }
 }
 
@@ -371,8 +439,11 @@ fn table_path(path: &[String]) -> Result<(&str, &str)> {
     }
 }
 
-fn no_edit() -> Error {
-    Error::Unsupported("Rowdeo cannot change the documents of MongoDB".into())
+fn no_types() -> Error {
+    Error::Unsupported(
+        "Rowdeo only changes the documents of MongoDB from their own tab, which knows their types"
+            .into(),
+    )
 }
 
 #[cfg(test)]

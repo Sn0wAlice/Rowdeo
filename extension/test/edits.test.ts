@@ -100,3 +100,34 @@ test("keeps only the new rows that were not written", () => {
   edits.saved();
   assert.equal(edits.count, 0);
 });
+
+test("counts what was written before an error, deletions and updates first", () => {
+  const some = (): Edits => {
+    const edits = start();
+    edits.delete(0);
+    edits.set([1], 1, "x");
+    edits.add(["8", null]);
+    edits.add(["9", null]);
+    return edits;
+  };
+  for (const [written, lost, left] of [
+    [0, 2, 2],
+    [1, 1, 2],
+    [2, 0, 2],
+    [3, 0, 1],
+  ] as const) {
+    const edits = some();
+    assert.equal(edits.saved(written), lost);
+    assert.equal(edits.count, left);
+    assert.deepEqual(edits.row(-left), ["9", null]);
+  }
+});
+
+test("leaves out the fields that a document does not have", () => {
+  const edits = new Edits(() => ["1", undefined]);
+  edits.set([0], 1, null);
+  assert.ok(edits.isUpdated(0, 1));
+  assert.deepEqual(edits.changes(columns), [
+    { type: "update", row: [["id", "1"]], values: [["name", null]] },
+  ]);
+});

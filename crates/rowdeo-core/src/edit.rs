@@ -34,6 +34,17 @@ pub struct Editing {
     pub automatic: Vec<String>,
     /// After an error, nothing of a list of changes stays.
     pub all_or_nothing: bool,
+    /// The only types of columns whose values can be changed. Empty when they all can.
+    pub types: Vec<&'static str>,
+}
+
+/// What a statement is about to do, to help the user before it runs. It protects nothing.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Effect {
+    /// What it does to more than some rows, in the word of its language.
+    pub warning: Option<&'static str>,
+    /// The rows it affects mean something, even when there are none.
+    pub counts: bool,
 }
 
 /// What became of a list of changes, applied in order.

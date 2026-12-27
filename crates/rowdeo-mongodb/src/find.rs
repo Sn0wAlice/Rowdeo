@@ -196,7 +196,7 @@ fn written(type_name: &str, text: &str) -> Result<Vec<String>> {
 }
 
 /// A name in an object, with quotes when it needs them.
-fn key(name: &str) -> String {
+pub fn key(name: &str) -> String {
     let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
     match name.chars().all(is_word) && !name.starts_with(|c: char| c.is_ascii_digit()) {
         true => name.into(),

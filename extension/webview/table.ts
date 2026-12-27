@@ -141,7 +141,7 @@ const viewer = createViewer(find("main"), {
   onRefuse: (reason) => {
     vscode.postMessage({ type: "copyRefused", reason });
   },
-  canEdit: (row) => canEdit(idOf(row)),
+  canEdit: (row, column) => canEdit(idOf(row), column),
   onEdit: (row, column, value) => {
     edits.set([idOf(row)], column, value);
     edited();
@@ -248,7 +248,7 @@ const ended: Record<TableView, { outcome: Outcome; elapsed: number }> = {
 };
 let startedAt = 0;
 let matches: number[] | undefined;
-let editing: Editing = { insert: false, key: [], automatic: [], allOrNothing: false };
+let editing: Editing = { insert: false, key: [], automatic: [], allOrNothing: false, types: [] };
 /** What tells the rows apart, even when they cannot be edited. */
 let key: string[] = [];
 /** The links with other tables, and the path of this one. */
@@ -270,7 +270,8 @@ function load(fromStart: boolean, message = ""): void {
     firstId = id;
   }
   stale.delete("rows");
-  vscode.postMessage({ type: "load", id, filter: applied, sort, offset });
+  const columns = fromStart ? [] : rows.columns;
+  vscode.postMessage({ type: "load", id, filter: applied, sort, offset, columns });
   showTools();
   showStatus();
 }
@@ -551,6 +552,9 @@ const source: Source = {
   get count() {
     return edits.added + (matches?.length ?? rows.count);
   },
+  get absent() {
+    return isDocuments() ? "missing" : undefined;
+  },
   get: (index) => edits.row(idOf(index)),
   label: (index) => (idOf(index) < 0 ? "new" : number.format(idOf(index) + 1)),
   rowMark: (index) => edits.mark(idOf(index)),
@@ -631,8 +635,23 @@ function searchRows(): void {
 /** What is under review must stay as it is, and so must rows that others are about to replace. */
 const frozen = (): boolean => busy || (loading && fresh);
 
-function canEdit(id: number): boolean {
-  return !frozen() && (id < 0 || (editing.key.length > 0 && edits.mark(id) !== "deleted"));
+function canEdit(id: number, column: number): boolean {
+  const isOpen = id < 0 || (editing.key.length > 0 && edits.mark(id) !== "deleted");
+  return !frozen() && isOpen && fixed(id, column) === "";
+}
+
+/** Rows are documents: a field may be missing, and has the type of its value. */
+const isDocuments = (): boolean => where.language === "mongodb";
+
+/** Why nobody can change this cell, whatever the row. */
+function fixed(id: number, column: number): string {
+  const { name, typeName } = rows.columns[column] ?? { name: "", typeName: "" };
+  if (isDocuments() && id >= 0 && editing.key.includes(name)) {
+    return `The ${name} of a document never changes.`;
+  }
+  return editing.types.length === 0 || editing.types.includes(typeName)
+    ? ""
+    : `${name} (${typeName}) can only be changed in a MongoDB file.`;
 }
 
 /** Reading the table again would lose the changes. */
@@ -650,7 +669,7 @@ function showTools(): void {
   const { top, bottom, left, right } = viewer.area() ?? { top: 0, bottom: 0, left: 0, right: 0 };
   const oneRow = top === bottom;
   const oneCell = oneRow && left === right;
-  const editable = id !== undefined && canEdit(id) && oneCell;
+  const editable = at !== undefined && oneCell && canEdit(idOf(at.row), at.column);
   const { count } = edits;
   find(".tools").inert = frozen();
   button("add").disabled = !editing.insert;
@@ -661,6 +680,11 @@ function showTools(): void {
   button("delete").classList.toggle("on", deleted);
   button("set-null").disabled = !editable;
   button("set-default").disabled = id === undefined || id >= 0 || !oneCell;
+  const onlyAdds = isDocuments()
+    ? "A time series only takes new documents."
+    : "No primary key: rows can only be added.";
+  const reason = at && oneCell ? fixed(idOf(at.row), at.column) : "";
+  find(".note").textContent = editing.key.length === 0 ? onlyAdds : reason;
   button("undo").disabled = !edits.canUndo;
   button("redo").disabled = !edits.canRedo;
   const pending = find(".pending");
@@ -705,6 +729,8 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
       if (data.language === "mongodb") {
         find(".language").textContent = "FIND";
         filter.placeholder = '{ status: "paid", amount: { $gt: 100 } }';
+        button("set-default").textContent = "Leave Out";
+        button("set-default").title = "Leave this field out of the new document";
       }
       if (data.filter !== null) {
         if (hasUnsaved()) {
@@ -727,11 +753,13 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
       // Not its SQL, which would get a focus ring before any key.
       dialog.focus();
       return;
-    case "saved":
-      edits.saved(data.error === null ? undefined : data.applied);
+    case "saved": {
+      const lost = edits.saved(data.error === null ? undefined : data.applied);
       settle();
-      load(true, data.error ?? "");
+      const again = `\n${plural(lost, "change")} of loaded rows must be made again.`;
+      load(true, (data.error ?? "") + (lost > 0 ? again : ""));
       return;
+    }
     case "refused":
       settle();
       showError(data.message);
@@ -740,8 +768,6 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
       if (data.id === firstId) {
         ({ editing, key } = data);
         find(".tools").hidden = !editing.insert && editing.key.length === 0;
-        find(".note").textContent =
-          editing.key.length === 0 ? "No primary key: rows can only be added." : "";
         showTools();
         showStatus();
       }
@@ -819,7 +845,7 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
       const before = rows.columns;
       // A server may leave the columns out when there is no row.
       rows = new Rows(data.columns.length > 0 ? data.columns : before);
-      rows.add(data.rows, data.count);
+      rows.add(data.rows, data.count, data.missing);
       searchRows();
       if (JSON.stringify(before) === JSON.stringify(rows.columns)) {
         viewer.replace(source);
@@ -835,7 +861,7 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
         find(".scroller").focus();
       }
     } else {
-      rows.add(data.rows, data.count);
+      rows.add(data.rows, data.count, data.missing);
       searchRows();
       viewer.draw();
     }
@@ -979,7 +1005,11 @@ button("review").addEventListener("click", () => {
   busy = true;
   showError("");
   showTools();
-  vscode.postMessage({ type: "review", changes: edits.changes(rows.columns) });
+  vscode.postMessage({
+    type: "review",
+    columns: rows.columns,
+    changes: edits.changes(rows.columns),
+  });
 });
 button("back").addEventListener("click", () => {
   dialog.close();

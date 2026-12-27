@@ -8,6 +8,7 @@ use crate::{
     command,
     lex::{self, Kind, Token},
     parse::{self, Step},
+    write,
 };
 
 pub fn keep(script: &str) -> Kept {
@@ -71,6 +72,7 @@ fn holds_secret(statement: &str) -> bool {
         named: names_secret(statement),
         key: is_key(statement),
         value: false,
+        writes: write::effect(statement).counts,
     };
     // Again without the escapes: `"p\u0061ssword"`.
     for step in &steps {
@@ -109,6 +111,8 @@ struct Seen {
     key: bool,
     /// Something that may be the secret.
     value: bool,
+    /// Its small numbers are data like the others.
+    writes: bool,
 }
 
 impl Seen {
@@ -122,7 +126,8 @@ impl Seen {
             Bson::Document(document) => self.fields(document),
             Bson::Array(values) => values.iter().for_each(|value| self.look(value)),
             // Those that show a field, hide it, or sort by it.
-            Bson::Int32(-1..=1) | Bson::Boolean(_) | Bson::Null => {}
+            Bson::Int32(-1..=1) if !self.writes => {}
+            Bson::Boolean(_) | Bson::Null => {}
             Bson::String(text) => {
                 self.name(text);
                 self.value = true;
@@ -159,6 +164,11 @@ mod tests {
             "db.a.aggregate([{ $match: { x: 1 } }, { $limit: 10 }, { $project: { secret: 0 } }])",
             "db.a.find({ url: 'https://example.com/a' }) // the paid ones",
             "db.a.distinct('city').explain()",
+            "db.orders.insertOne({ status: 'new', amount: 3, paid: false })",
+            "db.orders.updateMany({ status: 'new' }, { $set: { status: 'sent' } }, { upsert: true })",
+            "db.orders.updateOne({ _id: 1 }, [{ $set: { total: { $sum: '$items.price' } } }])",
+            "db.orders.replaceOne({ _id: 1 }, { status: 'new' })",
+            "db.orders.deleteMany({ status: 'cancelled' })",
         ] {
             assert!(!holds_secret(text), "left out: {text}");
         }
@@ -197,7 +207,17 @@ mod tests {
             "db.a.find({ password: BinData(0, 'aHVudGVyMg==') })",
             // Not in the list, or not understood.
             "db.createUser({ user: 'a', pwd: 'hunter2', roles: [] })",
-            "db.a.insertOne({ a: 'hunter2' })",
+            "db.users.insertOne({ name: 'Ada', password: 'hunter2' })",
+            "db.users.insertMany([{ a: 1 }, { login: { pwd: 'hunter2' } }])",
+            "db.users.updateOne({ _id: 1 }, { $set: { 'login.password': 'hunter2' } })",
+            "db.users.updateMany({}, [{ $set: { token: { $concat: ['hunter2', '$a'] } } }])",
+            "db.users.updateOne({}, { $set: { 'a.$[one]': 2 } }, { arrayFilters: [{ 'one.secret': 'hunter2' }] })",
+            "db.users.replaceOne({ _id: 1 }, { apiKey: 'hunter2' })",
+            "db.users.deleteOne({ password: 'hunter2' })",
+            "db.users.deleteMany({ a: 1 }, { comment: 'password hunter2' })",
+            "db.users.updateOne({ _id: 1 }, { $set: { pin: 1, password: 1 } })",
+            "db.users.insertOne({ a: 'mongodb://ada:hunter2@host/db' })",
+            "db.a.bulkWrite([{ insertOne: { document: { a: 'hunter2' } } }])",
             "db.auth('ada', 'hunter2')",
             "db.runCommand({ ping: 1 })",
             "db.a.find({ a: 'hunter2 })",

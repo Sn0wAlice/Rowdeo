@@ -291,6 +291,7 @@ pub async fn editing(client: &mut Client, path: Path<'_>) -> Result<Editing> {
         key,
         automatic,
         all_or_nothing: true,
+        types: vec![],
     })
 }
 

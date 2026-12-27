@@ -139,6 +139,7 @@ pub async fn editing(
             .map(|row| row.get(0))
             .collect(),
         all_or_nothing: insert,
+        types: vec![],
     })
 }
 

@@ -1,7 +1,8 @@
 // The messages of a live tab, and the names of its channels. No page here: this is tested alone.
 
 import type { Column } from "../src/messages.ts";
-import type { Row } from "./rows.ts";
+
+type Row = (string | null)[];
 
 /** Messages kept. The oldest ones go first, and by groups: the grid moves only once for each. */
 export const KEPT = 10_000;

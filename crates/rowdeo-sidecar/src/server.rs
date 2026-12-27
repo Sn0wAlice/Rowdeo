@@ -333,6 +333,9 @@ struct TableParams {
     session_id: String,
     query_id: String,
     table: TableQuery,
+    /// Of the first page, for the next ones.
+    #[serde(default)]
+    columns: Vec<Column>,
 }
 
 /// Like a query whose rows are messages, and that only ends when it is cancelled.
@@ -374,6 +377,9 @@ struct ExploreParams {
 struct ChangeParams {
     session_id: String,
     path: Vec<String>,
+    /// Of the grid where they were made.
+    #[serde(default)]
+    columns: Vec<Column>,
     changes: Vec<Change>,
 }
 
@@ -1124,7 +1130,9 @@ impl Server {
     fn preview(&self, params: ChangeParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
         let session = self.session(&params.session_id)?.session;
         Ok(async move {
-            let sql = session.preview(&params.path, &params.changes).await?;
+            let sql = session
+                .preview_shown(&params.path, &params.columns, &params.changes)
+                .await?;
             Ok(json!({ "sql": sql }))
         }
         .boxed())
@@ -1133,7 +1141,9 @@ impl Server {
     fn apply(&self, params: ChangeParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
         let session = self.session(&params.session_id)?.session;
         Ok(async move {
-            let applied = session.apply(&params.path, &params.changes).await?;
+            let applied = session
+                .apply_shown(&params.path, &params.columns, &params.changes)
+                .await?;
             let error = applied.error.map(|error| error.to_string());
             Ok(json!({ "applied": applied.count, "error": error }))
         }
@@ -1160,12 +1170,12 @@ impl Server {
             let start = start.map_or(0, |token| token.at);
             let words = sql[start..].split_whitespace();
             let text: String = words.collect::<Vec<_>>().join(" ");
-            let verb = lex::verb(sql, dialect);
+            let effect = driver.effect(sql);
             statements.push(json!({
                 "line": lines.of(sql, start),
                 "text": text.chars().take(OUTLINE_CHARS).collect::<String>(),
-                "warning": lex::unfiltered(sql, dialect),
-                "counts": matches!(&*verb, "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "REPLACE"),
+                "warning": effect.warning,
+                "counts": effect.counts,
             }));
         }
         let outline = json!({ "statements": statements, "parameters": parameters });
@@ -1306,7 +1316,10 @@ impl Server {
         let query = self.register(params.session_id, open, &params.query_id)?;
         Ok(async move {
             let opening = async {
-                let (execution, statement) = session.open_table(&params.table).await?;
+                let (execution, statement) = match params.columns.is_empty() {
+                    true => session.open_table(&params.table).await?,
+                    false => session.open_next(&params.table, &params.columns).await?,
+                };
                 query.open(execution, vec![statement.into()]).await
             };
             let opened = query.until_cancelled(opening).await;
@@ -1741,6 +1754,7 @@ impl Query {
             // Only with the first batch of a statement.
             "columns": step.columns,
             "rows": step.batch.rows,
+            "missing": step.batch.missing,
             "affected": step.batch.affected,
             "statementDone": step.batch.done,
             "done": step.done,

@@ -61,9 +61,10 @@ export class Comparisons {
       const { connection, path } = source;
       const sessionId = await connections.session(connection.id);
       const language = await sidecar.language(connection.driver);
-      // A connection can only be read-only where Rowdeo can also write, except on MongoDB.
+      // On MongoDB, documents are only changed from their own tab.
       const editing = await sidecar.request<Editing>("editing", { sessionId, path });
-      sync = connection.readOnly && language === "sql" ? "script" : editing.insert ? "write" : null;
+      const written = connection.readOnly ? "script" : editing.insert ? "write" : null;
+      sync = language === "sql" ? written : null;
     }
     return { ...about, sync };
   }

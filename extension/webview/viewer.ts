@@ -27,6 +27,8 @@ export interface Link {
 export interface Source {
   readonly columns: Column[];
   readonly count: number;
+  /** What to show for `undefined`, when it is not a value left to the server. */
+  readonly absent?: string | undefined;
   get(index: number): readonly Value[];
   /** Instead of the number of the row. */
   label?(index: number): string;
@@ -49,7 +51,7 @@ interface Options {
   /** From the header, or with Alt+Down. */
   onFilter?: (column: number) => void;
   onRefuse?: (reason: CopyRefusal) => void;
-  canEdit?: (row: number) => boolean;
+  canEdit?: (row: number, column: number) => boolean;
   onEdit?: (row: number, column: number, value: string) => void;
 }
 
@@ -99,8 +101,6 @@ function cell(className: string, text: string): HTMLElement {
 /** Numbers line up on the right. Not those that start with 0: a code, a phone number. */
 const NUMBER = /^(-?(0|[1-9]\d*)(\.\d+)?|nan|-?inf(inity)?)$/i;
 
-const text = (value: Value): string => value ?? (value === null ? "NULL" : "DEFAULT");
-
 /** Fills `main` with a grid that only draws the visible rows, and a side panel for long values. */
 export function createViewer(main: HTMLElement, options: Options): Viewer {
   main.innerHTML = `
@@ -120,6 +120,8 @@ export function createViewer(main: HTMLElement, options: Options): Viewer {
   const aside = find("aside");
 
   let rows: Source | undefined;
+  const text = (value: Value): string =>
+    value ?? (value === null ? "NULL" : (rows?.absent ?? "DEFAULT"));
   /** One per column, at the top or at the start of its line. */
   let headers: HTMLElement[] = [];
   let transposed = false;
@@ -495,7 +497,7 @@ export function createViewer(main: HTMLElement, options: Options): Viewer {
 
   /** Edits the selected cell in place, or shows it when it cannot be. */
   function edit(): void {
-    if (!selection || !options.canEdit?.(selection.focus.row)) {
+    if (!selection || !options.canEdit?.(selection.focus.row, selection.focus.column)) {
       showValue();
       return;
     }

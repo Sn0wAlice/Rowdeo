@@ -16,6 +16,15 @@ test("finds a row in any batch", () => {
   assert.deepEqual(new Rows([]).get(0), []);
 });
 
+test("tells a missing field from null and from an empty text", () => {
+  const rows = new Rows([]);
+  rows.add('[["1",null],["2",null],["3",""]]', 3, [[1, 1]]);
+  assert.deepEqual(
+    [0, 1, 2].map((index) => rows.get(index)[1]),
+    [null, undefined, ""],
+  );
+});
+
 test("reaches the first and the last row, whatever their number", () => {
   for (const count of [1, 30, 1_000_000, 1_363_637, 50_000_000]) {
     const [rowHeight, viewHeight] = [22, 300];

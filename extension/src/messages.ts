@@ -505,6 +505,8 @@ export interface Batch {
   statement: number;
   columns: Column[] | null;
   rows: (string | null)[][];
+  /** The cells, by row and column, of the fields that a document does not have: not even null. */
+  missing: [number, number][];
   affected: number | null;
   statementDone: boolean;
   done: boolean;
@@ -518,8 +520,8 @@ export interface Statement {
   line: number;
   /** Its start, on one line. */
   text: string;
-  /** What it does to every row of a table: nothing says which ones. */
-  warning: "UPDATE" | "DELETE" | null;
+  /** What it does to every row of a table, since nothing says which ones, or to a whole collection. */
+  warning: "UPDATE" | "DELETE" | "updateMany" | "deleteMany" | "$out" | "$merge" | null;
   /** The rows it affects mean something, even when there are none. */
   counts: boolean;
 }
@@ -542,6 +544,7 @@ export type ToResults =
       columns: Column[] | null;
       /** JSON of `(string | null)[][]`: kept as text, a million rows takes far less memory. */
       rows: string;
+      missing: Batch["missing"];
       count: number;
       affected: number | null;
       statementDone: boolean;
@@ -595,9 +598,11 @@ export interface TableRequest {
   filter: string;
   sort: { column: string; descending: boolean } | null;
   offset: number;
+  /** Of the first page, for the next ones. */
+  columns: Column[];
 }
 
-/** Values by column name. */
+/** Values by column name. A field that a document does not have is not there. */
 export type Values = [string, string | null][];
 
 /** `row` is the whole row as it was read: the server refuses if it changed since. */
@@ -615,6 +620,8 @@ export interface Editing {
   automatic: string[];
   /** After an error, nothing of a list of changes stays. */
   allOrNothing: boolean;
+  /** The only types of columns whose values can be changed. Empty when they all can. */
+  types: string[];
 }
 
 /** Which rows the dashboard counts. `whole`: all of them, however many. */
@@ -670,7 +677,14 @@ export type ToTable =
   | { type: "exploring"; id: number; exploration: Exploration }
   /** What was found in the column at `index`, or in the whole table after the last one. */
   | { type: "explored"; id: number; index: number; parts: Part[] }
-  | { type: "rows"; id: number; columns: Column[] | null; rows: string; count: number }
+  | {
+      type: "rows";
+      id: number;
+      columns: Column[] | null;
+      rows: string;
+      missing: Batch["missing"];
+      count: number;
+    }
   /** `more`: the table may have rows after these. */
   | { type: "done"; id: number; more: boolean }
   | { type: "error"; id: number; message: string }
@@ -717,7 +731,7 @@ export type FromTable =
   | { type: "filter"; id: number; column: string; test: Test }
   /** To choose a saved filter, or to save the one in the field. */
   | { type: "savedFilters"; filter: string }
-  | { type: "review"; changes: Change[] }
+  | { type: "review"; columns: Column[]; changes: Change[] }
   /** The changes of the last review. */
   | { type: "save" }
   /** The whole table, as it is filtered and sorted. */

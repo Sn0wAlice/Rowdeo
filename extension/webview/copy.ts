@@ -2,7 +2,6 @@
 
 import type { Column, CopyRefusal, CopyRequest } from "../src/messages.ts";
 import type { Value } from "./edits.ts";
-import type { Row } from "./rows.ts";
 import type { Area } from "./selection.ts";
 
 /** The copy goes through memory several times. */
@@ -10,6 +9,8 @@ const MAX_CHARS = 20_000_000;
 
 interface Cells {
   readonly columns: Column[];
+  /** Set when `undefined` is a field that is not there. */
+  readonly absent?: string | undefined;
   get(index: number): readonly Value[];
 }
 
@@ -17,18 +18,24 @@ interface Cells {
 export interface Keys {
   columns: Column[];
   /** Undefined when the table does not have this row, or not with this key. */
-  get(index: number): Row | undefined;
+  get(index: number): Copied | undefined;
 }
+
+type Copied = (string | null)[];
+
+/** For what has nothing else than null for a field that is not there: copies, charts, pivot tables. */
+export const orNull = (source: Pick<Cells, "absent">, row: Value[]): Value[] =>
+  source.absent === undefined ? row : row.map((value) => value ?? null);
 
 function take(
   source: Cells,
   { top, bottom, left, right }: Area,
   maxChars: number,
-): Row[] | CopyRefusal {
-  const rows: Row[] = [];
+): Copied[] | CopyRefusal {
+  const rows: Copied[] = [];
   let chars = 0;
   for (let index = top; index <= bottom; index++) {
-    const row = source.get(index).slice(left, right + 1);
+    const row = orNull(source, source.get(index).slice(left, right + 1));
     // JSON adds quotes and a comma.
     chars += row.reduce((sum, value) => sum + (value?.length ?? 0) + 3, 0);
     if (chars > maxChars) {
@@ -48,7 +55,7 @@ export function plainText(
   area: Area,
   maxChars = MAX_CHARS,
 ): { text: string } | CopyRefusal {
-  const get = (index: number): Row => source.get(index).map((value) => value ?? null);
+  const get = (index: number): Copied => source.get(index).map((value) => value ?? null);
   const rows = take({ columns: source.columns, get }, area, maxChars);
   if (typeof rows === "string") {
     return rows;

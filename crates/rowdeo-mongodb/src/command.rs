@@ -3,12 +3,15 @@
 use bson::{Bson, Document, doc};
 use rowdeo_core::Result;
 
-use crate::parse::{Call, Step, error_on, statement};
+use crate::{
+    parse::{Call, Step, error_on, statement},
+    write,
+};
 
 /// Documents of the first answer, which give their columns to the result, and of each next one.
 pub const BATCH: i32 = 1000;
 
-const KNOWN: &str = "Rowdeo runs find, findOne, aggregate, countDocuments, estimatedDocumentCount and distinct on a collection, and explain on these";
+const KNOWN: &str = "Rowdeo runs find, findOne, aggregate, countDocuments, estimatedDocumentCount and distinct on a collection, and explain on these. On a read-write connection, also insertOne, insertMany, updateOne, updateMany, replaceOne, deleteOne and deleteMany";
 
 #[derive(Debug, PartialEq)]
 pub struct Command {
@@ -26,6 +29,8 @@ pub enum Answer {
     /// Its field in the answer.
     Count,
     Plan,
+    /// How many documents were written.
+    Written,
 }
 
 pub fn read(text: &str) -> Result<Command> {
@@ -62,6 +67,9 @@ pub fn read(text: &str) -> Result<Command> {
         }
     }
     if let Some(verbosity) = verbosity {
+        if answer == Answer::Written {
+            return Err(error_on(1, "explain: it only goes with what reads."));
+        }
         body.remove("batchSize");
         body = doc! { "explain": body, "verbosity": verbosity };
         answer = Answer::Plan;
@@ -82,6 +90,13 @@ fn start(collection: &str, call: Call) -> Result<(Document, Answer)> {
     let refuse = |why: &str| Err(error_on(line, format!("{name}: {why}.")));
     if collection.is_empty() && name != "aggregate" {
         return refuse(KNOWN);
+    }
+    if write::NAMES.contains(&&*name) {
+        let body = write::command(collection, &name, arguments);
+        return match body {
+            Ok(body) => Ok((body, Answer::Written)),
+            Err(why) => refuse(&why),
+        };
     }
     let mut arguments = arguments.into_iter();
     let mut next = || arguments.next().filter(|value| *value != Bson::Null);
@@ -295,7 +310,6 @@ mod tests {
     #[test]
     fn refuses_the_rest() {
         for text in [
-            "db.a.insertOne({})",
             "db.dropDatabase()",
             "db.a.drop()",
             "db.a",

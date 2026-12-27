@@ -365,7 +365,7 @@ window.addEventListener("message", ({ data }: MessageEvent<ToResults>) => {
       }
       const rows = statements[data.statement];
       if (rows) {
-        rows.add(data.rows, data.count);
+        rows.add(data.rows, data.count, data.missing);
         rows.affected = data.affected;
       }
       loaded += data.count;

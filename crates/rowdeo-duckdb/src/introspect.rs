@@ -54,6 +54,7 @@ impl Table {
             key: self.key,
             automatic: self.automatic,
             all_or_nothing: true,
+            types: vec![],
         }
     }
 }
