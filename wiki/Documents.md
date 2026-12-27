@@ -90,4 +90,4 @@ Some databases [cannot enforce read-only](Security#what-rowdeo-guarantees). Thei
 
 Read the queries of a document you did not write before you run them: they run with your rights, on your databases.
 
-The text itself is harmless. HTML is shown as text, scripts never run, and images are not loaded, not even those of your project. Links open in your browser, after VS Code has asked you when it does not know the site. Rowdeo stays off in a folder you have not trusted.
+The text itself is harmless. HTML is shown as text, scripts never run, and images are not loaded, not even those of your project. Links lead to web pages and mail addresses only: VS Code shows the whole address and asks before it opens one, unless you trust the site. Rowdeo stays off in a folder you have not trusted.

@@ -21,6 +21,7 @@ Rowdeo is in beta.
 - **Explore.** See a table as a dashboard: totals, a chart per column and what stands out. Click a value to filter by it.
 - **Edit.** On a read-write connection, double-click a cell to change it. Add, duplicate or delete rows, undo what you regret, then review the SQL before anything is written. Most databases save all the changes or none, and need a primary key to update and delete. [What each one allows](https://github.com/Sn0wAlice/Rowdeo/wiki/Edit-Rows#what-each-database-allows) is in the documentation.
 - **Read one row.** Open it on the side of the grid as a form or as JSON, and go from row to row with the keyboard. Where you can edit, change it there, or give several rows the same value at once. Points and shapes are drawn on a grid of latitudes and longitudes, without anything from the Internet.
+- **Format.** Show a column as amounts, percentages, links, indented JSON, UUID or hexadecimal. Only the display changes: copies, edits and exports keep the exact values.
 - **Query.** Run a whole `.sql` file or just the selection. Several statements give several results.
 - **Complete.** Tables, columns, keywords and enum values are suggested as you type.
 - **Handle big results.** Rows load in batches and the grid only draws what you see. Loading pauses after a million rows; change that with `rowdeo.results.maxRows`.

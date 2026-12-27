@@ -143,6 +143,39 @@ export interface Place {
   more: boolean;
 }
 
+/**
+ * How a column is shown. `currency:` goes before a code, such as EUR. As a `fraction`, 0.25 is 25%;
+ * as a `percent`, 25 is.
+ */
+export type Format =
+  `currency:${string}` | "fraction" | "percent" | "json" | "link" | "uuid" | "hex";
+
+export interface FormatChoice {
+  format: Format;
+  /** What a value of the column becomes. */
+  example: string;
+}
+
+/** Asks how to show a column. The answer is `Formatted`, unless the user changes their mind. */
+export interface FormatRequest {
+  type: "format";
+  column: string;
+  choices: FormatChoice[];
+  current: Format | null;
+}
+
+/** Null: as it is. */
+export interface Formatted {
+  type: "formatted";
+  format: Format | null;
+}
+
+/** Where a value or a document leads. Anyone may have written it: the user is asked first. */
+export interface OpenLink {
+  type: "openLink";
+  url: string;
+}
+
 /** VS Code does not tell which webview the keyboard is in, which the shortcuts need. */
 export interface Focus {
   type: "focus";
@@ -233,6 +266,7 @@ export type ToResults =
   /** The next rows of an export, please: the answer is `exportRows`. */
   | { type: "exportNext" }
   | { type: "exportEnd" }
+  | Formatted
   | RowsJson
   | RowPlaces
   | { type: "error"; message: string }
@@ -253,6 +287,8 @@ export type FromResults =
   /** JSON of a batch, or null after the last one. */
   | { type: "exportRows"; rows: string | null }
   | Focus
+  | FormatRequest
+  | OpenLink
   | JsonRequest
   | PlacesRequest
   | CopyRequest;
@@ -347,6 +383,9 @@ export type ToTable =
   | { type: "filtered"; id: number; filter: string | null; error: string }
   /** Whether there are filters saved for this table. */
   | { type: "savedFilters"; some: boolean }
+  | Formatted
+  /** Those kept for this table, by column. */
+  | { type: "formats"; formats: Record<string, Format> }
   /** The one that the user chose. */
   | { type: "useFilter"; filter: string }
   | { type: "review"; sql: string }
@@ -372,6 +411,8 @@ export type FromTable =
   /** The whole table, as it is filtered and sorted. */
   | { type: "export"; filter: string; sort: TableRequest["sort"] }
   | Focus
+  | FormatRequest
+  | OpenLink
   | JsonRequest
   | PlacesRequest
   | CopyRequest;
@@ -430,4 +471,5 @@ export type FromDocument =
   | { type: "ready" }
   | { type: "run"; keys: string[] }
   | { type: "cancel"; keys: string[] }
+  | OpenLink
   | { type: "clear" };

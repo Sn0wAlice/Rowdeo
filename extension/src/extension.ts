@@ -10,6 +10,7 @@ import { Imports } from "./import.ts";
 import { driverIcon, writableBadge } from "./icons.ts";
 import type { Connection } from "./messages.ts";
 import { ResultsView } from "./results.ts";
+import { ByTable } from "./byTable.ts";
 import { SavedFilters } from "./filters.ts";
 import { SearchView } from "./searchView.ts";
 import { Sidecar } from "./sidecar.ts";
@@ -52,6 +53,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     started,
     connections,
     new SavedFilters(context.globalState),
+    new ByTable(context.globalState, "formats"),
   );
   const cache = new AnswerCache(vscode.Uri.joinPath(context.globalStorageUri, "documents").fsPath);
   const documents = new Documents({ extensionUri, sidecar: started, connections, cache });

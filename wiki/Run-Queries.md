@@ -43,6 +43,8 @@ Scrolling is free, but loaded rows stay in memory. For a large table, a `LIMIT` 
 
 **Chart** draws the rows, or the selected cells, as [bars, lines, areas, a pie or points](Charts). **Pivot** groups and crosses them in a [pivot table](Pivot-Tables).
 
+**Format…** shows the selected column [as amounts, percentages, links and more](Display-Formats).
+
 ## Cancel
 
 **Cancel**, in the results or in the command palette, stops the query on the server too, not only the wait for it.

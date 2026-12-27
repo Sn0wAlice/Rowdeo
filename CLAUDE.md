@@ -20,6 +20,8 @@ The Explore view of the table tab (`webview/explore.ts`) draws what `explore` re
 
 The `WHERE` text of a table tab is its only filter. `Session::filters` says what each column can be filtered by, and `rowdeo-core/src/filter.rs` writes its condition; `webview/where.ts` joins them to what the user wrote, and is tested alone. `src/filters.ts` keeps saved filters in the storage of the extension, by connection: they may hold personal values.
 
+`webview/display.ts` writes a value in the format of its column, and is tested alone. Only the cells and the panel of one value use it: everything else has the text of the server. `webview/formatter.ts` holds the formats of a grid; those of a table are kept by `src/byTable.ts`, like the saved filters.
+
 Links between tables come from `Session::relations` (`rowdeo-core/src/relations.rs`): declared keys, then guesses from the names, always shown as guesses. `src/follow.ts` offers them, and the driver writes the filter that the related tab opens with.
 
 `src/search.ts` looks for a text in every table of a node, and is tested alone; `searchView.ts` shows it in a tree of VS Code. `Session::search` only writes the filter of one table (`rowdeo-core/src/search.rs`), which then runs like the one of any table tab. The view always says what was not read.

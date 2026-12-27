@@ -52,6 +52,11 @@ b {
 }
 
 /* One filled button per screen. `secondary` stands next to it, `quiet` is for toolbars. */
+a {
+  color: var(--vscode-textLink-foreground);
+  text-decoration: underline;
+  cursor: pointer;
+}
 button {
   box-sizing: border-box;
   display: inline-flex;

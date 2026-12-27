@@ -2,11 +2,20 @@
 // `textContent`, HTML stays text, and nothing is loaded.
 
 import type { MarkedToken, Token, Tokens } from "marked";
+import { linkTo } from "../src/links.ts";
+import { linkElement } from "./ui.ts";
 
 const TAGS: Record<string, string> = { strong: "strong", em: "em", del: "s" };
 
-/** `block` makes what stands for the `rowdeo` block at an index. */
-export function drawMarkdown(tokens: Token[], block: (index: number) => Node): Node[] {
+/**
+ * `block` makes what stands for the `rowdeo` block at an index. `open` gets the address of a link
+ * that the user follows.
+ */
+export function drawMarkdown(
+  tokens: Token[],
+  block: (index: number) => Node,
+  open: (url: string) => void,
+): Node[] {
   const all = (some: Token[] = []): Node[] => some.map(draw);
   const make = (tag: string, ...children: (Node | string)[]): HTMLElement => {
     const made = document.createElement(tag);
@@ -75,14 +84,13 @@ export function drawMarkdown(tokens: Token[], block: (index: number) => Node): N
         return box;
       }
       case "link": {
-        const web = /^(https?:\/\/|mailto:)/i.test(known.href);
-        const made = make(web ? "a" : "span", ...all(known.tokens));
+        const url = linkTo(known.href);
+        if (url !== undefined) {
+          return linkElement(url, open, ...all(known.tokens));
+        }
+        const made = make("span", ...all(known.tokens));
         // The address always shows: the text can say anything.
         made.title = known.href;
-        if (web) {
-          // VS Code opens it, and asks first when it does not know the site.
-          (made as HTMLAnchorElement).href = known.href;
-        }
         return made;
       }
       case "image": {

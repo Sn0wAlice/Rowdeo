@@ -1,6 +1,7 @@
 import type { FromResults, ToResults } from "../src/messages.ts";
 import { createEmpty, type Empty } from "./empty.ts";
 import { copyRequest } from "./copy.ts";
+import { createFormatter } from "./formatter.ts";
 import { createPanel, ROW_KEYS } from "./panel.ts";
 import { createPivot } from "./pivoter.ts";
 import { createPlot } from "./plot.ts";
@@ -20,6 +21,7 @@ document.body.innerHTML = `
     <button class="row-panel quiet" title="Show the selected row on the side (${ROW_KEYS})">${icon("panel")} Row</button>
     <button class="open-chart quiet" title="Draw the selected cells, or every loaded row">${icon("graph")} Chart</button>
     <button class="open-pivot quiet" title="Group and cross the selected cells, or every loaded row">${icon("table")} Pivot</button>
+    <button class="format quiet" title="Choose how the selected column is shown. Its values do not change">${icon("ruler")} Format…</button>
     <button class="copy-as quiet" title="Copy the selected cells in another format (${keys("⇧⌘C", "Ctrl+Shift+C")})">${icon("copy")} Copy As…</button>
     <button class="export quiet" title="Write these rows to a file">${icon("export")} Export…</button>
     <button class="more" hidden>Continue</button>
@@ -43,6 +45,9 @@ const viewer = createViewer(find("main"), {
     showStatus();
     panel.draw();
   },
+  onOpen: (url) => {
+    vscode.postMessage({ type: "openLink", url });
+  },
   onRefuse: (reason) => {
     vscode.postMessage({ type: "copyRefused", reason });
   },
@@ -52,6 +57,17 @@ const panel = createPanel(find("main"), {
   source: () => statements[shown],
   viewer,
   button: rowButton,
+  ask: (request) => {
+    vscode.postMessage(request);
+  },
+});
+const formatButton = find<HTMLButtonElement>(".format");
+const formatter = createFormatter({
+  source: () => statements[shown],
+  viewer,
+  button: formatButton,
+  // The same query again keeps its formats.
+  keyOf: (columns, column) => JSON.stringify([columns, column]),
   ask: (request) => {
     vscode.postMessage(request);
   },
@@ -138,6 +154,8 @@ function showStatus(): void {
   const rows = statements[shown];
   const time = duration(elapsed);
   copy.hidden = rowButton.hidden = chartButton.hidden = pivotButton.hidden = !rows?.count;
+  formatButton.hidden = !rows?.count;
+  formatter.draw();
   copy.disabled = !viewer.area();
   exportButton.hidden = !rows?.count;
   exportButton.disabled = exporting !== undefined;
@@ -226,6 +244,9 @@ window.addEventListener("message", ({ data }: MessageEvent<ToResults>) => {
       exporting = undefined;
       showStatus();
       break;
+    case "formatted":
+      formatter.answer(data);
+      break;
     case "json":
       panel.showJson(data);
       break;
@@ -250,6 +271,7 @@ window.addEventListener("message", ({ data }: MessageEvent<ToResults>) => {
       if (data.columns) {
         picker.selectedIndex = shown = data.statement;
         viewer.show(statements[shown]);
+        formatter.show();
       }
       viewer.draw();
       panel.draw();
@@ -290,6 +312,7 @@ stop.addEventListener("click", () => {
 picker.addEventListener("change", () => {
   shown = picker.selectedIndex;
   viewer.show(statements[shown]);
+  formatter.show();
   showStatus();
 });
 setInterval(() => {

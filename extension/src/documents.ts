@@ -12,6 +12,7 @@ import type {
   Product,
   ToDocument,
 } from "./messages.ts";
+import { openLink } from "./openLink.ts";
 import { matchAnswers, parseDocument, type Kept, type Rdeo } from "./rdeo.ts";
 import type { Sidecar } from "./sidecar.ts";
 import { webviewHtml, webviewRoot } from "./webview.ts";
@@ -160,6 +161,8 @@ class Page {
       await this.#run(message.keys);
     } else if (message.type === "cancel") {
       this.#cancel(message.keys);
+    } else if (message.type === "openLink") {
+      await openLink(message.url);
     } else {
       await this.#services.cache.clear(this.#document.uri.toString());
       this.forget();

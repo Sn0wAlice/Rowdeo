@@ -2,9 +2,11 @@ import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import type { Connections } from "./connections.ts";
 import { copyAs, rowPlaces, rowsJson, setFocus } from "./copy.ts";
+import { chooseFormat } from "./chooseFormat.ts";
 import { exportHeld } from "./export.ts";
 import { errorMessage, showError } from "./form.ts";
 import type { Batch, Connection, FromResults, ToResults } from "./messages.ts";
+import { openLink } from "./openLink.ts";
 import { SidecarError, type Sidecar } from "./sidecar.ts";
 import { webviewHtml, webviewRoot } from "./webview.ts";
 
@@ -69,6 +71,15 @@ export class ResultsView implements vscode.WebviewViewProvider {
         const { columns, count } = message;
         await exportHeld(this.#sidecar, this.#product, columns, count, next).catch(showError);
         this.#post({ type: "exportEnd" });
+      } else if (message.type === "format") {
+        const formatted = await chooseFormat(message, () => {
+          view.show(false);
+        });
+        if (formatted) {
+          this.#post(formatted);
+        }
+      } else if (message.type === "openLink") {
+        await openLink(message.url).catch(showError);
       } else if (message.type === "json") {
         this.#post(await rowsJson(this.#sidecar, this.#product, message));
       } else if (message.type === "places") {

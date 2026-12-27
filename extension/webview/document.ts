@@ -197,7 +197,13 @@ function show({ content, error, blocks: now }: ToDocument & { type: "document" }
   // Before the drawings move to their new blocks, which takes the keyboard away.
   const inside = article.contains(active);
   const kept = new Map<string, HTMLElement>();
-  const drawn = drawMarkdown(content, (index) => drawBlock(index, kept));
+  const drawn = drawMarkdown(
+    content,
+    (index) => drawBlock(index, kept),
+    (url) => {
+      post({ type: "openLink", url });
+    },
+  );
   article.replaceChildren(...drawn);
   // The keyboard stays in the drawing, or on the button, that it was in.
   const back =
