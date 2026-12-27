@@ -186,6 +186,7 @@ impl Driver for MysqlDriver {
             folds_case: false,
             backslash_escapes: true,
             hash_comments: true,
+            ..Syntax::default()
         }
     }
 

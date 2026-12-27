@@ -17,7 +17,7 @@
 
 ## Read-only and read-write
 
-A read-only connection cannot change data, whatever you run: the server refuses. Rowdeo does not read your SQL to guess. How each database does it is on its page: [PostgreSQL](PostgreSQL#read-only) and [its cousins](PostgreSQL-Family#read-only), [MySQL and MariaDB](MySQL#read-only), [SQL Server](SQL-Server#read-only), [ClickHouse](ClickHouse#read-only), [SQLite](SQLite#read-only), [DuckDB](DuckDB#read-only).
+A read-only connection cannot change data, whatever you run: the server refuses. Rowdeo does not read your SQL to guess. How each database does it is on its page: [PostgreSQL](PostgreSQL#read-only) and [its cousins](PostgreSQL-Family#read-only), [MySQL and MariaDB](MySQL#read-only), [SQL Server](SQL-Server#read-only), [ClickHouse](ClickHouse#read-only), [MongoDB](MongoDB#read-only), [SQLite](SQLite#read-only), [DuckDB](DuckDB#read-only).
 
 To write, clear the **Read-only** box of that connection. It is then marked everywhere:
 

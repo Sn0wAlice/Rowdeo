@@ -34,7 +34,7 @@ Changes wait in the tab, which gets a dot next to its name. While there are any,
 | SQLite, PocketBase, libSQL | yes | yes | nothing is written |
 | DuckDB | yes | yes | nothing is written |
 | ClickHouse | yes | no | rows written before the failure stay |
-| RisingWave, QuestDB, H2, StarRocks | no | no | |
+| RisingWave, QuestDB, H2, StarRocks, MongoDB | no | no | |
 
 On the last line, the table tab only reads. [PostgreSQL's cousins](PostgreSQL-Family) and [MySQL's](MySQL#editing) have the reasons.
 

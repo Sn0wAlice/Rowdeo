@@ -227,10 +227,21 @@ pub enum Transaction {
     Failed,
 }
 
+/// What queries and filters are written in. The interface leaves out what only means something in
+/// SQL for the others.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Language {
+    Sql,
+    /// As in the MongoDB shell.
+    Mongodb,
+}
+
 /// How the server reads names and texts, for the suggestions of the editor.
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Syntax {
+    pub language: Language,
     /// Goes around the names that need it, doubled inside. For `[`, that is `]`.
     pub quote: char,
     /// Without quotes, `Orders` means `orders`.
@@ -244,6 +255,7 @@ pub struct Syntax {
 impl Default for Syntax {
     fn default() -> Self {
         Self {
+            language: Language::Sql,
             quote: '"',
             folds_case: false,
             backslash_escapes: false,

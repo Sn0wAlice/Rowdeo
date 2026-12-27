@@ -41,6 +41,7 @@
     "sqlite",
     "libsql",
     "pocketbase",
+    "mongodb",
     "duckdb",
     "csv",
     "parquet",
@@ -282,6 +283,16 @@
           "dark": "./media/rdeo.svg"
         },
         "configuration": "./media/rdeo.language.json"
+      },
+      {
+        "id": "rowdeo-mongodb",
+        "aliases": [
+          "MongoDB Query (Rowdeo)"
+        ],
+        "extensions": [
+          ".mongo"
+        ],
+        "configuration": "./media/mongodb.language.json"
       }
     ],
     "grammars": [
@@ -292,6 +303,11 @@
         "embeddedLanguages": {
           "meta.embedded.block.sql": "sql"
         }
+      },
+      {
+        "language": "rowdeo-mongodb",
+        "scopeName": "source.rowdeo-mongodb",
+        "path": "./media/mongodb.tmLanguage.json"
       }
     ],
     "customEditors": [
@@ -479,22 +495,22 @@
       "editor/title/run": [
         {
           "command": "rowdeo.runQuery",
-          "when": "editorLangId == sql",
+          "when": "editorLangId =~ /^(sql|rowdeo-mongodb)$/",
           "group": "navigation@1"
         },
         {
           "command": "rowdeo.exportQuery",
-          "when": "editorLangId == sql",
+          "when": "editorLangId =~ /^(sql|rowdeo-mongodb)$/",
           "group": "navigation@2"
         },
         {
           "command": "rowdeo.compareQuery",
-          "when": "editorLangId == sql",
+          "when": "editorLangId =~ /^(sql|rowdeo-mongodb)$/",
           "group": "navigation@3"
         },
         {
           "command": "rowdeo.combineQuery",
-          "when": "editorLangId == sql",
+          "when": "editorLangId =~ /^(sql|rowdeo-mongodb)$/",
           "group": "navigation@4"
         }
       ],
@@ -521,19 +537,19 @@
         },
         {
           "command": "rowdeo.runQuery",
-          "when": "editorLangId == sql"
+          "when": "editorLangId =~ /^(sql|rowdeo-mongodb)$/"
         },
         {
           "command": "rowdeo.exportQuery",
-          "when": "editorLangId == sql"
+          "when": "editorLangId =~ /^(sql|rowdeo-mongodb)$/"
         },
         {
           "command": "rowdeo.compareQuery",
-          "when": "editorLangId == sql"
+          "when": "editorLangId =~ /^(sql|rowdeo-mongodb)$/"
         },
         {
           "command": "rowdeo.combineQuery",
-          "when": "editorLangId == sql"
+          "when": "editorLangId =~ /^(sql|rowdeo-mongodb)$/"
         },
         {
           "command": "rowdeo.compareTable",
@@ -541,7 +557,7 @@
         },
         {
           "command": "rowdeo.selectConnection",
-          "when": "editorLangId == sql"
+          "when": "editorLangId =~ /^(sql|rowdeo-mongodb)$/"
         },
         {
           "command": "rowdeo.editConnection",
@@ -633,7 +649,7 @@
         "command": "rowdeo.runQuery",
         "key": "ctrl+alt+enter",
         "mac": "cmd+alt+enter",
-        "when": "editorTextFocus && editorLangId == sql"
+        "when": "editorTextFocus && editorLangId =~ /^(sql|rowdeo-mongodb)$/"
       },
       {
         "command": "rowdeo.copyAs",

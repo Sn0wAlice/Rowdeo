@@ -4,6 +4,7 @@ import type { Connections } from "./connections.ts";
 import { pickDataFile, type DataFile } from "./dataFile.ts";
 import { confirmWrites } from "./documents.ts";
 import { errorMessage } from "./form.ts";
+import { isQuery } from "./languages.ts";
 import { askParameters, type Launch } from "./launch.ts";
 import type { Batch, Column, Connection, Node, RowSource, Target } from "./messages.ts";
 import { pickTable, sampleTable } from "./pick.ts";
@@ -107,8 +108,8 @@ export class Sources {
     }
     const placeHolder =
       queries.length > 0
-        ? `Choose a table${files ? ", a file" : ""}, or an open SQL file`
-        : "To use a query, open its SQL file and choose its connection first";
+        ? `Choose a table${files ? ", a file" : ""}, or an open query file`
+        : "To use a query, open its file and choose its connection first";
     const picked = await vscode.window.showQuickPick(items, { title, placeHolder });
     return picked?.choose();
   }
@@ -132,12 +133,12 @@ export class Sources {
     return { file, table };
   }
 
-  /** The open SQL files that have a connection. */
+  /** The open query files that have a connection. */
   #queries(): QuerySource[] {
     return vscode.workspace.textDocuments.flatMap((document) => {
       const connection = this.#connectionOf(document.uri);
       const sql = document.getText();
-      if (document.languageId !== "sql" || document.isClosed || !connection || !sql.trim()) {
+      if (!isQuery(document) || document.isClosed || !connection || !sql.trim()) {
         return [];
       }
       return [{ connection, sql, name: document.uri.path.split("/").at(-1) ?? "Query" }];

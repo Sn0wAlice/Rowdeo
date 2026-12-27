@@ -1,0 +1,361 @@
+//! MongoDB driver, with a client of its own. Documents become rows, and statements are written as
+//! in the MongoDB shell.
+
+mod client;
+mod command;
+mod execution;
+mod lex;
+mod parse;
+mod scram;
+mod value;
+
+use std::sync::Arc;
+
+use bson::{Document, doc};
+use rowdeo_core::{
+    ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Driver, Editing, Error,
+    Execution, Kind, Language, Node, NodeKind, Product, Result, Session, Syntax, TableQuery,
+    Target, async_trait,
+};
+use tokio::sync::Mutex;
+
+use crate::{
+    client::{Catalog, Client, Connector, opened},
+    execution::MongoExecution,
+    value::{Table, quoted},
+};
+
+/// Documents read to know the fields of a collection.
+const SAMPLE: usize = 100;
+
+const fn product(id: &'static str, name: &'static str) -> Product {
+    Product {
+        id,
+        name,
+        address: Address::Server {
+            port: 27017,
+            tls_port: Some(27017),
+            user: false,
+        },
+        read_only: true,
+        hint: Some(
+            "The address of one server. Those that start with mongodb+srv are not read yet.",
+        ),
+        capabilities: Capabilities {
+            foreign_keys: false,
+            explain: true,
+            locks: false,
+            replication: true,
+            explore: false,
+            search: false,
+            import: false,
+            listen: false,
+            new_table: None,
+            transactions: false,
+        },
+    }
+}
+
+const PRODUCTS: &[Product] = &[
+    product("mongodb", "MongoDB"),
+    product("percona-mongodb", "Percona Server for MongoDB"),
+];
+
+pub struct MongoDriver;
+
+#[async_trait]
+impl Driver for MongoDriver {
+    fn products(&self) -> &'static [Product] {
+        PRODUCTS
+    }
+
+    fn split<'a>(&self, text: &'a str) -> Vec<&'a str> {
+        lex::split(text)
+    }
+
+    fn syntax(&self) -> Syntax {
+        Syntax {
+            language: Language::Mongodb,
+            ..Syntax::default()
+        }
+    }
+
+    fn kind(&self, type_name: &str) -> Kind {
+        value::kind(type_name)
+    }
+
+    /// In standard SQL, though the interface offers none here. What matters is that it never fails:
+    /// comparisons and imports ask for it to know that the grid shows the whole value.
+    fn literal(&self, _type_name: &str, value: &Cell) -> Result<String> {
+        Ok(match value {
+            Some(text) => format!("'{}'", text.replace('\'', "''")),
+            None => "NULL".into(),
+        })
+    }
+
+    async fn connect(
+        &self,
+        _product: &'static Product,
+        config: ConnectConfig,
+    ) -> Result<Arc<dyn Session>> {
+        let connector = Connector::new(config)?;
+        // As in the shell.
+        let database = connector.config.database.clone();
+        let database = database.filter(|name| !name.is_empty());
+        let database = database.unwrap_or_else(|| "test".into());
+        let mut client = connector.connect().await?;
+        if connector.config.read_only {
+            client.check_guard(&database).await?;
+        }
+        let build = client.catalog("admin", Catalog::Build).await?;
+        let known = |name| build.first().and_then(|build| build.get_str(name).ok());
+        let version = match (known("psmdbVersion"), known("version")) {
+            (Some(version), _) => format!("Percona Server for MongoDB {version}"),
+            (None, version) => format!("MongoDB {}", version.unwrap_or("of an unknown version")),
+        };
+        Ok(Arc::new(MongoSession {
+            connector,
+            version,
+            database,
+            browsing: Mutex::new(client),
+        }))
+    }
+}
+
+struct MongoSession {
+    connector: Connector,
+    version: String,
+    database: String,
+    /// Connection used by the tree view.
+    browsing: Mutex<Client>,
+}
+
+impl MongoSession {
+    async fn catalog(&self, database: &str, catalog: Catalog<'_>) -> Result<Vec<Document>> {
+        let mut client = self.browsing.lock().await;
+        if !client.is_usable() {
+            *client = self.connector.connect().await?;
+        }
+        client.catalog(database, catalog).await
+    }
+
+    /// The fields of the first documents: nothing declares those of a collection.
+    async fn fields(&self, database: &str, collection: &str) -> Result<Vec<Node>> {
+        let command =
+            doc! { "find": collection, "limit": SAMPLE as i32, "batchSize": SAMPLE as i32 };
+        let mut client = self.browsing.lock().await;
+        if !client.is_usable() {
+            *client = self.connector.connect().await?;
+        }
+        let (mut cursor, mut documents) = opened(client.run(database, command).await?)?;
+        while cursor.id != 0 {
+            documents.extend(client.more(&mut cursor, SAMPLE as i32).await?);
+        }
+        let read = documents.len();
+        let columns = Table::new(&documents, false).columns.into_iter();
+        let nodes = columns.map(|column| {
+            let has = |document: &&Document| document.contains_key(&column.name);
+            let found = documents.iter().filter(has).count();
+            let detail = match found == read {
+                true => column.type_name,
+                false => format!("{}, in {found} of the {read} read", column.type_name),
+            };
+            node(NodeKind::Column, column.name, Some(detail))
+        });
+        Ok(nodes.collect())
+    }
+}
+
+#[async_trait]
+impl Session for MongoSession {
+    fn server_version(&self) -> String {
+        self.version.clone()
+    }
+
+    fn location(&self) -> Vec<String> {
+        vec![self.database.clone()]
+    }
+
+    async fn introspect(&self, path: &[String]) -> Result<Vec<Node>> {
+        let mut nodes = match path {
+            [] => {
+                let databases = self.catalog("admin", Catalog::Databases).await?;
+                let names = databases
+                    .iter()
+                    .filter_map(|found| found.get_str("name").ok());
+                let nodes = names.map(|name| node(NodeKind::Database, name.into(), None));
+                nodes.collect::<Vec<_>>()
+            }
+            [database] => {
+                let collections = self.catalog(database, Catalog::Collections(None)).await?;
+                collections.iter().filter_map(collection).collect()
+            }
+            // In the order of the documents.
+            [database, collection] => return self.fields(database, collection).await,
+            _ => vec![],
+        };
+        nodes.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(nodes)
+    }
+
+    async fn open(&self) -> Result<Box<dyn Execution>> {
+        let client = self.connector.connect().await?;
+        Ok(Box::new(MongoExecution::new(client, self.database.clone())))
+    }
+
+    async fn open_table(&self, query: &TableQuery) -> Result<(Box<dyn Execution>, String)> {
+        let (database, collection) = table_path(&query.path)?;
+        let is_page = query.limit != ALL_ROWS;
+        // Views and time series have no index on `_id`: sorting by it would read them whole.
+        let found = self.catalog(database, Catalog::Collections(Some(collection)));
+        let has_key = is_page && {
+            let found = found.await?;
+            found
+                .iter()
+                .any(|one| matches!(one.get_str("type"), Ok("collection")))
+        };
+        let statement = select(collection, query, has_key)?;
+        let client = self.connector.connect().await?;
+        let execution = MongoExecution::new(client, database.to_owned());
+        Ok((Box::new(execution), statement))
+    }
+
+    async fn target(&self, path: &[String]) -> Result<Target> {
+        let (database, collection) = table_path(path)?;
+        Ok(Target {
+            name: format!("{database}.{collection}"),
+            key: vec!["_id".into()],
+            ..Target::default()
+        })
+    }
+
+    async fn editing(&self, _path: &[String]) -> Result<Editing> {
+        Ok(Editing::default())
+    }
+
+    async fn preview(&self, _path: &[String], _changes: &[Change]) -> Result<String> {
+        Err(no_edit())
+    }
+
+    async fn apply(&self, _path: &[String], _changes: &[Change]) -> Result<Applied> {
+        Err(no_edit())
+    }
+}
+
+/// The statement of a table tab. The filter is the text of the user, once it is known to be one
+/// object and nothing more.
+fn select(collection: &str, query: &TableQuery, has_key: bool) -> Result<String> {
+    parse::filter(&query.filter)?;
+    // The line break ends a comment.
+    let filter = match query.filter.trim() {
+        "" => String::new(),
+        filter => format!("{filter}\n"),
+    };
+    let mut statement = format!("db.getCollection({}).find({filter})", quoted(collection));
+    let mut order = vec![];
+    if let Some(sort) = &query.sort {
+        // The server would look for `b` inside `a`, and refuses the others.
+        if sort.column.contains('.') || sort.column.starts_with('$') || sort.column.is_empty() {
+            return Err(Error::Unsupported(format!(
+                "MongoDB cannot sort by \"{}\": the name of this field has a dot, starts with $, or is empty.",
+                sort.column
+            )));
+        }
+        if sort.column == value::OTHERS {
+            return Err(Error::Unsupported(
+                "This column holds what the others do not have: it is not a field to sort by."
+                    .into(),
+            ));
+        }
+        let direction = if sort.descending { -1 } else { 1 };
+        order.push(format!("{}: {direction}", quoted(&sort.column)));
+    }
+    if has_key && query.sort.as_ref().is_none_or(|sort| sort.column != "_id") {
+        order.push("\"_id\": 1".into());
+    }
+    if !order.is_empty() {
+        statement.push_str(&format!(".sort({{ {} }})", order.join(", ")));
+    }
+    if query.limit != ALL_ROWS {
+        if query.offset > 0 {
+            statement.push_str(&format!(".skip({})", query.offset));
+        }
+        statement.push_str(&format!(".limit({})", query.limit));
+    }
+    Ok(statement)
+}
+
+fn collection(found: &Document) -> Option<Node> {
+    let name = found.get_str("name").ok()?;
+    // Where the server keeps views and time series.
+    if name.starts_with("system.") {
+        return None;
+    }
+    let (kind, detail) = match found.get_str("type").ok()? {
+        "view" => (NodeKind::View, None),
+        "timeseries" => (NodeKind::Table, Some("time series".into())),
+        _ => (NodeKind::Table, None),
+    };
+    Some(node(kind, name.into(), detail))
+}
+
+fn node(kind: NodeKind, name: String, detail: Option<String>) -> Node {
+    Node { kind, name, detail }
+}
+
+/// Database and collection.
+fn table_path(path: &[String]) -> Result<(&str, &str)> {
+    match path {
+        [database, collection] => Ok((database, collection)),
+        _ => Err(Error::Unsupported("this is not a collection".into())),
+    }
+}
+
+fn no_edit() -> Error {
+    Error::Unsupported("Rowdeo cannot change the documents of MongoDB".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use rowdeo_core::Sort;
+
+    use super::*;
+
+    #[test]
+    fn selects_only_what_is_asked() {
+        let sort = |column: &str| {
+            Some(Sort {
+                column: column.into(),
+                descending: true,
+            })
+        };
+        let mut query = TableQuery {
+            path: vec![],
+            filter: " ".into(),
+            sort: None,
+            limit: 10,
+            offset: 0,
+        };
+        let text = |query: &TableQuery, has_key| select("a\"b", query, has_key).unwrap();
+        assert_eq!(
+            text(&query, true),
+            r#"db.getCollection("a\"b").find().sort({ "_id": 1 }).limit(10)"#
+        );
+        (query.filter, query.sort, query.offset) = ("{ x: 1 } // note".into(), sort("é"), 5);
+        assert_eq!(
+            text(&query, true),
+            "db.getCollection(\"a\\\"b\").find({ x: 1 } // note\n).sort({ \"é\": -1, \"_id\": 1 }).skip(5).limit(10)"
+        );
+        (query.limit, query.sort) = (ALL_ROWS, sort("_id"));
+        assert_eq!(
+            text(&query, false),
+            "db.getCollection(\"a\\\"b\").find({ x: 1 } // note\n).sort({ \"_id\": -1 })"
+        );
+        for column in ["a.b", "$a", "", value::OTHERS] {
+            query.sort = sort(column);
+            assert!(select("t", &query, false).is_err());
+        }
+        (query.sort, query.filter) = (None, "{}).sort({ a: 1 }".into());
+        assert!(select("t", &query, false).is_err());
+    }
+}

@@ -113,7 +113,9 @@ export class TableTabs {
     const open = async (): Promise<void> => {
       const products = await this.#sidecar.products();
       const product = products.find(({ id }) => id === connection.driver);
-      post({ type: "open", canExplore: product?.capabilities.explore ?? false, view, filter });
+      const canExplore = product?.capabilities.explore ?? false;
+      const language = product?.syntax.language ?? "sql";
+      post({ type: "open", canExplore, language, view, filter });
       showSaved();
     };
 

@@ -130,6 +130,7 @@ pub fn config(product: &str) -> Value {
     for folder in [
         "clickhouse",
         "duckdb",
+        "mongodb",
         "mysql",
         "postgres",
         "sqlite",

@@ -22,6 +22,7 @@ const KINDS: Record<Suggestion["kind"], vscode.CompletionItemKind> = {
 };
 
 const STANDARD: Syntax = {
+  language: "sql",
   quote: '"',
   foldsCase: false,
   backslashEscapes: false,

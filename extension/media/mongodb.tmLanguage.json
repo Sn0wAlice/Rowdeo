@@ -1,0 +1,4 @@
+{
+  "scopeName": "source.rowdeo-mongodb",
+  "patterns": [{ "include": "source.js" }]
+}

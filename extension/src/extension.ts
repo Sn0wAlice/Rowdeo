@@ -13,6 +13,7 @@ import { Formatting } from "./formatting.ts";
 import { openConnectionForm, showError } from "./form.ts";
 import { Imports } from "./import.ts";
 import { driverIcon, writableBadge } from "./icons.ts";
+import { isQuery, openQuery, speak } from "./languages.ts";
 import type { Source } from "./launch.ts";
 import type { Connection } from "./messages.ts";
 import { openLive } from "./live.ts";
@@ -86,7 +87,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   status.name = "Rowdeo Connection";
   status.command = "rowdeo.selectConnection";
 
-  // Which connection each SQL file runs on.
+  // Which connection each query file runs on.
   const fileKey = (uri: vscode.Uri): string => `connection:${uri.toString()}`;
   const connectionOf = (uri: vscode.Uri): Connection | undefined =>
     connections.get(connectionBehind(uri) ?? workspaceState.get(fileKey(uri), ""));
@@ -108,7 +109,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const showStatus = (): void => {
     transactions.show();
     const document = vscode.window.activeTextEditor?.document;
-    if (document?.languageId !== "sql") {
+    if (!document || !isQuery(document)) {
       status.hide();
       return;
     }
@@ -150,13 +151,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     );
     if (picked) {
       await workspaceState.update(fileKey(uri), picked.connection.id);
+      const { textDocuments } = vscode.workspace;
+      const document = textDocuments.find((open) => open.uri.toString() === uri.toString());
+      if (document) {
+        await speak(document, await started.language(picked.connection.driver));
+      }
       showStatus();
       openFor(picked.connection);
     }
     return picked?.connection;
   };
 
-  /** The selection of the SQL file, or all of it, and where it runs. */
+  /** The selection of the query file, or all of it, and where it runs. */
   const queryToRun = async (): Promise<[Connection, Source] | undefined> => {
     const editor = vscode.window.activeTextEditor;
     if (!editor) {
@@ -173,7 +179,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   /** Without a connection, the first run asks for one. */
   const newQuery = async (connection?: Connection, content = ""): Promise<void> => {
-    const document = await vscode.workspace.openTextDocument({ language: "sql", content });
+    const language = connection ? await started.language(connection.driver) : "sql";
+    const document = await openQuery(language, content);
     await workspaceState.update(fileKey(document.uri), connection?.id);
     await vscode.window.showTextDocument(document);
     showStatus();

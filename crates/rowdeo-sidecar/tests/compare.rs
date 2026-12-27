@@ -278,10 +278,11 @@ compares! {
 #[test]
 #[ignore = "needs every server that is started by default"]
 fn a_table_is_like_itself() {
-    let tables: [(&str, &[&str]); 5] = [
+    let tables: [(&str, &[&str]); 6] = [
         ("postgres", &["rowdeo", "public", "types"]),
         ("mysql", &["demo", "types"]),
         ("clickhouse", &["demo", "types"]),
+        ("mongodb", &["demo", "types"]),
         ("sqlite", &["types"]),
         ("duckdb", &["main", "types"]),
     ];

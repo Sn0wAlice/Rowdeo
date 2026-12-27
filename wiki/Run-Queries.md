@@ -2,9 +2,11 @@
 
 `Cmd+Alt+Enter` on macOS, or `Ctrl+Alt+Enter` elsewhere, runs the whole SQL file. With a selection, only the selection runs. The play button of the editor does the same.
 
+On MongoDB, queries are [written as in its shell](MongoDB#queries). Suggestions, formatting, definitions and parameters are for SQL only.
+
 ## Which connection
 
-Each file remembers its connection in the workspace. The status bar shows it; click there to choose another one.
+Each file remembers its connection in the workspace. The status bar shows it; click there to choose another one. The file then takes the language of that connection, SQL or MongoDB.
 
 ## Suggestions
 

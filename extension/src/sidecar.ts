@@ -1,7 +1,7 @@
 // Client of the Rust process that talks to the databases: JSON-RPC 2.0, one message per line.
 
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import type { Product } from "./messages.ts";
+import type { Language, Product } from "./messages.ts";
 
 const PROTOCOL_VERSION = 2;
 const STOP_TIMEOUT_MS = 3000;
@@ -46,6 +46,12 @@ export class Sidecar {
   async products(): Promise<Product[]> {
     await this.#ready();
     return this.#products;
+  }
+
+  /** What the queries of a product are written in. */
+  async language(product: string): Promise<Language> {
+    const products = await this.products();
+    return products.find(({ id }) => id === product)?.syntax.language ?? "sql";
   }
 
   async #ready(): Promise<Process> {

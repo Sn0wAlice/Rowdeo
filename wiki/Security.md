@@ -2,11 +2,11 @@
 
 ## What Rowdeo guarantees
 
-- **Read-only by default, enforced by the server.** Rowdeo never decides from the text of a query whether it writes. [PostgreSQL](PostgreSQL#read-only), [MySQL](MySQL#read-only), [SQL Server](SQL-Server#read-only), [ClickHouse](ClickHouse#read-only), [SQLite](SQLite#read-only) and [DuckDB](DuckDB#read-only) each have their way. Some databases have none, such as libSQL, TiDB or QuestDB: their connections are always marked read-write. [The list](Home#databases) says which.
+- **Read-only by default, enforced by the server.** Rowdeo never decides from the text of a query whether it writes. [PostgreSQL](PostgreSQL#read-only), [MySQL](MySQL#read-only), [SQL Server](SQL-Server#read-only), [ClickHouse](ClickHouse#read-only), [MongoDB](MongoDB#read-only), [SQLite](SQLite#read-only) and [DuckDB](DuckDB#read-only) each have their way. Some databases have none, such as libSQL, TiDB or QuestDB: their connections are always marked read-write. [The list](Home#databases) says which.
 - **Write access is a choice you make for each connection,** and it stays visible: see [Connections](Connections#read-only-and-read-write).
 - **Passwords stay in your system's secret storage.** They are never in the settings, the logs, the arguments of a process or an error message.
 - **TLS is verified by default,** with no silent fallback to an unencrypted connection.
-- **Edited values and [parameters](Run-Queries#parameters) are sent apart from the SQL,** never pasted into it. The values you type for a query stay in memory.
+- **Edited values and [parameters](Run-Queries#parameters) are sent apart from the SQL,** never pasted into it. Queries for MongoDB are read as values and never run as JavaScript. The values you type for a query stay in memory.
 - **Content from the database is displayed as text.** It cannot become part of the page, and the pages load nothing from the internet.
 - **The results of [documents](Documents#the-last-results-stay) stay out of your project,** in the storage of the extension, and a document never runs a query by itself.
 - **[Saved filters](Filters#save-a-filter) stay on your computer,** in the storage of the extension. They are not in your settings or your project, and are deleted with their connection.

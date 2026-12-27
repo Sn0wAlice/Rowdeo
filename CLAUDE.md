@@ -1,6 +1,6 @@
 # Rowdeo
 
-VS Code extension to browse and query databases: PostgreSQL, MySQL, ClickHouse, SQLite and the databases that speak their protocols now, others later. Commands are in `wiki/Development.md`.
+VS Code extension to browse and query databases: PostgreSQL, MySQL, ClickHouse, MongoDB, SQLite and the databases that speak their protocols now, others later. Commands are in `wiki/Development.md`.
 
 ## Architecture
 
@@ -36,6 +36,8 @@ Links between tables come from `Session::relations` (`rowdeo-core/src/relations.
 
 `src/formatting.ts` gives VS Code the edits that `rowdeo-core/src/layout.rs` writes (`layout` in the sidecar, without a connection). Only whitespace changes: the result is read again, and what differs in any other way, or is not known, stays as it was. `src/definitions.ts` goes to aliases, `WITH` names and tables (`define` in `complete.ts`, tested alone); the statements of a table come from `Session::definition` and open in a read-only document.
 
+MongoDB (`rowdeo-mongodb`) has a client of its own. `lex.rs` and `parse.rs` read statements written as in its shell, and never evaluate anything; `command.rs` turns them into BSON. `value.rs` makes rows of documents: the first batch gives the columns, and `(other fields)` holds what comes later and does not fit. `Syntax::language` tells the interface which words and choices to show, and `src/languages.ts` which language a file has.
+
 `webview/viewer.ts` is the grid of results and tables. `webview/selection.ts` says which cells are selected, and `src/copy.ts` copies them: the sidecar writes every format (`format.rs`), and the driver every value and name in SQL (`rowdeo-core/src/script.rs`). That SQL is text for the user; what Rowdeo runs has bound values. VS Code does not say which webview has the keyboard, so grids tell it (`rowdeo.gridFocus`).
 
 `src/live.ts` opens the tab with the messages of some channels (`webview/live.ts`; `webview/heard.ts` holds its logic, and is tested alone). For the sidecar, `listen` is a query whose rows never end: `fetch` answers when there is a message, and `cancel` ends it. The driver (`rowdeo-postgres/src/listen.rs`) always reads the socket, since a listener that falls behind fills the queue of the server: it drops the oldest messages, and the gap in their numbers says so.
@@ -64,6 +66,7 @@ Where there are no rows, the webviews show `webview/empty.ts`: a drawing from `s
   - MySQL and MariaDB: a read-only XA transaction with a random name, since a procedure can commit any other. TiDB, SingleStore, Doris and StarRocks ignore `READ ONLY`.
   - At connection, the driver checks that the server holds: the user may have chosen the wrong product.
   - ClickHouse: `readonly = 1`. With 2, `INSERT INTO FUNCTION file(...)` goes through. Even 1 accepts `BACKUP` and `UNDROP TABLE`: `Session::gap` tells when the user has the right, then the connection is "partly read-only" and documents, comparisons and joins ask first.
+  - MongoDB: no session can be read-only, so `Client::run` puts `readConcern: majority` on each command, which the server refuses on writes, and ends each `aggregate` with a neutral stage, since it refuses `$out` and `$merge` before the end. Nothing else may send what the user wrote. `local` and `snapshot` protect nothing.
   - SQL Server: each statement is opened as a read-only cursor (`sp_cursoropen`), which only accepts one `SELECT`. A login or a transaction cannot be made read-only, and `ApplicationIntent` is only a hint.
   - SQLite: the file is opened read-only, and `VACUUM INTO` is refused while it runs. libSQL cannot enforce it.
   - DuckDB: the file is opened read-only, then external access, extensions and the settings themselves are locked. CSV and Parquet cannot enforce it: `COPY` may write over the file it may read. Rowdeo reads Excel, Avro and Arrow itself (`reader.rs`, `sheets.rs`), so DuckDB has no file at all and the same lock holds.

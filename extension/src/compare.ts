@@ -60,9 +60,10 @@ export class Comparisons {
     if ("path" in source && source.kind === "table") {
       const { connection, path } = source;
       const sessionId = await connections.session(connection.id);
-      // A connection can only be read-only where Rowdeo can also write.
+      const language = await sidecar.language(connection.driver);
+      // A connection can only be read-only where Rowdeo can also write, except on MongoDB.
       const editing = await sidecar.request<Editing>("editing", { sessionId, path });
-      sync = connection.readOnly ? "script" : editing.insert ? "write" : null;
+      sync = connection.readOnly && language === "sql" ? "script" : editing.insert ? "write" : null;
     }
     return { ...about, sync };
   }

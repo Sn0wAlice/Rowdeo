@@ -17,6 +17,7 @@
   <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/MySQL"><img src="extension/media/drivers/mysql.svg" height="28" alt="MySQL" title="MySQL"></a>&nbsp;
   <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/MySQL"><img src="extension/media/drivers/mariadb.svg" height="28" alt="MariaDB" title="MariaDB"></a>&nbsp;
   <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/SQL-Server"><img src="extension/media/drivers/sqlserver.svg" height="28" alt="SQL Server" title="SQL Server"></a>&nbsp;
+  <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/MongoDB"><img src="extension/media/drivers/mongodb.svg" height="28" alt="MongoDB" title="MongoDB"></a>&nbsp;
   <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/ClickHouse"><img src="extension/media/drivers/clickhouse.svg" height="28" alt="ClickHouse" title="ClickHouse"></a>&nbsp;
   <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/SQLite"><img src="extension/media/drivers/sqlite.svg" height="28" alt="SQLite" title="SQLite"></a>&nbsp;
   <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/PostgreSQL-Family"><img src="extension/media/drivers/timescaledb.svg" height="28" alt="TimescaleDB" title="TimescaleDB"></a>&nbsp;
@@ -53,7 +54,7 @@ Rowdeo puts your databases in the side bar of VS Code, next to your code.
 
 ![Four databases in the side bar, with the columns of a table, and its rows on the right](wiki/images/table.webp)
 
-It works the same way with PostgreSQL, MySQL, SQL Server, ClickHouse, SQLite, DuckDB and [their cousins](https://github.com/Sn0wAlice/Rowdeo/wiki#databases), and with CSV, Parquet or Excel files. Each one only shows what it can really do.
+It works the same way with PostgreSQL, MySQL, SQL Server, ClickHouse, MongoDB, SQLite, DuckDB and [their cousins](https://github.com/Sn0wAlice/Rowdeo/wiki#databases), and with CSV, Parquet or Excel files. Each one only shows what it can really do.
 
 ## Why Rowdeo
 

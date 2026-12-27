@@ -26,8 +26,13 @@ export interface Product {
   syntax: Syntax;
 }
 
+/** `mongodb`: as in its shell. */
+export type Language = "sql" | "mongodb";
+
 /** How a database reads names and texts (`Syntax` in rowdeo-core). */
 export interface Syntax {
+  /** What queries and filters are written in. */
+  language: Language;
   /** Goes around the names that need it, doubled inside. For `[`, that is `]`. */
   quote: string;
   /** Without quotes, `Orders` means `orders`. */
@@ -545,7 +550,13 @@ export type TableView = "rows" | "explore";
 
 export type ToTable =
   /** First message, and again when the user asks for another view from the tree. */
-  | { type: "open"; canExplore: boolean; view: TableView; filter: string | null }
+  | {
+      type: "open";
+      canExplore: boolean;
+      language: Language;
+      view: TableView;
+      filter: string | null;
+    }
   | { type: "exploring"; id: number; exploration: Exploration }
   /** What was found in the column at `index`, or in the whole table after the last one. */
   | { type: "explored"; id: number; index: number; parts: Part[] }

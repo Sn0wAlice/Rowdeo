@@ -137,6 +137,7 @@ exports! {
     arrow: &[&["orders"]];
     postgres: &[&["rowdeo", "public", "types"], &["rowdeo", "public", "contract"], &["rowdeo", "shop", "orders"]];
     clickhouse: &[&["demo", "types"], &["demo", "contract"], &["demo", "events"]];
+    mongodb: &[&["demo", "types"], &["demo", "contract"], &["demo", "orders"], &["demo", "mixed"]];
     mysql: &[&["demo", "types"], &["demo", "contract"], &["shop", "orders"]];
     mariadb: &[&["demo", "types"], &["demo", "contract"], &["shop", "orders"]];
     tidb: &[&["demo", "types"], &["demo", "contract"], &["shop", "orders"]];

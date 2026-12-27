@@ -75,11 +75,14 @@ Only touch the containers of your own project.
 | `spanner` | Google Spanner | 56400-56499 |
 | `ignite` | Ignite, GridGain | 56500-56599 |
 | `db2` | IBM DB2, Derby | 56600-56699 |
+| `mongodb` | MongoDB, Percona Server for MongoDB | 56700-56799 |
 | `clickhouse` | ClickHouse, Timeplus Proton | 59000-59099 |
 
 PGlite was left out because it ignores cancellation, and immudb because `SELECT NULL` makes `tokio-postgres` panic.
 
 This is the plan, not what works today: that is in `PRODUCTS`. The databases that are not SQL come after these. They need a decision first on what a query, a filter and a table are for them.
+
+`crates/rowdeo-mongodb` is the first of them. `Syntax::language` tells the interface what is written in the editor and in the filter, and to leave out what only means something in SQL. Statements and filters stay texts, which the driver reads itself. `check` writes SQL, so the tests of that crate ask the same things in its language. FerretDB and DocumentDB were left out: they ignore what keeps a connection read-only.
 
 ## Done when
 
