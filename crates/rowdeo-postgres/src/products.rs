@@ -1,7 +1,7 @@
 //! The databases that speak the PostgreSQL protocol, and all that sets them apart. The rest of the
 //! driver never asks which one it talks to.
 
-use rowdeo_core::{Address, Capabilities, Product};
+use rowdeo_core::{Address, Capabilities, Place, Product};
 
 use crate::{
     explore::{self, Column},
@@ -31,6 +31,8 @@ pub const PRODUCTS: &[Product] = &[
             locks: true,
             replication: true,
             explore: true,
+            import: true,
+            new_table: Some(Place::Schema),
         },
     },
     Product {
@@ -45,6 +47,8 @@ pub const PRODUCTS: &[Product] = &[
             locks: true,
             replication: true,
             explore: true,
+            import: true,
+            new_table: Some(Place::Schema),
         },
     },
     Product {
@@ -60,6 +64,8 @@ pub const PRODUCTS: &[Product] = &[
             locks: false,
             replication: false,
             explore: true,
+            import: true,
+            new_table: Some(Place::Schema),
         },
     },
     Product {
@@ -74,6 +80,8 @@ pub const PRODUCTS: &[Product] = &[
             locks: true,
             replication: true,
             explore: true,
+            import: true,
+            new_table: Some(Place::Schema),
         },
     },
     Product {
@@ -89,6 +97,8 @@ pub const PRODUCTS: &[Product] = &[
             locks: true,
             replication: true,
             explore: true,
+            import: true,
+            new_table: Some(Place::Schema),
         },
     },
     Product {
@@ -104,6 +114,8 @@ pub const PRODUCTS: &[Product] = &[
             locks: false,
             replication: false,
             explore: true,
+            import: false,
+            new_table: None,
         },
     },
     Product {
@@ -121,6 +133,8 @@ pub const PRODUCTS: &[Product] = &[
             locks: false,
             replication: false,
             explore: true,
+            import: false,
+            new_table: None,
         },
     },
     Product {
@@ -136,6 +150,8 @@ pub const PRODUCTS: &[Product] = &[
             locks: true,
             replication: false,
             explore: true,
+            import: false,
+            new_table: None,
         },
     },
 ];
@@ -163,6 +179,8 @@ pub struct Flavor {
     pub kill: bool,
     /// The table tab can write: that takes real transactions, row locks and enforced keys.
     pub edits: bool,
+    /// A new table is there at once, whatever becomes of the transaction.
+    pub commits_tables: bool,
     /// Knows `LIMIT 100 OFFSET 200`, rather than `LIMIT 200,300`.
     pub offset: bool,
     /// Reads whether a table can be sampled, and about how many rows and bytes it has. Without it,
@@ -305,6 +323,7 @@ const POSTGRES: Flavor = Flavor {
     storage_order: Some("SET synchronize_seqscans = off; SET max_parallel_workers_per_gather = 0"),
     kill: false,
     edits: true,
+    commits_tables: false,
     offset: true,
     size: Some(size!("true")),
     whole_rows: 1_000_000,
@@ -351,6 +370,7 @@ const COCKROACHDB: Flavor = Flavor {
     // past. By default, DDL would also commit it first, then run on its own.
     begin_read_only: "SET autocommit_before_ddl = off;
         BEGIN READ ONLY, AS OF SYSTEM TIME '-1us'; SELECT 1",
+    commits_tables: true,
     databases: databases!("'system'", "NULL::int8"),
     schemas: schemas!("|crdb_internal$"),
     relations: relations!("NULL::int8", "NULL::int8"),
@@ -368,6 +388,7 @@ const COCKROACHDB: Flavor = Flavor {
 };
 
 const YUGABYTEDB: Flavor = Flavor {
+    commits_tables: true,
     // 0 bytes until the first flush to disk, whatever the table holds.
     databases: databases!("'system_platform'", "NULL::int8"),
     relations: relations!(

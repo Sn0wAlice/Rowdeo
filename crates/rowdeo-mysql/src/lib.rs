@@ -5,6 +5,7 @@ mod client;
 mod edit;
 mod execution;
 mod explore;
+mod import;
 mod introspect;
 mod script;
 mod split;
@@ -15,8 +16,9 @@ use std::{sync::Arc, time::Duration};
 use client::{Client, Protocol};
 use rowdeo_core::{
     Address, Applied, Capabilities, Cell, Change, ConnectConfig, Driver, Editing, Error, Execution,
-    Exploration, ExploreQuery, Kind, Node, Product, READ_ONLY_REFUSAL, Result, Session, Syntax,
-    TableQuery, Target, Tls, async_trait, tls_config,
+    Exploration, ExploreQuery, Import, ImportPlan, ImportTable, Kind, Node, Place, Product,
+    READ_ONLY_REFUSAL, Result, Session, Shape, Syntax, TableQuery, Target, Tls, async_trait,
+    import::hexadecimal, tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{
@@ -38,6 +40,8 @@ const MYSQL: Product = Product {
         locks: true,
         replication: true,
         explore: true,
+        import: true,
+        new_table: Some(Place::Database),
     },
 };
 
@@ -71,6 +75,8 @@ const PRODUCTS: &[Product] = &[
             locks: true,
             replication: false,
             explore: true,
+            import: true,
+            new_table: Some(Place::Database),
         },
     },
     // Accepts `transaction_read_only`, and ignores it.
@@ -86,6 +92,8 @@ const PRODUCTS: &[Product] = &[
             locks: false,
             replication: true,
             explore: true,
+            import: true,
+            new_table: Some(Place::Database),
         },
     },
     DORIS,
@@ -109,6 +117,8 @@ const DORIS: Product = Product {
         locks: false,
         replication: false,
         explore: true,
+        import: false,
+        new_table: None,
     },
 };
 
@@ -279,6 +289,29 @@ impl Session for MysqlSession {
         let mut client = self.connector.connect(Some(database)).await?;
         let applied = table.apply(&mut client, changes).await;
         applied.map_err(|error| self.connector.explain(error))
+    }
+
+    fn column_type(&self, shape: Shape) -> String {
+        import::column_type(shape)
+    }
+
+    fn bytes(&self, bytes: &[u8]) -> Option<String> {
+        Some(format!("0x{}", hexadecimal(bytes)))
+    }
+
+    async fn import(&self, table: &ImportTable) -> Result<(Box<dyn Import>, ImportPlan)> {
+        let path = table_path(&table.path)?;
+        let mut client = self.connector.connect(Some(path.0)).await?;
+        let known = match table.create {
+            true => None,
+            false => Some((
+                edit::Table::read(&mut client, path.0, path.1).await?,
+                script::target(&mut client, path.0, path.1).await?,
+            )),
+        };
+        let connector = self.connector.clone();
+        let (import, plan) = import::MysqlImport::new(client, connector, table, path, known)?;
+        Ok((Box::new(import), plan))
     }
 }
 

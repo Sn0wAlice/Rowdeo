@@ -2,6 +2,7 @@
 
 mod edit;
 pub mod explore;
+pub mod import;
 mod product;
 pub mod script;
 mod split;
@@ -13,6 +14,7 @@ use std::{fmt, sync::Arc};
 pub use async_trait::async_trait;
 pub use edit::{Applied, Change, Editing, Values, value_of};
 pub use explore::{Exploration, ExploreQuery};
+pub use import::{Import, ImportPlan, ImportTable, Place, Shape};
 pub use product::{Address, Capabilities, Product};
 pub use script::{Kind, Target};
 use serde::{Deserialize, Serialize};
@@ -243,6 +245,21 @@ pub trait Session: Send + Sync {
     async fn preview(&self, path: &[String], changes: &[Change]) -> Result<String>;
     /// An error means that nothing was written.
     async fn apply(&self, path: &[String], changes: &[Change]) -> Result<Applied>;
+    /// The SQL type of a column in a new table. NULL must fit in it.
+    fn column_type(&self, _shape: Shape) -> String {
+        "text".into()
+    }
+    /// How it writes bytes. `None` when Rowdeo cannot write them there.
+    fn bytes(&self, _bytes: &[u8]) -> Option<String> {
+        None
+    }
+    /// Gets ready to write rows, without writing anything yet. Only for the products that have
+    /// `Capabilities::import`.
+    async fn import(&self, _table: &ImportTable) -> Result<(Box<dyn Import>, ImportPlan)> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot import into this database".into(),
+        ))
+    }
 }
 
 /// Statements running one after the other on one server connection, closed on drop.

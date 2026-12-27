@@ -1,8 +1,10 @@
 //! DuckDB driver: its databases, and the data files it reads.
 
 mod connection;
+pub mod data;
 mod edit;
 mod explore;
+mod import;
 mod introspect;
 mod reader;
 mod script;
@@ -13,8 +15,9 @@ use std::sync::Arc;
 
 use rowdeo_core::{
     ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Dialect, Driver,
-    Editing, Error, Execution, Exploration, ExploreQuery, Kind, Node, Product, Result, Session,
-    Syntax, TableQuery, Target, async_trait, split_statements,
+    Editing, Error, Execution, Exploration, ExploreQuery, Import, ImportPlan, ImportTable, Kind,
+    Node, Place, Product, Result, Session, Shape, Syntax, TableQuery, Target, async_trait,
+    split_statements,
 };
 
 use connection::Connection;
@@ -26,10 +29,14 @@ const DATABASE: Capabilities = Capabilities {
     locks: false,
     replication: false,
     explore: true,
+    import: true,
+    new_table: Some(Place::Schema),
 };
 
 const DATA: Capabilities = Capabilities {
     foreign_keys: false,
+    import: false,
+    new_table: None,
     ..DATABASE
 };
 
@@ -242,6 +249,27 @@ impl Session for DuckDbSession {
         let connection = self.connect()?;
         let table = self.table(&connection, path).await?;
         edit::apply(&connection, &table, changes).await
+    }
+
+    fn column_type(&self, shape: Shape) -> String {
+        import::column_type(shape)
+    }
+
+    fn bytes(&self, bytes: &[u8]) -> Option<String> {
+        Some(bytes.iter().map(|byte| format!("\\x{byte:02X}")).collect())
+    }
+
+    async fn import(&self, table: &ImportTable) -> Result<(Box<dyn Import>, ImportPlan)> {
+        let [schema, name] = &table.path[..] else {
+            return Err(Error::Unsupported("this is not a table".into()));
+        };
+        let connection = self.connect()?;
+        let known = match table.create {
+            true => None,
+            false => Some(self.table(&connection, &table.path).await?),
+        };
+        let (import, plan) = import::DuckDbImport::new(connection, table, (schema, name), known)?;
+        Ok((Box::new(import), plan))
     }
 }
 

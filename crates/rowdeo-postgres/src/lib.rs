@@ -3,6 +3,7 @@
 mod edit;
 mod execution;
 mod explore;
+mod import;
 mod introspect;
 mod products;
 mod questdb;
@@ -12,8 +13,9 @@ use std::{collections::HashMap, error::Error as _, sync::Arc, time::Duration};
 
 use rowdeo_core::{
     ALL_ROWS, Applied, Cell, Change, ConnectConfig, Dialect, Driver, Editing, Error, Execution,
-    Exploration, ExploreQuery, Kind, Node, Product, READ_ONLY_REFUSAL, Result, Session, Syntax,
-    TableQuery, Target, Tls, async_trait, explore::Scope, split_statements, tls_config,
+    Exploration, ExploreQuery, Import, ImportPlan, ImportTable, Kind, Node, Product,
+    READ_ONLY_REFUSAL, Result, Session, Shape, Syntax, TableQuery, Target, Tls, async_trait,
+    explore::Scope, import::hexadecimal, split_statements, tls_config,
 };
 use tokio::{sync::Mutex, task::JoinHandle, time::timeout};
 use tokio_postgres::{CancelToken, Client, Config, NoTls, SimpleQueryMessage, config::SslMode};
@@ -254,6 +256,27 @@ impl Session for PostgresSession {
         let key = self.key(database, schema, relation).await?;
         let connection = self.connector.connect(Some(database)).await?;
         edit::apply(connection, &qualified(schema, relation), &key, changes).await
+    }
+
+    fn column_type(&self, shape: Shape) -> String {
+        import::column_type(shape)
+    }
+
+    fn bytes(&self, bytes: &[u8]) -> Option<String> {
+        Some(format!("\\x{}", hexadecimal(bytes)))
+    }
+
+    async fn import(&self, table: &ImportTable) -> Result<(Box<dyn Import>, ImportPlan)> {
+        let [database, schema, relation] = table_path(&table.path)?;
+        let target = match table.create {
+            true => None,
+            false => Some(self.target(&table.path).await?),
+        };
+        let connection = self.connector.connect(Some(database)).await?;
+        let to = (self.connector.clone(), database.clone());
+        let path = (&**schema, &**relation);
+        let (import, plan) = import::PostgresImport::new(connection, to, table, path, target)?;
+        Ok((Box::new(import), plan))
     }
 }
 

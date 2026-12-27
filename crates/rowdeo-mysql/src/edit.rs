@@ -37,7 +37,15 @@ impl Table {
         })
     }
 
-    fn field(&self, name: &str) -> Result<&Field> {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn engine(&self) -> Engine {
+        self.engine
+    }
+
+    pub fn field(&self, name: &str) -> Result<&Field> {
         let found = self.fields.iter().find(|field| field.name == name);
         found.ok_or_else(|| Error::Unsupported(format!("there is no column \"{name}\"")))
     }
@@ -166,7 +174,7 @@ impl Table {
 
     /// Otherwise the server cuts what is too long, and changes what is out of range or makes it
     /// NULL.
-    async fn be_strict(&self, client: &mut Client, changes: &[Change]) -> Result<()> {
+    pub async fn be_strict(&self, client: &mut Client, changes: &[Change]) -> Result<()> {
         let settings = match self.engine {
             Engine::Doris => &["enable_insert_strict = true", "enable_strict_cast = true"][..],
             _ => &[

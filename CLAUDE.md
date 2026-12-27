@@ -24,6 +24,8 @@ The Explore view of the table tab (`webview/explore.ts`) draws what `explore` re
 
 `src/export.ts` asks for a format and a file, then the sidecar drains an open query into it (`export`), one batch at a time: `export.rs` writes to a temporary file, renamed at the end, so a cancelled export leaves nothing. The rows of the results grid go through the same path (`rows`, then `push`). `format.rs` writes the texts, `excel.rs`, `parquet.rs` and `page.rs` the others. A table is read whole with `ALL_ROWS`.
 
+`src/import.ts` picks a source and opens the import page (`webview/import.ts`); `webview/mapping.ts` matches the columns, and is tested alone. An import is an export the other way: the sidecar drains an open query into `Session::import`, one batch at a time (`import.rs`, which also converts what each database writes its own way). Data files are opened by DuckDB (`rowdeo-duckdb/src/data.rs`), and CSV values keep their text. The driver writes the types, the `CREATE TABLE` and the rows, says whether it is all or nothing, and removes a table it made when the import fails.
+
 `webview/panel.ts` is the panel with the selected rows as a form or as JSON, for both grids; `webview/record.ts` holds its logic, and is tested alone. The sidecar writes the JSON, as for a copy. A field drops its undo history once its text is kept: VS Code also runs the undo of the browser, which would write in another row.
 
 Where there are no rows, the webviews show `webview/empty.ts`: a drawing from `scenes.ts`, what happened, and what to do next. The markup of a scene is its final state and `empty.css` animates the way there, so reduced motion loses nothing. While there is no connection, the `rowdeo.welcome` webview replaces the tree.

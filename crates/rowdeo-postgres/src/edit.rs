@@ -150,7 +150,7 @@ async fn run(transaction: &Transaction<'_>, sql: &str, params: &[Text]) -> Resul
 
 /// A value of any type, sent as text: the server reads it as the type of its column.
 #[derive(Debug)]
-struct Text(Cell);
+pub struct Text(pub Cell);
 
 impl ToSql for Text {
     fn to_sql(

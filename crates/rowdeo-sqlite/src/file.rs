@@ -26,7 +26,7 @@ use tokio::sync::oneshot;
 use crate::{Connection, value};
 
 /// How long to wait for another program that is writing.
-const LOCK_TIMEOUT: Duration = Duration::from_secs(3);
+pub const LOCK_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Clone)]
 pub struct File {
@@ -182,6 +182,11 @@ impl Connection for FileConnection {
     async fn query(&mut self, sql: &str, params: Vec<Value>) -> Result<Vec<Vec<Value>>> {
         self.ask(|reply| Request::Query(sql.to_owned(), params, reply))
             .await
+    }
+
+    async fn wait_for_locks(&mut self, time: Duration) -> Result<()> {
+        let sql = format!("PRAGMA busy_timeout = {}", time.as_millis());
+        self.query(&sql, vec![]).await.map(drop)
     }
 }
 

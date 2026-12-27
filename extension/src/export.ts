@@ -53,7 +53,7 @@ interface Job {
   feed?: (queryId: string) => Promise<void>;
 }
 
-const count = (rows: number): string =>
+export const count = (rows: number): string =>
   `${rows.toLocaleString("en-US")} row${rows === 1 ? "" : "s"}`;
 
 /** Where the last file went. */

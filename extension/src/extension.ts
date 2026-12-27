@@ -4,6 +4,7 @@ import { addressOf, Connections } from "./connections.ts";
 import { askSelection } from "./copy.ts";
 import { exportQuery, exportTable } from "./export.ts";
 import { openConnectionForm, showError } from "./form.ts";
+import { Imports } from "./import.ts";
 import { driverIcon, writableBadge } from "./icons.ts";
 import type { Connection } from "./messages.ts";
 import { ResultsView } from "./results.ts";
@@ -43,6 +44,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const tree = new ConnectionTree(extensionUri, started, connections);
   const results = new ResultsView(extensionUri, started, connections);
   const tables = new TableTabs(extensionUri, started, connections);
+  const imports = new Imports(
+    extensionUri,
+    started,
+    connections,
+    (connection, path) => {
+      tables.show(connection, path, ICONS.table);
+    },
+    () => {
+      tree.refresh();
+    },
+  );
   const status = vscode.window.createStatusBarItem(
     "rowdeo.connection",
     vscode.StatusBarAlignment.Right,
@@ -201,6 +213,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         ? exportTable(started, connections, element.connection, element.path)
         : undefined,
     ),
+    command("importRows", (element?: Element) =>
+      element?.type === "node"
+        ? imports.start({ connection: element.connection, path: element.path, create: false })
+        : undefined,
+    ),
+    command("importTable", (element?: Element) => {
+      if (element?.type !== "node" && element?.type !== "connection") {
+        return undefined;
+      }
+      const path = element.type === "node" ? element.path : [];
+      return imports.start({ connection: element.connection, path, create: true });
+    }),
     command("selectConnection", async () => {
       const uri = vscode.window.activeTextEditor?.document.uri;
       return uri && selectConnection(uri);

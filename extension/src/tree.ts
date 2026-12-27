@@ -2,14 +2,20 @@ import * as vscode from "vscode";
 import { addressOf, type Connections } from "./connections.ts";
 import { errorMessage } from "./form.ts";
 import { connectionUri, driverIcon } from "./icons.ts";
-import type { Connection, Node } from "./messages.ts";
+import type { Connection, Node, Product } from "./messages.ts";
 import type { Sidecar } from "./sidecar.ts";
 
 type NodeKind = Node["kind"];
 
 export type Element =
   | { type: "connection"; connection: Connection }
-  | { type: "node"; connection: Connection; path: string[]; node: Node; canExplore: boolean }
+  | {
+      type: "node";
+      connection: Connection;
+      path: string[];
+      node: Node;
+      product: Product | undefined;
+    }
   | { type: "group"; label: string; children: Element[] }
   | { type: "message"; text: string; failed: boolean };
 
@@ -63,7 +69,7 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
     this.#changed.fire(element);
   }
 
-  getTreeItem(element: Element): vscode.TreeItem {
+  async getTreeItem(element: Element): Promise<vscode.TreeItem> {
     const { None, Collapsed, Expanded } = vscode.TreeItemCollapsibleState;
     if (element.type === "message") {
       // What is not there is said in the quiet tone of a description.
@@ -90,6 +96,13 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
       // A new id after each disconnection folds the item. Left open, it would reconnect.
       item.id = `${connection.id}:${String(this.#connections.timesClosed(connection.id))}`;
       item.contextValue = connected ? "connection:on" : "connection:off";
+      if (connected && !connection.readOnly) {
+        const products = await this.#sidecar.products();
+        const product = products.find(({ id }) => id === connection.driver);
+        if (product?.capabilities.newTable === "connection") {
+          item.contextValue += ":newTable";
+        }
+      }
       item.description = connection.readOnly ? "read-only" : "read-write";
       // Also what screen readers say instead of the label, hence the name.
       item.tooltip = `${connection.name}: ${addressOf(connection)}, ${item.description}`;
@@ -99,8 +112,15 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
     }
     const { node } = element;
     const item = new vscode.TreeItem(node.name, node.kind === "column" ? None : Collapsed);
-    const canExplore = element.canExplore && node.kind in GROUPS;
-    item.contextValue = canExplore ? `${node.kind}:explore` : node.kind;
+    const { explore, import: canImport, newTable } = element.product?.capabilities ?? {};
+    const writable = !element.connection.readOnly;
+    // The menu shows what each word allows.
+    item.contextValue = [
+      node.kind,
+      ...(explore && node.kind in GROUPS ? ["explore"] : []),
+      ...(canImport && writable && node.kind === "table" ? ["import"] : []),
+      ...(newTable === node.kind && writable ? ["newTable"] : []),
+    ].join(":");
     item.iconPath = new vscode.ThemeIcon(ICONS[node.kind]);
     if (node.detail !== null) {
       item.description = node.detail;
@@ -141,13 +161,12 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
       }
       const products = await this.#sidecar.products();
       const product = products.find(({ id }) => id === connection.driver);
-      const canExplore = product?.capabilities.explore ?? false;
       const children = nodes.map((node) => ({
         type: "node" as const,
         connection,
         path: [...path, node.name],
         node,
-        canExplore,
+        product,
       }));
       if (!nodes.some(({ kind }) => kind in GROUPS)) {
         return children;

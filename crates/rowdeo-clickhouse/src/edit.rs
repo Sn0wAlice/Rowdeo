@@ -126,7 +126,7 @@ async fn check(connection: &Connection, path: (&str, &str), changes: &[Change]) 
     Ok(())
 }
 
-async fn check_value(connection: &Connection, type_name: &str, value: &Cell) -> Result<()> {
+pub fn check_writable(type_name: &str) -> Result<()> {
     // The text of the first two does not tell which type is inside, and the server does not
     // convert a text to a Map.
     let unwritable = ["Dynamic", "Variant(", "Map("];
@@ -135,6 +135,11 @@ async fn check_value(connection: &Connection, type_name: &str, value: &Cell) -> 
             "Rowdeo cannot write the type {type_name} yet"
         )));
     }
+    Ok(())
+}
+
+async fn check_value(connection: &Connection, type_name: &str, value: &Cell) -> Result<()> {
+    check_writable(type_name)?;
     if value.as_deref().is_some_and(has_raw_byte) {
         return Err(Error::Unsupported(
             "this value has raw bytes (\\xNN), which Rowdeo cannot write".into(),
@@ -167,7 +172,7 @@ pub fn has_raw_byte(text: &str) -> bool {
     })
 }
 
-fn in_column(error: Error, name: &str) -> Error {
+pub fn in_column(error: Error, name: &str) -> Error {
     match error {
         Error::Server { code, message } => Error::Server {
             code,

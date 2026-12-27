@@ -3,6 +3,7 @@
 mod edit;
 mod execution;
 mod explore;
+mod import;
 mod introspect;
 mod script;
 mod text;
@@ -17,8 +18,9 @@ use futures_util::StreamExt;
 use nativeclick::{Client, ClientOptions, NativeclickError, block::Block};
 use rowdeo_core::{
     Address, Applied, Capabilities, Cell, Change, ConnectConfig, Dialect, Driver, Editing, Error,
-    Execution, Exploration, ExploreQuery, Kind, Node, Product, READ_ONLY_REFUSAL, Result, Session,
-    Syntax, TableQuery, Target, Tls, async_trait, split_statements, tls_config,
+    Execution, Exploration, ExploreQuery, Import, ImportPlan, ImportTable, Kind, Node, Place,
+    Product, READ_ONLY_REFUSAL, Result, Session, Shape, Syntax, TableQuery, Target, Tls,
+    async_trait, split_statements, tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{net::TcpStream, sync::Mutex, time::timeout};
@@ -54,6 +56,8 @@ const PRODUCTS: &[Product] = &[Product {
         locks: false,
         replication: true,
         explore: true,
+        import: true,
+        new_table: Some(Place::Database),
     },
 }];
 
@@ -204,6 +208,18 @@ impl Session for ClickHouseSession {
     async fn apply(&self, path: &[String], changes: &[Change]) -> Result<Applied> {
         edit::apply(&self.connector.connect().await?, table_path(path)?, changes).await
     }
+
+    fn column_type(&self, shape: Shape) -> String {
+        import::column_type(shape)
+    }
+
+    async fn import(&self, table: &ImportTable) -> Result<(Box<dyn Import>, ImportPlan)> {
+        let path = table_path(&table.path)?;
+        let connection = self.connector.connect().await?;
+        let connector = self.connector.clone();
+        let (import, plan) = import::ClickHouseImport::new(connection, connector, table, path)?;
+        Ok((Box::new(import), plan))
+    }
 }
 
 /// Database and table.
@@ -219,6 +235,7 @@ fn quote(name: &str) -> String {
 }
 
 /// Opens connections with the user's settings.
+#[derive(Clone)]
 struct Connector {
     config: ConnectConfig,
     /// `None` for plaintext.

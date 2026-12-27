@@ -70,7 +70,7 @@
     "package": "node scripts/package.ts",
     "build:dev": "cargo build -p rowdeo-sidecar && npm run build:webview && npm run build:extension -- --define:DEV=true --sourcemap",
     "build:extension": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node22 --external:vscode --outfile=dist/extension.js",
-    "build:webview": "esbuild webview/form.ts webview/form.css webview/grid.ts webview/grid.css webview/table.ts webview/table.css webview/welcome.ts webview/welcome.css --bundle --loader:.svg=text --format=iife --target=chrome140 --minify --outdir=dist/webview"
+    "build:webview": "esbuild webview/form.ts webview/form.css webview/grid.ts webview/grid.css webview/table.ts webview/table.css webview/import.ts webview/import.css webview/welcome.ts webview/welcome.css --bundle --loader:.svg=text --format=iife --target=chrome140 --minify --outdir=dist/webview"
   },
   "devDependencies": {
     "@types/node": "22.20.8",
@@ -150,6 +150,16 @@
       {
         "command": "rowdeo.exportTable",
         "title": "Export…",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.importRows",
+        "title": "Import…",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.importTable",
+        "title": "Import into a New Table…",
         "category": "Rowdeo"
       },
       {
@@ -243,7 +253,7 @@
         },
         {
           "command": "rowdeo.disconnect",
-          "when": "view == rowdeo.connections && viewItem == connection:on",
+          "when": "view == rowdeo.connections && viewItem =~ /^connection:on/",
           "group": "2_connection@3"
         },
         {
@@ -253,22 +263,32 @@
         },
         {
           "command": "rowdeo.explore",
-          "when": "view == rowdeo.connections && viewItem =~ /:explore$/",
+          "when": "view == rowdeo.connections && viewItem =~ /:explore\\b/",
           "group": "inline@1"
         },
         {
           "command": "rowdeo.explore",
-          "when": "view == rowdeo.connections && viewItem =~ /:explore$/",
+          "when": "view == rowdeo.connections && viewItem =~ /:explore\\b/",
           "group": "1_query@1"
         },
         {
           "command": "rowdeo.exportTable",
-          "when": "view == rowdeo.connections && viewItem =~ /^(table|view|materializedView)(:explore)?$/",
+          "when": "view == rowdeo.connections && viewItem =~ /^(table|view|materializedView)\\b/",
           "group": "2_export@1"
         },
         {
+          "command": "rowdeo.importRows",
+          "when": "view == rowdeo.connections && viewItem =~ /:import\\b/",
+          "group": "2_export@2"
+        },
+        {
+          "command": "rowdeo.importTable",
+          "when": "view == rowdeo.connections && viewItem =~ /:newTable\\b/",
+          "group": "2_export@2"
+        },
+        {
           "command": "rowdeo.refresh",
-          "when": "view == rowdeo.connections && viewItem =~ /^(connection:on|database|schema|(table|view|materializedView)(:explore)?)$/",
+          "when": "view == rowdeo.connections && viewItem =~ /^(connection:on|database|schema|table|view|materializedView)\\b/",
           "group": "4_refresh@1"
         }
       ],
@@ -327,6 +347,14 @@
         },
         {
           "command": "rowdeo.exportTable",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.importRows",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.importTable",
           "when": "false"
         }
       ],

@@ -242,6 +242,26 @@ pub fn is_plain_integer(text: &str) -> bool {
     is_plain_number(text) && !text.contains(['.', 'e', 'E'])
 }
 
+/// Two ways to write the same number.
+pub fn same_number(one: &str, other: &str) -> bool {
+    if digits(one) == digits(other) {
+        return true;
+    }
+    // With an exponent on either side, the same number has many forms.
+    let has_exponent = one.contains(['e', 'E']) || other.contains(['e', 'E']);
+    has_exponent && one.parse::<f64>().ok() == other.parse::<f64>().ok()
+}
+
+/// `1.50` and `-0.0` as `1.5` and `0`.
+fn digits(number: &str) -> &str {
+    let short = if number.contains('.') {
+        number.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        number
+    };
+    if short == "-0" { "0" } else { short }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
