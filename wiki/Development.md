@@ -38,7 +38,7 @@ cd extension && npm run check # needs `cargo build` too
 cd extension && npm run package
 ```
 
-This makes a `.vsix` for the platform you are on. Install it with `code --install-extension <file>`.
+This makes a `.vsix` for the platform you are on. Install it with `code --install-extension <file>`. It holds the licences of the Rust libraries, collected by `scripts/licenses.ts`. The crate of DuckDB leaves out those of the code it contains: they are in `licenses/duckdb.txt`, to update from the DuckDB repository with each new version. Packaging stops if you forget.
 
 The other platforms are built on GitHub: in **Actions**, start **Publish to Open VSX**. It makes a package for Windows, Linux (glibc 2.35 or newer) and macOS, on x64 and arm64, and starts the sidecar of each one on its own system. The packages are kept with the run. There is none for Alpine yet.
 

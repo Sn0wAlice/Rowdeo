@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { cpSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
+import "./licenses.ts";
 
 const windows = process.platform === "win32";
 // Without this the binary holds the home folder, and so the name, of whoever builds it.
