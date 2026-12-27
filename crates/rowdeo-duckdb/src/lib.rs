@@ -1,5 +1,6 @@
 //! DuckDB driver: its databases, and the data files it reads.
 
+mod backup;
 pub mod combine;
 pub mod compare;
 mod connection;
@@ -14,13 +15,17 @@ mod script;
 mod sheets;
 mod source;
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use rowdeo_core::{
     ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Container, Dialect,
     Driver, Editing, Error, Execution, Exploration, ExploreQuery, Filters, Import, ImportPlan,
     ImportTable, Kind, Node, Place, Product, Relation, Result, Search, Session, Shape, Syntax,
-    TableQuery, Target, async_trait, lex::parameter_names, search::Holds, split_statements,
+    TableQuery, Target, async_trait,
+    backup::{Contents, Copied, Copying},
+    lex::parameter_names,
+    search::Holds,
+    split_statements,
 };
 
 use connection::Connection;
@@ -35,6 +40,7 @@ const DATABASE: Capabilities = Capabilities {
     search: true,
     import: true,
     listen: false,
+    backup: true,
     new_table: Some(Container::Schema),
     transactions: true,
 };
@@ -42,6 +48,7 @@ const DATABASE: Capabilities = Capabilities {
 const DATA: Capabilities = Capabilities {
     foreign_keys: false,
     import: false,
+    backup: false,
     new_table: None,
     transactions: false,
     ..DATABASE
@@ -329,6 +336,32 @@ impl Session for DuckDbSession {
         let (import, plan) = import::DuckDbImport::new(connection, table, (schema, name), known)?;
         Ok((Box::new(import), plan))
     }
+
+    async fn contents(&self) -> Result<Contents> {
+        let source = self.database()?;
+        on_disk(move || backup::contents(&source)).await
+    }
+
+    async fn backup(&self, to: &Path, copying: Arc<Copying>) -> Result<Copied> {
+        let (source, to) = (self.database()?, to.to_owned());
+        on_disk(move || backup::copy(&source, &to, &copying)).await
+    }
+}
+
+impl DuckDbSession {
+    fn database(&self) -> Result<Arc<Source>> {
+        match self.source.is_data() {
+            true => Err(Error::Unsupported("this is not a database".into())),
+            false => Ok(self.source.clone()),
+        }
+    }
+}
+
+async fn on_disk<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let done = tokio::task::spawn_blocking(work).await;
+    done.unwrap_or_else(|_| Err(Error::Unsupported("The file could not be copied".into())))
 }
 
 fn quote(name: &str) -> String {

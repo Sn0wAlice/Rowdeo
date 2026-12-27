@@ -60,6 +60,7 @@ const PRODUCTS: &[Product] = &[Product {
         search: true,
         import: true,
         listen: false,
+        backup: false,
         new_table: Some(Container::Database),
         transactions: false,
     },

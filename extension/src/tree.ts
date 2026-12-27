@@ -12,6 +12,7 @@ const NOTHING: Can = {
   search: false,
   import: false,
   listen: false,
+  backup: false,
   newTable: null,
   transactions: false,
 };
@@ -105,10 +106,11 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
       const item = new vscode.TreeItem(connection.name, Collapsed);
       // A new id after each disconnection folds the item. Left open, it would reconnect.
       item.id = `${connection.id}:${String(this.#connections.timesClosed(connection.id))}`;
-      const { search, newTable } = await this.#can(connection);
+      const { search, backup, newTable } = await this.#can(connection);
       item.contextValue = [
         `connection:${connected ? "on" : "off"}`,
         ...(search ? ["search"] : []),
+        ...(backup ? ["backup"] : []),
         ...(connected && !connection.readOnly && newTable === "connection" ? ["newTable"] : []),
       ].join(":");
       const { label, reason } = this.#connections.mode(connection);

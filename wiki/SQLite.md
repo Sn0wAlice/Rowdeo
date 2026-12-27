@@ -34,6 +34,10 @@ A table without a primary key shows `rowid`, SQLite's own number for each row, a
 
 In SQLite each value has its own type, whatever the column says. Rowdeo shows the type in the SQL you review: `5` is a number, `'5'` a text and `X'05'` bytes. If a column would turn your value into another, such as `007` into `7`, it is refused rather than changed silently.
 
+## Backups
+
+[Back up](Backups) a file while other programs use it, and restore it into a new one. This is not possible for libSQL.
+
 ## PocketBase
 
 Open `pb_data/data.db`. If PocketBase runs in a container or on another machine, open a copy.

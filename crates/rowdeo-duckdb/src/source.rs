@@ -80,6 +80,8 @@ struct Open {
     root: Connection,
     read_only: bool,
     leases: usize,
+    /// Nobody else may have it, not even to read.
+    alone: bool,
 }
 
 // ponytail: one lock for all files, held while one opens. One per file if a slow disk makes the
@@ -172,6 +174,23 @@ impl Source {
         fs::metadata(&self.path).ok().map(|file| file.len())
     }
 
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Opens a database file read-only, and keeps everybody from writing to it, and the rest of
+    /// this process from having it at all.
+    pub fn open_alone(&self) -> Result<Lease> {
+        let source = Self {
+            path: self.path.clone(),
+            read_only: true,
+            format: None,
+            csv: None,
+            tables: Mutex::default(),
+        };
+        source.lease_when_free(&Control::default(), true)
+    }
+
     /// Blocks while somebody else has the file, up to a point.
     pub fn open(&self, control: &Control) -> Result<Lease> {
         if let Some(format) = self.format {
@@ -181,6 +200,10 @@ impl Source {
                 shared: None,
             });
         }
+        self.lease_when_free(control, false)
+    }
+
+    fn lease_when_free(&self, control: &Control, alone: bool) -> Result<Lease> {
         let start = Instant::now();
         let mut open = open_files();
         loop {
@@ -188,6 +211,12 @@ impl Source {
                 return Err(Error::Cancelled);
             }
             let refused = match open.get_mut(&self.path) {
+                Some(file) if file.alone => Error::Connection(
+                    "Rowdeo is copying this file. Try again when it is done.".into(),
+                ),
+                Some(_) if alone => Error::Connection(
+                    "This file is in use in Rowdeo. Close its results and end its transaction, then try again.".into(),
+                ),
                 Some(file) if file.read_only == self.read_only => {
                     let connection = file.root.try_clone().map_err(|error| self.error(error))?;
                     file.leases += 1;
@@ -199,7 +228,7 @@ impl Source {
                 None => match self.open_database() {
                     Ok((root, connection)) => {
                         let read_only = self.read_only;
-                        let file = Open { root, read_only, leases: 1 };
+                        let file = Open { root, read_only, leases: 1, alone };
                         open.insert(self.path.clone(), file);
                         return Ok(self.lease(connection));
                     }
@@ -321,7 +350,7 @@ impl Source {
     }
 }
 
-fn config() -> duckdb::Result<Config> {
+pub fn config() -> duckdb::Result<Config> {
     let mut config = Config::default();
     for (name, value) in NO_DOWNLOAD {
         config = config.with(name, value)?;

@@ -51,6 +51,10 @@ impl File {
         })
     }
 
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// SQLite blocks the thread it runs on: each connection has its own.
     pub async fn connect(&self) -> Result<FileConnection> {
         let (requests, inbox) = mpsc::channel();
@@ -81,7 +85,7 @@ impl File {
         Ok(FileConnection { requests, stop })
     }
 
-    fn open(
+    pub fn open(
         &self,
         stop: Arc<AtomicBool>,
         running: Arc<AtomicBool>,
@@ -359,7 +363,7 @@ pub fn type_name(declared: Option<&str>) -> String {
     declared.unwrap_or("any").to_owned()
 }
 
-fn error(error: rusqlite::Error, read_only: bool) -> Error {
+pub fn error(error: rusqlite::Error, read_only: bool) -> Error {
     let mut line = None;
     let (code, mut message) = match error {
         rusqlite::Error::SqliteFailure(failure, message) => {
