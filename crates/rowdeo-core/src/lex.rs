@@ -182,7 +182,7 @@ fn code(statement: &str, dialect: Dialect) -> Vec<Token<'_>> {
 
 /// Where the word that says what a statement does is: the first one, or for a `WITH` the one after
 /// what it defines. `EXPLAIN ANALYZE` really does what it explains.
-fn verb_at(code: &[Token<'_>]) -> Option<usize> {
+pub(crate) fn main_verb(code: &[Token<'_>]) -> Option<usize> {
     const VERBS: [&str; 8] = [
         "SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "REPLACE", "VALUES", "TABLE",
     ];
@@ -208,7 +208,7 @@ fn verb_at(code: &[Token<'_>]) -> Option<usize> {
 /// What a statement does, in capitals. Empty when there is no telling.
 pub fn verb(statement: &str, dialect: Dialect) -> String {
     let code = code(statement, dialect);
-    verb_at(&code).map_or(String::new(), |at| code[at].text.to_ascii_uppercase())
+    main_verb(&code).map_or(String::new(), |at| code[at].text.to_ascii_uppercase())
 }
 
 /// What a statement does to the transaction, as it is written.
@@ -256,7 +256,7 @@ pub fn control(statement: &str, dialect: Dialect) -> Option<Control> {
 // ponytail: misses those in a block of T-SQL (`IF ... DELETE t`), which take a grammar to find.
 pub fn unfiltered(statement: &str, dialect: Dialect) -> Option<&'static str> {
     let code = code(statement, dialect);
-    let main = verb_at(&code)?;
+    let main = main_verb(&code)?;
     // They define what will run later, on rows that are not known yet.
     if code[main].is(&["CREATE", "ALTER", "EXPLAIN"]) {
         return None;

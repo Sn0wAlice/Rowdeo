@@ -14,6 +14,7 @@
 - [The row panel](Row-Panel)
 - [Display formats](Display-Formats)
 - [Run queries](Run-Queries)
+- [History and library](History-and-Library)
 - [Charts](Charts)
 - [Pivot tables](Pivot-Tables)
 - [Documents](Documents)

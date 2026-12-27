@@ -904,7 +904,7 @@ fn is_line_comment(token: &Token<'_>) -> bool {
 }
 
 /// Whether a text, a name or a comment has its end.
-fn is_closed(token: &Token<'_>) -> bool {
+pub(crate) fn is_closed(token: &Token<'_>) -> bool {
     let text = token.text;
     match token.kind {
         Kind::Comment => !text.starts_with("/*") || text.len() > 3 && text.ends_with("*/"),

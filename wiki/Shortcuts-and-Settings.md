@@ -68,7 +68,7 @@ In a table tab, `Cmd+Z` or `Ctrl+Z` undoes a change, and with `Shift` does it ag
 
 ## Commands
 
-From the command palette: **Rowdeo: Add Connection**, **New Query**, **Refresh**, **Cancel Query**, [**Choose Grid Buttons…**](Browse-Tables#choose-the-buttons) and [**Clear the Results of All Documents**](Documents#the-last-results-stay). In a SQL file, also **Run Query**, [**Export Query to File…**](Export-Rows), **Select Connection for This File** and [**Turn Auto-Commit On or Off**](Run-Queries#transactions). While a transaction is open, also **Commit** and **Roll Back**.
+From the command palette: **Rowdeo: Add Connection**, **New Query**, **Refresh**, **Cancel Query**, [**Choose Grid Buttons…**](Browse-Tables#choose-the-buttons) [**Clear the Results of All Documents**](Documents#the-last-results-stay) and [**Clear History…**](History-and-Library#turn-it-off-or-clear-it). In a SQL file, also **Run Query**, [**Export Query to File…**](Export-Rows), **Select Connection for This File**, [**Save Query to Library…**](History-and-Library#the-library), [**Keep Query as Draft**](History-and-Library#the-library) and [**Turn Auto-Commit On or Off**](Run-Queries#transactions). While a transaction is open, also **Commit** and **Roll Back**.
 
 ## Settings
 
@@ -76,3 +76,4 @@ From the command palette: **Rowdeo: Add Connection**, **New Query**, **Refresh**
 | --- | --- | --- |
 | `rowdeo.results.maxRows` | `1000000` | Rows loaded before the results pause and ask whether to continue. At least 1,000. |
 | `rowdeo.grid.hiddenButtons` | `[]` | [Buttons](Browse-Tables#choose-the-buttons) that the grids of results and tables do not show. |
+| `rowdeo.history.enabled` | `true` | Keeps the queries you run in the [history](History-and-Library), on this computer only. Turning it off does not clear it. A project cannot change it. |

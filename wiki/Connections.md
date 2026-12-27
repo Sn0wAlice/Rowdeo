@@ -41,7 +41,7 @@ With **None**, the password and the data travel in clear. Keep it for your own m
 
 Connections are kept in the storage VS Code gives to extensions, and passwords in the secret storage. Nothing is written in your settings or your workspace, so nothing can end up in a commit.
 
-Deleting a connection deletes its password too. The database is not touched.
+Deleting a connection deletes its password, its [history](History-and-Library) and its favorite tables too. The database is not touched.
 
 ## On a connection
 

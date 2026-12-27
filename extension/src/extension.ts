@@ -13,14 +13,19 @@ import { exportQuery, exportTable } from "./export.ts";
 import { Formatting } from "./formatting.ts";
 import { openConnectionForm, showError } from "./form.ts";
 import { Imports } from "./import.ts";
+import { History } from "./history.ts";
+import { HistoryView, SETTING, type HistoryItem } from "./historyView.ts";
 import { driverIcon, writableBadge } from "./icons.ts";
 import type { Source } from "./launch.ts";
+import { Library, type Item } from "./library.ts";
+import { LibraryView, type LibraryItem } from "./libraryView.ts";
 import type { Connection } from "./messages.ts";
 import { openLive } from "./live.ts";
 import { ResultsView } from "./results.ts";
 import { ByTable } from "./byTable.ts";
 import { SavedFilters } from "./filters.ts";
 import { SearchView } from "./searchView.ts";
+import type { Kept } from "./shelf.ts";
 import { Sidecar } from "./sidecar.ts";
 import { Sources } from "./sources.ts";
 import { TableTabs } from "./table.ts";
@@ -67,6 +72,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   );
   const cache = new AnswerCache(vscode.Uri.joinPath(context.globalStorageUri, "documents").fsPath);
   const documents = new Documents({ extensionUri, sidecar: started, connections, cache });
+  const stored = (name: string): string =>
+    vscode.Uri.joinPath(context.globalStorageUri, name).fsPath;
+  const history = new History(stored("history"));
+  const ran = new HistoryView(started, connections, history);
+  const library = new Library(stored("library"));
+  const saved = new LibraryView(started, connections, library);
   const searches = new SearchView(extensionUri, started, connections);
   const imports = new Imports(
     extensionUri,
@@ -173,7 +184,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   };
 
   /** Without a connection, the first run asks for one. */
-  const newQuery = async (connection?: Connection, content = ""): Promise<void> => {
+  const newQuery = async (connection?: Connection, content = ""): Promise<vscode.TextDocument> => {
     const document = await vscode.workspace.openTextDocument({ language: "sql", content });
     await workspaceState.update(fileKey(document.uri), connection?.id);
     await vscode.window.showTextDocument(document);
@@ -181,17 +192,49 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     if (connection) {
       openFor(connection);
     }
+    return document;
   };
+
+  /** What the history and the library opened, by id. */
+  const opened = new Map<string, vscode.TextDocument>();
+
+  /** The same text opens once. */
+  const openKept = async (id: string, connection: string, sql: string): Promise<vscode.Uri> => {
+    const known = opened.get(id);
+    if (known && !known.isClosed && known.getText().replaceAll("\r\n", "\n") === sql) {
+      await vscode.window.showTextDocument(known);
+      return known.uri;
+    }
+    const document = await newQuery(connections.get(connection), sql);
+    opened.set(id, document);
+    return document.uri;
+  };
+
+  /** As from the editor: what asks before a run still asks. */
+  const runKept = async (id: string, connection: string, sql: string): Promise<void> => {
+    const uri = await openKept(id, connection, sql);
+    const on = connectionOf(uri) ?? (await selectConnection(uri));
+    if (on) {
+      await results.run(on, { sql, uri, linesBefore: 0 });
+    }
+  };
+
+  /** The one that a file was opened from, as it is now. */
+  const openedFrom = async (uri: vscode.Uri): Promise<Kept<Item> | undefined> =>
+    (await library.list()).find(({ id }) => opened.get(id)?.uri.toString() === uri.toString());
 
   const services = { extensionUri, sidecar: started, connections };
   const sources = new Sources(services, connectionOf);
-  const comparisons = new Comparisons(services, sources, newQuery);
+  const comparisons = new Comparisons(services, sources, async (connection, sql) => {
+    await newQuery(connection, sql);
+  });
   const results = new ResultsView(
     extensionUri,
     started,
     connections,
     transactions,
     (connection, sql) => comparisons.start({ connection, sql, name: "Query result" }),
+    (connection, sql) => ran.started(connection, sql),
   );
 
   const combinations = new Combinations(services, sources, (queryId, name) =>
@@ -211,11 +254,20 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const deleteConnection = async (connection: Connection): Promise<void> => {
     const answer = await vscode.window.showWarningMessage(
       `Delete the connection "${connection.name}"?`,
-      { modal: true, detail: "Its saved password is deleted too. The database is not touched." },
+      {
+        modal: true,
+        detail:
+          "Its saved password, its history and its favorite tables are deleted too. The database is not touched.",
+      },
       "Delete",
     );
     if (answer === "Delete") {
       await connections.remove(connection.id);
+      // It stays when an open transaction holds it.
+      if (!connections.get(connection.id)) {
+        await history.forget(connection.id);
+        await library.forget(connection.id);
+      }
     }
   };
 
@@ -238,10 +290,23 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       element?.type === "connection" ? action(element.connection) : undefined,
     );
 
+  const onRun = (
+    name: string,
+    action: (run: (HistoryItem & { type: "run" })["run"]) => Promise<unknown> | undefined,
+  ): vscode.Disposable =>
+    command(name, (item?: HistoryItem) => (item?.type === "run" ? action(item.run) : undefined));
+  const onSaved = (
+    name: string,
+    action: (item: Kept<Item>) => Promise<unknown> | undefined,
+  ): vscode.Disposable =>
+    command(name, (item?: LibraryItem) => (item?.type === "item" ? action(item.item) : undefined));
+
   subscriptions.push(
     log,
     status,
     searches,
+    ran,
+    saved,
     vscode.window.createTreeView("rowdeo.connections", { treeDataProvider: tree }),
     vscode.window.registerWebviewViewProvider(ResultsView.id, results, {
       webviewOptions: { retainContextWhenHidden: true },
@@ -340,6 +405,46 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       return file && vscode.window.showTextDocument(file, { viewColumn: vscode.ViewColumn.Beside });
     }),
     command("clearDocuments", () => documents.clear()),
+    command("clearHistory", () => ran.clear()),
+    command("historySetting", async () =>
+      vscode.commands.executeCommand("workbench.action.openSettings", `rowdeo.${SETTING}`),
+    ),
+    onRun("openRun", ({ id, connection, text }) => openKept(id, connection, text)),
+    onRun("runAgain", ({ id, connection, text, whole }) =>
+      whole ? runKept(id, connection, text) : undefined,
+    ),
+    onRun("deleteRun", ({ id }) => ran.remove(id)),
+    onRun("saveRun", ({ connection, text }) => {
+      const product = connections.get(connection)?.driver;
+      return product === undefined ? undefined : saved.saveQuery(connection, product, text);
+    }),
+    command("saveQuery", async () => {
+      const query = await queryToRun();
+      if (query) {
+        const [connection, { sql, uri }] = query;
+        await saved.saveQuery(connection.id, connection.driver, sql, await openedFrom(uri));
+      }
+    }),
+    command("saveDraft", async () => {
+      const query = await queryToRun();
+      if (query) {
+        await saved.saveDraft(query[0], query[1].sql, await openedFrom(query[1].uri));
+      }
+    }),
+    command("addFavorite", (element?: Element) =>
+      element?.type === "node"
+        ? saved.addTable(element.connection, element.path, element.node.kind)
+        : undefined,
+    ),
+    onSaved("openSaved", (item) =>
+      item.type === "table" ? undefined : openKept(item.id, item.connection, item.sql),
+    ),
+    onSaved("runSaved", (item) =>
+      item.type === "table" ? undefined : runKept(item.id, item.connection, item.sql),
+    ),
+    onSaved("renameSaved", (item) => saved.rename(item)),
+    onSaved("deleteSaved", (item) => saved.remove(item)),
+    onSaved("removeFavorite", (item) => saved.remove(item)),
     command("cancelQuery", () => results.askCancel()),
     command("commit", () => transactions.endShown(true)),
     command("rollback", () => transactions.endShown(false)),

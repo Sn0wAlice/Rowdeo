@@ -1205,3 +1205,30 @@ fn lays_out_whole_scripts() {
         rowdeo_testkit::lay_out(&SqlServerDriver, script);
     }
 }
+
+#[test]
+fn keeps_scripts_without_their_secrets() {
+    let keep = |sql: &str| rowdeo_core::keep::keep(sql, &SqlServerDriver);
+    let script = "-- all\nSELECT 1\nGO 3\nSELECT 2;\n";
+    let kept = keep(script);
+    assert!(kept.whole);
+    assert_eq!(kept.text, script);
+
+    let kept = keep("SELECT 1\nGO 3\nCREATE LOGIN a WITH PASSWORD = 'hunter2'\nGO\nSELECT 2");
+    assert!(!kept.whole);
+    assert_eq!(
+        kept.text,
+        "SELECT 1;\n-- CREATE LOGIN: not kept, it may hold a secret\nSELECT 2;"
+    );
+    // Between two statements, and after the last one.
+    for script in [
+        "SELECT 1;\n-- password: hunter2\n;SELECT 2",
+        "SELECT 1\nGO\n-- the pwd is hunter2",
+        "hunter2",
+    ] {
+        let kept = keep(script);
+        assert!(!kept.whole && !kept.text.contains("hunter2"), "{kept:?}");
+    }
+    let long = keep(&format!("SELECT '{}'", "a".repeat(100_000)));
+    assert!(!long.whole && long.text.len() < 100);
+}

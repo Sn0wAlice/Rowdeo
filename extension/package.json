@@ -104,7 +104,8 @@
       {
         "command": "rowdeo.cancelQuery",
         "title": "Cancel Query",
-        "category": "Rowdeo"
+        "category": "Rowdeo",
+        "icon": "$(debug-stop)"
       },
       {
         "command": "rowdeo.toggleAutoCommit",
@@ -276,6 +277,81 @@
         "command": "rowdeo.chooseButtons",
         "title": "Choose Grid Buttons…",
         "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.clearHistory",
+        "title": "Clear History…",
+        "category": "Rowdeo",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "rowdeo.historySetting",
+        "title": "History Setting",
+        "category": "Rowdeo",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "rowdeo.openRun",
+        "title": "Open in Editor",
+        "category": "Rowdeo",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "rowdeo.runAgain",
+        "title": "Run Again",
+        "category": "Rowdeo",
+        "icon": "$(play)"
+      },
+      {
+        "command": "rowdeo.saveRun",
+        "title": "Save to Library…",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.deleteRun",
+        "title": "Delete from History",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.saveQuery",
+        "title": "Save Query to Library…",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.saveDraft",
+        "title": "Keep Query as Draft",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.addFavorite",
+        "title": "Add to Favorites",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.openSaved",
+        "title": "Open Query",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.runSaved",
+        "title": "Run Query",
+        "category": "Rowdeo",
+        "icon": "$(play)"
+      },
+      {
+        "command": "rowdeo.renameSaved",
+        "title": "Rename or Move…",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.deleteSaved",
+        "title": "Delete…",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.removeFavorite",
+        "title": "Remove from Favorites",
+        "category": "Rowdeo"
       }
     ],
     "languages": [
@@ -349,6 +425,18 @@
           "id": "rowdeo.search",
           "name": "Search",
           "when": "rowdeo.searched && !rowdeo.empty"
+        },
+        {
+          "id": "rowdeo.history",
+          "name": "History",
+          "when": "!rowdeo.empty",
+          "visibility": "collapsed"
+        },
+        {
+          "id": "rowdeo.library",
+          "name": "Library",
+          "when": "!rowdeo.empty",
+          "visibility": "collapsed"
         }
       ],
       "rowdeo-results": [
@@ -390,9 +478,24 @@
           "command": "rowdeo.clearSearch",
           "when": "view == rowdeo.search",
           "group": "navigation@3"
+        },
+        {
+          "command": "rowdeo.clearHistory",
+          "when": "view == rowdeo.history && rowdeo.hasHistory",
+          "group": "navigation@1"
+        },
+        {
+          "command": "rowdeo.historySetting",
+          "when": "view == rowdeo.history",
+          "group": "navigation@2"
         }
       ],
       "view/item/context": [
+        {
+          "command": "rowdeo.addFavorite",
+          "when": "view == rowdeo.connections && viewItem =~ /^(table|view|materializedView)\\b/",
+          "group": "1_query@4"
+        },
         {
           "command": "rowdeo.newQuery",
           "when": "view == rowdeo.connections && viewItem =~ /^connection:/",
@@ -482,6 +585,71 @@
           "command": "rowdeo.refresh",
           "when": "view == rowdeo.connections && viewItem =~ /^(connection:on|database|schema|table|view|materializedView)\\b/",
           "group": "4_refresh@1"
+        },
+        {
+          "command": "rowdeo.cancelQuery",
+          "when": "view == rowdeo.history && viewItem == running",
+          "group": "inline@1"
+        },
+        {
+          "command": "rowdeo.cancelQuery",
+          "when": "view == rowdeo.history && viewItem == running",
+          "group": "1_run@1"
+        },
+        {
+          "command": "rowdeo.runAgain",
+          "when": "view == rowdeo.history && viewItem == run:whole",
+          "group": "inline@1"
+        },
+        {
+          "command": "rowdeo.runAgain",
+          "when": "view == rowdeo.history && viewItem == run:whole",
+          "group": "1_run@1"
+        },
+        {
+          "command": "rowdeo.openRun",
+          "when": "view == rowdeo.history && viewItem =~ /^run:/",
+          "group": "1_run@2"
+        },
+        {
+          "command": "rowdeo.saveRun",
+          "when": "view == rowdeo.history && viewItem == run:whole",
+          "group": "1_run@3"
+        },
+        {
+          "command": "rowdeo.deleteRun",
+          "when": "view == rowdeo.history && viewItem =~ /^run:/",
+          "group": "2_delete@1"
+        },
+        {
+          "command": "rowdeo.runSaved",
+          "when": "view == rowdeo.library && viewItem =~ /^(query|draft)$/",
+          "group": "inline@1"
+        },
+        {
+          "command": "rowdeo.runSaved",
+          "when": "view == rowdeo.library && viewItem =~ /^(query|draft)$/",
+          "group": "1_run@1"
+        },
+        {
+          "command": "rowdeo.openSaved",
+          "when": "view == rowdeo.library && viewItem =~ /^(query|draft)$/",
+          "group": "1_run@2"
+        },
+        {
+          "command": "rowdeo.renameSaved",
+          "when": "view == rowdeo.library && viewItem =~ /^(query|draft)$/",
+          "group": "1_run@3"
+        },
+        {
+          "command": "rowdeo.deleteSaved",
+          "when": "view == rowdeo.library && viewItem =~ /^(query|draft)$/",
+          "group": "2_delete@1"
+        },
+        {
+          "command": "rowdeo.removeFavorite",
+          "when": "view == rowdeo.library && viewItem == table",
+          "group": "2_delete@1"
         }
       ],
       "editor/title": [
@@ -626,6 +794,62 @@
         {
           "command": "rowdeo.backUp",
           "when": "false"
+        },
+        {
+          "command": "rowdeo.saveQuery",
+          "when": "editorLangId == sql"
+        },
+        {
+          "command": "rowdeo.saveDraft",
+          "when": "editorLangId == sql"
+        },
+        {
+          "command": "rowdeo.clearHistory",
+          "when": "rowdeo.hasHistory"
+        },
+        {
+          "command": "rowdeo.historySetting",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.openRun",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.runAgain",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.saveRun",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.deleteRun",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.addFavorite",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.openSaved",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.runSaved",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.renameSaved",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.deleteSaved",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.removeFavorite",
+          "when": "false"
         }
       ],
       "webview/context": [
@@ -643,6 +867,18 @@
           "command": "rowdeo.goToColumn",
           "when": "webviewId =~ /^rowdeo\\.(results|table)$/ && webviewSection == grid",
           "group": "2_grid@1"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "rowdeo.saveQuery",
+          "when": "editorLangId == sql",
+          "group": "rowdeo@1"
+        },
+        {
+          "command": "rowdeo.saveDraft",
+          "when": "editorLangId == sql",
+          "group": "rowdeo@2"
         }
       ]
     },
@@ -700,6 +936,12 @@
           "uniqueItems": true,
           "default": [],
           "description": "Buttons that the grids of results and tables do not show."
+        },
+        "rowdeo.history.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "markdownDescription": "Keep the queries you run in the **History** view, on this computer only. Turning it off keeps no new run; those already kept stay until you run **Rowdeo: Clear History**."
         }
       }
     }

@@ -4,6 +4,7 @@ import type { Connections } from "./connections.ts";
 import { copyAs, rowPlaces, rowsJson, setFocus } from "./copy.ts";
 import { chooseFormat } from "./chooseFormat.ts";
 import { exportHeld } from "./export.ts";
+import type { Ended } from "./historyView.ts";
 import { errorMessage, showError } from "./form.ts";
 import { chooseButtons, chooseColumn, gridButtons, onButtons } from "./gridTools.ts";
 import { prepare, type Source } from "./launch.ts";
@@ -36,6 +37,13 @@ interface Run {
   joined: boolean;
   /** Closes the question on screen. */
   stop: AbortController;
+  /** For the history: told once, when it is over. */
+  ended: ((ended: Ended) => void) | undefined;
+  rows: number | null;
+  affected: number | null;
+  /** Spent waiting for the server, and since when it is waited for. */
+  ms: number;
+  since: number | undefined;
 }
 
 /** What the rows of a run come from. */
@@ -66,6 +74,7 @@ export class ResultsView implements vscode.WebviewViewProvider {
   /** What gave the rows on screen. */
   #last: { connection: Connection; source: Source } | undefined;
   readonly #compare: (connection: Connection, sql: string) => Promise<void>;
+  readonly #started: (connection: Connection, sql: string) => (ended: Ended) => void;
   /** Id of the `Product` that the rows on screen come from. */
   #product = "";
 
@@ -75,7 +84,9 @@ export class ResultsView implements vscode.WebviewViewProvider {
     connections: Connections,
     transactions: Transactions,
     compare: (connection: Connection, sql: string) => Promise<void>,
+    started: (connection: Connection, sql: string) => (ended: Ended) => void,
   ) {
+    this.#started = started;
     this.#compare = compare;
     this.#extensionUri = extensionUri;
     this.#sidecar = sidecar;
@@ -180,7 +191,8 @@ export class ResultsView implements vscode.WebviewViewProvider {
     const manual = connection && this.#transactions.isManual(connection) ? connection : undefined;
     const run: Run = {
       ...{ queryId, sent: false, source, stop, manual },
-      ...{ statements: [], joined: false },
+      ...{ statements: [], joined: false, ended: undefined },
+      ...{ rows: null, affected: null, ms: 0, since: undefined },
     };
     this.#run = run;
     if (this.#view) {
@@ -248,7 +260,8 @@ export class ResultsView implements vscode.WebviewViewProvider {
         run.joined = this.#transactions.isOpen(connection.id);
         this.#transactions.started(connection);
       }
-      await sidecar.request("query", query);
+      run.ended = this.#started(connection, source.sql);
+      await this.#timed(run, sidecar.request("query", query));
       if (this.#run === run) {
         // From here the webview asks for each batch, when it has room for it.
         this.#post({ type: "opened" });
@@ -286,6 +299,7 @@ export class ResultsView implements vscode.WebviewViewProvider {
     this.#run = undefined;
     run.stop.abort();
     this.#post({ type: "cancelled" });
+    this.#tell(run, "cancelled");
     if (run.sent) {
       try {
         const { queryId } = run;
@@ -313,15 +327,21 @@ export class ResultsView implements vscode.WebviewViewProvider {
       return;
     }
     try {
-      const batch = await this.#sidecar.request<Batch>("fetch", {
-        queryId: run.queryId,
-        maxRows: BATCH_ROWS,
-      });
+      const params = { queryId: run.queryId, maxRows: BATCH_ROWS };
+      const batch = await this.#timed(run, this.#sidecar.request<Batch>("fetch", params));
       if (this.#run !== run) {
         return;
       }
+      if (batch.columns?.length || batch.rows.length > 0) {
+        run.rows = (run.rows ?? 0) + batch.rows.length;
+      }
+      // PostgreSQL also counts 0 rows for a SET or a CREATE.
+      if (batch.affected || (batch.affected === 0 && run.statements[batch.statement]?.counts)) {
+        run.affected = (run.affected ?? 0) + batch.affected;
+      }
       if (batch.done) {
         this.#run = undefined;
+        this.#tell(run, "done");
         void this.#over(run);
       }
       if (batch.transactionEnded && run.manual) {
@@ -345,6 +365,7 @@ export class ResultsView implements vscode.WebviewViewProvider {
     void this.#over(run);
     // The connection was closed or edited meanwhile.
     const cancelled = error instanceof SidecarError && error.kind === "cancelled";
+    this.#tell(run, cancelled ? "cancelled" : "failed");
     const line = error instanceof SidecarError ? error.line : undefined;
     this.#post(
       cancelled
@@ -355,6 +376,22 @@ export class ResultsView implements vscode.WebviewViewProvider {
             line: line === undefined || !run.source ? null : line + run.source.linesBefore,
           },
     );
+  }
+
+  /** What the user takes to look at the rows does not count. */
+  async #timed<T>(run: Run, request: Promise<T>): Promise<T> {
+    run.since = performance.now();
+    try {
+      return await request;
+    } finally {
+      run.ms += performance.now() - run.since;
+      run.since = undefined;
+    }
+  }
+
+  #tell({ ended, ms, since, rows, affected }: Run, end: Ended["end"]): void {
+    const waited = since === undefined ? 0 : performance.now() - since;
+    ended?.({ ms: ms + waited, end, rows, affected });
   }
 
   /** Whatever happened, the sidecar knows what is still open. */

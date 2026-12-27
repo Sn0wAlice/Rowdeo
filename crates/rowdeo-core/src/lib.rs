@@ -5,6 +5,7 @@ mod edit;
 pub mod explore;
 pub mod filter;
 pub mod import;
+pub mod keep;
 pub mod layout;
 pub mod lex;
 mod place;
