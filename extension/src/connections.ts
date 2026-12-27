@@ -136,6 +136,13 @@ export class Connections {
     return sessionId;
   }
 
+  /** A read-only session on a file that is not a saved connection. The caller closes it. */
+  async openFile(driver: string, file: string): Promise<string> {
+    const nowhere = { host: "", port: 0, user: "", tls: "disable" as const };
+    const connection = { name: "", driver, file, ...nowhere, readOnly: true };
+    return (await this.#connect(connection, "")).sessionId;
+  }
+
   /** What a read-only session cannot refuse there. Connects if nothing did yet. */
   async gap(id: string): Promise<Gap | null> {
     if (!this.#gaps.has(id)) {

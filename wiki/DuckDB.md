@@ -60,6 +60,10 @@ DuckDB rounds a number that has too many digits for its column. Rowdeo refuses i
 
 Lists, structs and maps are edited as text, the way they are shown: `[1, 2]`, `{'a': 1}`, `{key=1}`. A `UNION` is shown without the name of its member, so it cannot always be written back.
 
+## Backups
+
+[Back up](Backups) a DuckDB database into a new file, and restore it. Data files need no backup of this kind: copy them.
+
 ## Known limits
 
 - Extensions are never downloaded on their own. On a read-write connection, you can `INSTALL` and `LOAD` one yourself.

@@ -1,5 +1,6 @@
 //! SQLite driver: files, and the libSQL server.
 
+mod backup;
 mod edit;
 mod explore;
 mod file;
@@ -10,16 +11,20 @@ mod server;
 mod split;
 mod value;
 
-use std::{sync::Arc, time::Duration};
+use std::{path::Path, sync::Arc, time::Duration};
 
 use rowdeo_core::{
     ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Container, Dialect,
     Driver, Editing, Error, Execution, Exploration, ExploreQuery, Filters, Import, ImportPlan,
     ImportTable, Kind, Node, Product, Relation, Result, Search, Session, Shape, TableQuery, Target,
-    async_trait, import::hexadecimal, lex::parameter_names, search::Holds,
+    async_trait,
+    backup::{Contents, Copied, Copying},
+    import::hexadecimal,
+    lex::parameter_names,
+    search::Holds,
 };
 use rusqlite::types::Value;
-use tokio::time::timeout;
+use tokio::{task::spawn_blocking, time::timeout};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -32,6 +37,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     search: true,
     import: true,
     listen: false,
+    backup: true,
     new_table: Some(Container::Connection),
     transactions: true,
 };
@@ -77,6 +83,7 @@ const PRODUCTS: &[Product] = &[
         capabilities: Capabilities {
             // The server forgets a connection that says nothing for 10 seconds.
             transactions: false,
+            backup: false,
             ..CAPABILITIES
         },
     },
@@ -307,6 +314,34 @@ impl Session for SqliteSession {
         let (import, plan) = import::SqliteImport::new(connection, table, name).await?;
         Ok((Box::new(import), plan))
     }
+
+    async fn contents(&self) -> Result<Contents> {
+        let (file, is_pocketbase) = (self.file()?, self.is_pocketbase);
+        on_disk(move || backup::contents(&file, is_pocketbase)).await
+    }
+
+    async fn backup(&self, to: &Path, copying: Arc<Copying>) -> Result<Copied> {
+        let (file, to) = (self.file()?, to.to_owned());
+        on_disk(move || backup::copy(&file, &to, &copying)).await
+    }
+}
+
+impl SqliteSession {
+    fn file(&self) -> Result<file::File> {
+        match &self.connector {
+            Connector::File(file) => Ok(file.clone()),
+            Connector::Server(_) => Err(Error::Unsupported(
+                "Rowdeo cannot back up this database".into(),
+            )),
+        }
+    }
+}
+
+async fn on_disk<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let done = spawn_blocking(work).await;
+    done.unwrap_or_else(|_| Err(Error::Unsupported("The file could not be copied".into())))
 }
 
 fn table_name(path: &[String]) -> Result<&str> {

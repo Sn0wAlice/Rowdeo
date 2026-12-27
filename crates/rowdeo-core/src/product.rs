@@ -54,6 +54,8 @@ pub struct Capabilities {
     pub import: bool,
     /// `Session::listen` works.
     pub listen: bool,
+    /// `Session::contents` and `Session::backup` work.
+    pub backup: bool,
     /// It can also make the table. `None` when it cannot.
     pub new_table: Option<Container>,
     /// A transaction can stay open while the user thinks: `Execution::transaction` works, and the

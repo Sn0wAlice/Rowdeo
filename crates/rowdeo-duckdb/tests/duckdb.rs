@@ -2,7 +2,7 @@
 
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     sync::{
         Arc, OnceLock,
@@ -12,8 +12,9 @@ use std::{
 };
 
 use rowdeo_core::{
-    Batch, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, ExploreQuery, NodeKind,
-    READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls,
+    Batch, Canceller, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, ExploreQuery,
+    NodeKind, READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls,
+    backup::{Copied, Copying},
     explore::{Measure, Scope},
 };
 use rowdeo_duckdb::DuckDbDriver;
@@ -762,4 +763,101 @@ fn lays_out_whole_scripts() {
     ] {
         rowdeo_testkit::lay_out(&DuckDbDriver, script);
     }
+}
+
+async fn back_up(session: &dyn Session, to: &str) -> rowdeo_core::Result<Copied> {
+    session.backup(Path::new(to), Arc::default()).await
+}
+
+#[tokio::test]
+async fn backs_up_and_restores() {
+    let folder = Folder::new();
+    let file = folder.path("test.duckdb");
+    let other = duckdb::Connection::open(&file).unwrap();
+    // The last writes stay in a file of their own, as after a crash.
+    let sql = "CREATE TABLE kept (id INTEGER PRIMARY KEY, v VARCHAR);
+        INSERT INTO kept VALUES (1, 'a'), (2, 'b'); CHECKPOINT;
+        PRAGMA disable_checkpoint_on_shutdown; SET wal_autocheckpoint = '1GB';
+        CREATE SEQUENCE numbers START 5; SELECT nextval('numbers');
+        CREATE MACRO twice(x) AS x * 2;
+        CREATE TYPE weather AS ENUM ('sun', 'rain');
+        CREATE INDEX kept_v ON kept (v);
+        CREATE VIEW named AS SELECT twice(id) AS n FROM test.main.kept;
+        CREATE VIEW plain AS SELECT * FROM kept;
+        INSERT INTO kept VALUES (3, 'waiting');";
+    other.execute_batch(sql).unwrap();
+    drop(other);
+    let waiting = folder.path("test.duckdb.wal");
+    let before = (fs::read(&file).unwrap(), fs::read(&waiting).unwrap());
+
+    // Also from a connection that can write: the backup itself only reads.
+    let session = folder.connect(false).await;
+    // Connecting may have brought the writes in: start again from the same files.
+    fs::write(&file, &before.0).unwrap();
+    fs::write(&waiting, &before.1).unwrap();
+    let copy = folder.path("other name.duckdb");
+    let copied = back_up(&*session, &copy).await.unwrap();
+    assert_eq!(
+        (fs::read(&file).unwrap(), fs::read(&waiting).unwrap()),
+        before
+    );
+    let names = folder.files();
+    assert_eq!(
+        names,
+        ["other name.duckdb", "test.duckdb", "test.duckdb.wal"]
+    );
+    assert_eq!(copied.holds, session.contents().await.unwrap().holds);
+    for part in ["1 macro", "2 sequences", "2 types"] {
+        assert!(
+            copied.holds.contains(&part.to_owned()),
+            "{:?}",
+            copied.holds
+        );
+    }
+
+    let from = connect("duckdb", &copy, true).await.unwrap();
+    let restored = folder.path("restored.duckdb");
+    back_up(&*from, &restored).await.unwrap();
+    drop((from, session));
+    let restored = duckdb::Connection::open(restored).unwrap();
+    let get = |sql: &str| restored.query_row(sql, [], |row| row.get::<_, i64>(0));
+    assert_eq!(get("SELECT count(*) FROM plain").unwrap(), 3);
+    assert_eq!(get("SELECT nextval('numbers')").unwrap(), 6);
+    assert!(
+        restored
+            .execute_batch("INSERT INTO kept VALUES (3, 'twice')")
+            .is_err()
+    );
+    // A view that names its database, which has another name now.
+    assert_eq!(get("SELECT sum(n)::BIGINT FROM named").unwrap(), 12);
+
+    let session = folder.connect(true).await;
+    let refused = back_up(&*session, &copy).await.unwrap_err().to_string();
+    assert!(refused.contains("never writes over"), "{refused}");
+    fs::write(folder.path("free.duckdb.wal"), "old").unwrap();
+    assert!(
+        back_up(&*session, &folder.path("free.duckdb"))
+            .await
+            .is_err()
+    );
+    assert!(!folder.files().contains(&"free.duckdb".to_owned()));
+}
+
+#[tokio::test]
+async fn backs_up_alone() {
+    let folder = Folder::new();
+    let session = folder.connect(false).await;
+    let mut open = session.open().await.unwrap();
+    open.start("BEGIN").await.unwrap();
+    while !open.next_batch(1).await.unwrap().done {}
+    let to = folder.path("copy.duckdb");
+    let refused = back_up(&*session, &to).await.unwrap_err().to_string();
+    assert!(refused.contains("in use in Rowdeo"), "{refused}");
+    drop(open);
+    let copying = Arc::new(Copying::default());
+    copying.cancel().await.unwrap();
+    let stopped = session.backup(Path::new(&to), copying).await;
+    assert!(matches!(stopped, Err(Error::Cancelled)), "{stopped:?}");
+    assert_eq!(folder.files(), ["test.duckdb"]);
+    back_up(&*session, &to).await.unwrap();
 }

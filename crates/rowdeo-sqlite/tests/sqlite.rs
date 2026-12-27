@@ -2,7 +2,7 @@
 
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, OnceLock,
         atomic::{AtomicUsize, Ordering},
@@ -11,8 +11,9 @@ use std::{
 };
 
 use rowdeo_core::{
-    Batch, Cell, Change, Column, ConnectConfig, Driver, Editing, Error, Execution, Exploration,
-    ExploreQuery, NodeKind, READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls,
+    Batch, Canceller, Cell, Change, Column, ConnectConfig, Driver, Editing, Error, Execution,
+    Exploration, ExploreQuery, NodeKind, READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls,
+    backup::{Copied, Copying},
     explore::{Measure, Scope},
 };
 use rowdeo_sqlite::SqliteDriver;
@@ -1033,4 +1034,171 @@ fn lays_out_whole_scripts() {
     ] {
         rowdeo_testkit::lay_out(&SqliteDriver, script);
     }
+}
+
+async fn back_up(session: &dyn Session, to: &str) -> rowdeo_core::Result<Copied> {
+    session.backup(Path::new(to), Arc::default()).await
+}
+
+fn dump(file: &str) -> Vec<String> {
+    let connection = rusqlite::Connection::open(file).unwrap();
+    let mut all = vec![];
+    let list = "SELECT name, coalesce(sql, '') FROM sqlite_schema ORDER BY 1";
+    let mut list = connection.prepare(list).unwrap();
+    let names = list.query_map([], |row| Ok((row.get(0)?, row.get(1)?)));
+    for (name, sql) in names.unwrap().map(|row| row.unwrap()) {
+        let (name, sql): (String, String) = (name, sql);
+        if sql.starts_with("CREATE TABLE") {
+            let name = name.replace('"', "\"\"");
+            let rows = format!("SELECT rowid, * FROM \"{name}\"");
+            // Without a rowid.
+            let mut rows = connection
+                .prepare(&rows)
+                .or_else(|_| connection.prepare(&format!("SELECT * FROM \"{name}\"")))
+                .unwrap();
+            let width = rows.column_count();
+            let mut rows = rows.query([]).unwrap();
+            while let Some(row) = rows.next().unwrap() {
+                let cells = (0..width).map(|at| format!("{:?}", row.get_ref(at).unwrap()));
+                all.push(cells.collect::<Vec<_>>().join("|"));
+            }
+        }
+        all.push(sql);
+    }
+    all
+}
+
+#[tokio::test]
+async fn backs_up_and_restores() {
+    let folder = Folder::new();
+    let other = folder.other();
+    // Rows whose number has a gap, and settings of the file: a copy of the rows alone loses both.
+    let sql = "PRAGMA journal_mode = WAL; PRAGMA user_version = 42; PRAGMA application_id = 7;
+        CREATE TABLE gaps (t); INSERT INTO gaps VALUES (1), (2), (3); DELETE FROM gaps WHERE t = 2;
+        CREATE INDEX gaps_t ON gaps (t);
+        CREATE TRIGGER log AFTER INSERT ON gaps BEGIN SELECT 1; END;
+        CREATE VIRTUAL TABLE words USING fts5(word); INSERT INTO words VALUES ('lasso');
+        BEGIN; INSERT INTO gaps VALUES ('not committed');";
+    other.execute_batch(sql).unwrap();
+
+    let session = folder.connect(true).await;
+    let contents = session.contents().await.unwrap();
+    assert!(contents.holds[0].ends_with("tables, with their rows"));
+    assert!(contents.holds.iter().any(|part| part.contains("trigger")));
+    assert!(contents.bytes > 0);
+    let copy = folder.path("backup.db");
+    let copied = back_up(&*session, &copy).await.unwrap();
+    assert_eq!((&copied.holds, &copied.damage), (&contents.holds, &None));
+    assert_eq!(copied.bytes, fs::metadata(&copy).unwrap().len());
+    assert!(
+        !folder
+            .files()
+            .iter()
+            .any(|name| name.starts_with(".rowdeo"))
+    );
+    assert!(!folder.files().contains(&"backup.db-wal".to_owned()));
+    other.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(dump(&copy), dump(&folder.path("test.db")));
+
+    // Restored: the same again, from the copy.
+    let from = connect(&copy, true).await.unwrap();
+    let restored = folder.path("restored.db");
+    back_up(&*from, &restored).await.unwrap();
+    assert_eq!(dump(&restored), dump(&copy));
+    let restored = rusqlite::Connection::open(restored).unwrap();
+    let get = |sql| restored.query_row(sql, [], |row| row.get::<_, i64>(0));
+    assert_eq!(get("PRAGMA user_version"), Ok(42));
+    assert_eq!(get("PRAGMA application_id"), Ok(7));
+    assert_eq!(get("SELECT rowid FROM gaps WHERE t = 3"), Ok(3));
+    assert_eq!(
+        get("SELECT count(*) FROM words WHERE words MATCH 'lasso'"),
+        Ok(1)
+    );
+
+    // Never over a file, and never next to one that SQLite would mix with it.
+    let before = fs::read(&copy).unwrap();
+    let refused = back_up(&*session, &copy).await.unwrap_err().to_string();
+    assert!(refused.contains("never writes over"), "{refused}");
+    assert_eq!(fs::read(&copy).unwrap(), before);
+    fs::write(folder.path("free.db-journal"), "old").unwrap();
+    assert!(back_up(&*session, &folder.path("free.db")).await.is_err());
+    assert!(!folder.files().contains(&"free.db".to_owned()));
+    assert!(
+        back_up(&*session, &folder.path("no/such.db"))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn backs_up_one_moment_while_others_write() {
+    let folder = Folder::new();
+    let other = folder.other();
+    let sql = "PRAGMA journal_mode = WAL; CREATE TABLE a (n); CREATE TABLE b (n, pad);
+        INSERT INTO a VALUES (0); INSERT INTO b VALUES (0, NULL);
+        INSERT INTO b SELECT 0, randomblob(4000) FROM generate_series(1, 20000);";
+    other.execute_batch(sql).unwrap_or_else(|_| {
+        let rows = "WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < 20000)
+            INSERT INTO b SELECT 0, randomblob(4000) FROM s";
+        other.execute_batch(rows).unwrap();
+    });
+    let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop = over.clone();
+    let writing = std::thread::spawn(move || {
+        let mut writes = 0;
+        while !stop.load(Ordering::Relaxed) {
+            let sql = "BEGIN; UPDATE a SET n = n + 1; UPDATE b SET n = n + 1 WHERE rowid IN (1, 19999); COMMIT";
+            other.execute_batch(sql).unwrap();
+            writes += 1;
+        }
+        writes
+    });
+    let session = folder.connect(true).await;
+    let copy = folder.path("copy.db");
+    let copied = timeout(Duration::from_secs(60), back_up(&*session, &copy)).await;
+    over.store(true, Ordering::Relaxed);
+    assert!(writing.join().unwrap() > 1);
+    assert_eq!(copied.unwrap().unwrap().damage, None);
+    let copy = rusqlite::Connection::open(copy).unwrap();
+    let same = "SELECT (SELECT n FROM a) = (SELECT n FROM b WHERE rowid = 1)
+        AND (SELECT n FROM a) = (SELECT n FROM b WHERE rowid = 19999)";
+    assert!(
+        copy.query_row(same, [], |row| row.get::<_, bool>(0))
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn a_backup_that_stops_leaves_nothing() {
+    let folder = Folder::new();
+    let session = folder.connect(true).await;
+    let copying = Arc::new(Copying::default());
+    copying.cancel().await.unwrap();
+    let to = folder.path("copy.db");
+    let stopped = session.backup(Path::new(&to), copying).await;
+    assert!(matches!(stopped, Err(Error::Cancelled)), "{stopped:?}");
+    assert_eq!(folder.files(), ["test.db"]);
+}
+
+#[tokio::test]
+async fn says_that_the_copy_is_damaged_too() {
+    let folder = Folder::new();
+    let sql = "CREATE TABLE big (t); CREATE INDEX big_t ON big (t);
+        WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < 3000)
+        INSERT INTO big SELECT hex(randomblob(50)) FROM s;";
+    let other = folder.other();
+    other.execute_batch(sql).unwrap();
+    let root = "SELECT rootpage FROM sqlite_schema WHERE name = 'big'";
+    let root: usize = other
+        .query_row(root, [], |row| row.get::<_, i64>(0))
+        .unwrap() as usize;
+    drop(other);
+    let file = folder.path("test.db");
+    let mut bytes = fs::read(&file).unwrap();
+    let size = usize::from(u16::from_be_bytes([bytes[16], bytes[17]]));
+    bytes[(root - 1) * size..root * size].fill(0xA5);
+    fs::write(&file, bytes).unwrap();
+    let session = folder.connect(true).await;
+    let copied = back_up(&*session, &folder.path("copy.db")).await.unwrap();
+    assert!(copied.damage.is_some());
 }

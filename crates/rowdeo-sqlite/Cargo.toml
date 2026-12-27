@@ -12,7 +12,7 @@ hyper = { version = "1.13", features = ["client", "http1"] }
 hyper-util = { version = "0.1.22", features = ["tokio"] }
 rowdeo-core.workspace = true
 # SQLite itself is in it: nothing to install.
-rusqlite = { version = "0.44", default-features = false, features = ["bundled", "column_decltype", "hooks"] }
+rusqlite = { version = "0.44", default-features = false, features = ["backup", "bundled", "column_decltype", "hooks"] }
 rustls.workspace = true
 serde = { workspace = true }
 # Without it, the last digit of a float may change.

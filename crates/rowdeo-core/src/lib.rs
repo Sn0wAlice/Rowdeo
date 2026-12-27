@@ -1,5 +1,6 @@
 //! Shared types, errors and the `Driver` trait. No database-specific code here.
 
+pub mod backup;
 mod edit;
 pub mod explore;
 pub mod filter;
@@ -379,6 +380,24 @@ pub trait Session: Send + Sync {
     async fn listen(&self, _path: &[String], _channels: &[String]) -> Result<Box<dyn Execution>> {
         Err(Error::Unsupported(
             "this database has no channels to listen to".into(),
+        ))
+    }
+    /// What `backup` would hold, and leave out. Both only for the products that have
+    /// `Capabilities::backup`.
+    async fn contents(&self) -> Result<backup::Contents> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot back up this database".into(),
+        ))
+    }
+    /// Copies the whole database into a new file, which must not exist. After an error or a
+    /// cancellation, there is no file.
+    async fn backup(
+        &self,
+        _to: &std::path::Path,
+        _copying: Arc<backup::Copying>,
+    ) -> Result<backup::Copied> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot back up this database".into(),
         ))
     }
 }

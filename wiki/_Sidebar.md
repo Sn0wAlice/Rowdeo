@@ -22,6 +22,7 @@
 - [Import rows](Import-Rows)
 - [Compare tables](Compare-Tables)
 - [Join or stack](Join-or-Stack)
+- [Back up and restore](Backups)
 - [Live messages](Live-Messages)
 - [Shortcuts and settings](Shortcuts-and-Settings)
 

@@ -18,6 +18,7 @@ export interface Product {
     search: boolean;
     import: boolean;
     listen: boolean;
+    backup: boolean;
     /** What a new table goes into, or null when Rowdeo cannot make one. */
     newTable: "connection" | "database" | "schema" | null;
     /** A transaction can stay open while the user thinks. */
@@ -381,6 +382,34 @@ export type FromCombine =
   | { type: "header"; source: number; header: boolean }
   | { type: "combine"; how: Combination }
   | { type: "cancel" };
+
+/** What a backup would be (`Contents` in rowdeo-core). */
+export interface Contents {
+  holds: string[];
+  leavesOut: string[];
+  bytes: number;
+}
+
+/** What was read in the new file. `damage` when the database has some. */
+export interface Copied {
+  holds: string[];
+  bytes: number;
+  damage: string | null;
+}
+
+export type ToBackup =
+  | { type: "job"; mode: "backup" | "restore"; name: string; file: string }
+  | { type: "review"; contents: Contents }
+  /** No file was chosen. */
+  | { type: "ready" }
+  | { type: "progress"; percent: number }
+  | { type: "done"; file: string; copied: Copied }
+  /** The restored database is in the connections. */
+  | { type: "added"; name: string; readOnly: boolean }
+  | { type: "cancelled" }
+  | { type: "refused"; message: string };
+
+export type FromBackup = { type: "ready" | "copy" | "cancel" | "reveal" | "add" };
 
 export type FromForm =
   { type: "ready" } | { type: "browse" } | ({ type: "save" | "test" } & FormValues);

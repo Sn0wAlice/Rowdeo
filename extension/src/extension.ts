@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { backUp, restore } from "./backup.ts";
 import { AnswerCache } from "./cache.ts";
 import { Comparisons } from "./compare.ts";
 import { Combinations } from "./combine.ts";
@@ -406,6 +407,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }),
     command("newQuery", (element?: Element) =>
       newQuery(element?.type === "connection" ? element.connection : undefined),
+    ),
+    onConnection("backUp", (connection) => {
+      backUp(services, connection);
+      return undefined;
+    }),
+    command("restore", (element?: Element) =>
+      restore(services, element?.type === "connection" ? element.connection.driver : undefined),
     ),
     onConnection("testConnection", testConnection),
     onConnection("deleteConnection", deleteConnection),

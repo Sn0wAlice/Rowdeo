@@ -18,7 +18,9 @@ use futures_util::{
 };
 use rowdeo_core::{
     Batch, Canceller, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, ExploreQuery,
-    Session, TableQuery, Target, Transaction, Values, async_trait, filter, layout,
+    Session, TableQuery, Target, Transaction, Values, async_trait,
+    backup::Copying,
+    filter, layout,
     lex::{self, Control, Token},
     relations,
 };
@@ -189,6 +191,8 @@ struct Query {
     token: CancellationToken,
     /// Set once the connection is open: nothing runs on the server before.
     canceller: OnceLock<Arc<dyn Canceller>>,
+    /// How far a backup is.
+    copying: Arc<Copying>,
     run: tokio::sync::Mutex<Run>,
 }
 
@@ -545,6 +549,15 @@ struct QueryIdParams {
     query_id: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupParams {
+    query_id: String,
+    session_id: String,
+    /// Must not exist.
+    file: PathBuf,
+}
+
 impl Server {
     /// The lookups happen here, in the order of the requests; only the returned future is
     /// concurrent. So a `cancel` always finds the `query` sent just before it.
@@ -585,6 +598,8 @@ impl Server {
             "differences" => rpc::params(params).and_then(|p| self.differences(&p)),
             "reviewSync" => rpc::params(params).and_then(|p| self.sync(p, false)),
             "sync" => rpc::params(params).and_then(|p| self.sync(p, true)),
+            "contents" => rpc::params(params).and_then(|p| self.contents(&p)),
+            "backup" => rpc::params(params).and_then(|p| server.backup(p)),
             "closeComparison" => rpc::params(params).map(|p| self.close_comparison(&p)),
             "progress" => rpc::params(params).and_then(|p| self.progress(&p)),
             "transaction" => rpc::params(params).and_then(|p| self.transaction(&p)),
@@ -1234,6 +1249,7 @@ impl Server {
             pushed,
             token: CancellationToken::new(),
             canceller: OnceLock::new(),
+            copying: Arc::default(),
             run: tokio::sync::Mutex::new(Run {
                 execution: None,
                 statements: vec![],
@@ -1310,7 +1326,34 @@ impl Server {
     fn progress(&self, params: &QueryIdParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
         let query = self.running(&params.query_id)?;
         let rows = query.exported.load(Ordering::Relaxed);
-        Ok(async move { Ok(json!({ "rows": rows })) }.boxed())
+        let percent = query.copying.percent();
+        Ok(async move { Ok(json!({ "rows": rows, "percent": percent })) }.boxed())
+    }
+
+    fn contents(&self, params: &SessionParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let session = self.session(&params.session_id)?.session;
+        Ok(async move { Ok(json!(session.contents().await?)) }.boxed())
+    }
+
+    fn backup(
+        self: Arc<Self>,
+        params: BackupParams,
+    ) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let OpenSession {
+            driver, session, ..
+        } = self.session(&params.session_id)?;
+        let source = (params.session_id, session.clone());
+        let query = self.add(&params.query_id, driver, Some(source), None)?;
+        query.canceller.set(query.copying.clone()).ok();
+        Ok(async move {
+            // Held to the end: who cancels waits until the unfinished file is removed.
+            let run = query.run.lock().await;
+            let copied = session.backup(&params.file, query.copying.clone()).await;
+            drop(run);
+            lock(&self.queries).remove(&params.query_id);
+            Ok(json!(copied?))
+        }
+        .boxed())
     }
 
     fn opened(&self, query_id: &str, result: Result<(), Error>) -> Result<(), RpcError> {
@@ -2089,6 +2132,7 @@ mod tests {
                         search: false,
                         import: false,
                         listen: false,
+                        backup: false,
                         new_table: None,
                         transactions: true,
                     },
@@ -2532,7 +2576,7 @@ mod tests {
         // The first rows are written, and the server works on the next ones.
         loop {
             let progress = client.ok("progress", json!({ "queryId": "q" })).await;
-            if progress == json!({ "rows": 7 }) {
+            if progress == json!({ "rows": 7, "percent": 0 }) {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
