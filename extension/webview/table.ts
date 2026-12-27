@@ -1,5 +1,6 @@
 import type {
   Editing,
+  FilterColumn,
   FromTable,
   Relation,
   TableRequest,
@@ -11,12 +12,14 @@ import { copyRequest } from "./copy.ts";
 import { Edits, type Value } from "./edits.ts";
 import { createEmpty, type Empty } from "./empty.ts";
 import { createDashboard } from "./explore.ts";
+import { createFilterDialog } from "./filter.ts";
 import { createPanel, ROW_KEYS } from "./panel.ts";
 import { createPivot } from "./pivoter.ts";
 import { createPlot } from "./plot.ts";
 import { Rows } from "./rows.ts";
 import { find, icon, keys, onFocus, showFacts, showMessage } from "./ui.ts";
 import { createViewer, duration, number, plural, type Source } from "./viewer.ts";
+import { Where } from "./where.ts";
 
 declare function acquireVsCodeApi(): { postMessage(message: FromTable): void };
 const vscode = acquireVsCodeApi();
@@ -41,6 +44,7 @@ document.body.innerHTML = `
   </span>
   <form class="field">
     <label>WHERE <input class="filter" spellcheck="false" placeholder="amount > 100 AND name LIKE 'A%'"></label>
+    ${tool("saved-filters", "bookmark", "Saved Filters")}
     <button class="apply quiet">Apply</button>
   </form>
   <label class="field">${icon("search")}<input class="search" type="search" aria-label="Search loaded rows" placeholder="Search loaded rows"></label>
@@ -122,6 +126,10 @@ const viewer = createViewer(find("main"), {
   onFollow: (row, column) => {
     follow(row, rows.columns[column]?.name ?? null);
   },
+  onFilter: (column) => {
+    const { name, typeName } = rows.columns[column] ?? { name: "", typeName: "" };
+    filterColumn(name, typeName);
+  },
   onRefuse: (reason) => {
     vscode.postMessage({ type: "copyRefused", reason });
   },
@@ -166,12 +174,30 @@ const dashboard = createDashboard(find("main"), {
   onClear: () => {
     filterBy("");
   },
+  onColumn: ({ name, typeName }) => {
+    filterColumn(name, typeName);
+  },
+  stateOf,
   onWhole: () => {
     whole = true;
     explore();
   },
 });
 const showEmpty = createEmpty(find("main"));
+
+const where = new Where();
+let filterable: FilterColumn[] = [];
+/** Days can be counted from today. */
+let countsDays = false;
+let hasSaved = false;
+const filterDialog = createFilterDialog({
+  ask: (request) => {
+    vscode.postMessage({ type: "filter", ...request });
+  },
+  onFilter: (column, condition) => {
+    filterBy(where.with(written(), column, condition));
+  },
+});
 
 let rows = new Rows([]);
 let sort: TableRequest["sort"] = null;
@@ -235,6 +261,7 @@ function explore(): void {
 
 /** Reads again what is on screen. The other view waits until it is shown. */
 function reload(): void {
+  showFilters();
   stale.add("rows").add("explore");
   if (view === "rows") {
     load(true);
@@ -419,8 +446,32 @@ function emptyDashboard(): Empty | undefined {
   return { scene: "miss", title: "No row of the sample matches", text, actions: [all, clear] };
 }
 
+/** The text of the field, which cannot show the line breaks of a condition written elsewhere. */
+const written = (): string =>
+  filter.value === applied.replaceAll(/[\r\n]/g, "") ? applied : filter.value;
+
+function stateOf(column: string): "possible" | "set" | undefined {
+  if (!filterable.some(({ name }) => name === column)) {
+    return undefined;
+  }
+  return where.columns(applied).includes(column) ? "set" : "possible";
+}
+
+function filterColumn(name: string, typeName: string): void {
+  const column = filterable.find((known) => known.name === name);
+  if (column && !hasUnsaved()) {
+    filterDialog.open(column, countsDays, typeName, where.answer(written(), name));
+  }
+}
+
+function showFilters(): void {
+  viewer.filters(stateOf);
+  dashboard.showFilters();
+}
+
 /** Says that the typed filter is not the one of the rows on screen. */
 function showFilter(): void {
+  button("saved-filters").disabled = !hasSaved && filter.value.trim() === "";
   button("apply").classList.toggle("waiting", filter.value !== applied);
 }
 
@@ -629,6 +680,7 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
         filter.value = applied = data.filter;
         search.value = "";
         showFilter();
+        showFilters();
         stale.add("rows").add("explore");
       }
       show(data.canExplore ? data.view : "rows");
@@ -666,6 +718,20 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
       showLinks();
       showStatus();
       viewer.draw();
+      return;
+    case "filters":
+      ({ columns: filterable, days: countsDays } = data);
+      showFilters();
+      return;
+    case "filtered":
+      filterDialog.answer(data.id, data.filter, data.error);
+      return;
+    case "savedFilters":
+      hasSaved = data.some;
+      showFilter();
+      return;
+    case "useFilter":
+      filterBy(data.filter);
       return;
     case "copyAs":
       copyAs();
@@ -711,6 +777,7 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
       }
       viewer.sorted(sort?.column, sort?.descending ?? false);
       showLinks();
+      showFilters();
       // Hidden until now, the grid could not have the keyboard.
       if (document.hasFocus() && document.activeElement === document.body) {
         find(".scroller").focus();
@@ -753,6 +820,9 @@ button("show-explore").addEventListener("click", () => {
   show("explore");
 });
 button("copy-as").addEventListener("click", copyAs);
+button("saved-filters").addEventListener("click", () => {
+  vscode.postMessage({ type: "savedFilters", filter: written() });
+});
 button("export").addEventListener("click", () => {
   // They are not in the table yet.
   if (!hasUnsaved()) {

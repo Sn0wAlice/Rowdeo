@@ -1,8 +1,9 @@
 //! The SQL behind the dashboard of a table.
 
 use rowdeo_core::{
-    Error, Exploration, ExploreQuery, Result,
+    Error, Exploration, ExploreQuery, Filters, Result,
     explore::{BINS, DAY, Explored, LONGEST, MONTHS, Measure, SECONDS, Scope, VALUES, pairs, step},
+    filter::Subject,
 };
 
 use crate::{
@@ -126,6 +127,36 @@ impl Column {
             kind,
         }
     }
+}
+
+/// For the filters of the columns.
+pub async fn filters(client: &mut Client, database: &str, table: &str) -> Result<Filters> {
+    let fields = introspect::fields(client, database, table).await?;
+    let subject = |field| {
+        let Column {
+            explored:
+                Explored {
+                    name,
+                    type_name,
+                    measure,
+                },
+            expression,
+            ..
+        } = Column::new(field);
+        // It shows 0.1, and is not equal to it.
+        let exact = parts(&type_name).0 != "float";
+        let mut subject = Subject::new(name, measure, expression, type_name);
+        subject.equals &= exact;
+        subject
+    };
+    Ok(Filters {
+        subjects: fields.into_iter().map(subject).collect(),
+        day: Some(|days| match days {
+            0 => "CURRENT_DATE".into(),
+            days => format!("CURRENT_DATE + INTERVAL {days} DAY"),
+        }),
+        values: None,
+    })
 }
 
 pub async fn plan(

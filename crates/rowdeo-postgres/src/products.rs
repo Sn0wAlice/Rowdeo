@@ -1,7 +1,7 @@
 //! The databases that speak the PostgreSQL protocol, and all that sets them apart. The rest of the
 //! driver never asks which one it talks to.
 
-use rowdeo_core::{Address, Capabilities, Product};
+use rowdeo_core::{Address, Capabilities, Product, filter::shifted};
 
 use crate::{
     explore::{self, Column},
@@ -198,6 +198,9 @@ pub struct Flavor {
     pub identifiers: &'static str,
     /// SQL that finds a text in a column, both as SQL.
     pub contains: fn(&str, &str) -> String,
+    /// SQL of the start of a day counted from today: see `Filters::day`. `None` when the filters of
+    /// the columns were not checked on this server yet, and there are none.
+    pub day: Option<fn(i32) -> String>,
     /// Has `corr`.
     pub correlates: bool,
     /// Reads the names of the columns whose order costs nothing, for Explore to read the first
@@ -365,6 +368,7 @@ const POSTGRES: Flavor = Flavor {
     contains: |column, text| {
         format!("position(lower({text}) IN lower(CAST({column} AS text))) > 0")
     },
+    day: Some(|days| shifted("CURRENT_DATE", days)),
     correlates: true,
     types: Some(|_| {
         "SELECT a.attname::text, COALESCE(b.typname, t.typname)::text, t.typcategory::text
@@ -455,6 +459,7 @@ const GREENPLUM: Flavor = Flavor {
         WHERE n.nspname = $1 AND c.relname = $2 AND c.relkind IN ('r', 'p', 'm')
             AND d.policytype <> 'r'",
     ),
+    day: None,
     ..POSTGRES
 };
 
@@ -511,6 +516,7 @@ const QUESTDB: Flavor = Flavor {
         )
     }),
     statement: |_, column, from, narrow| questdb::statement(column, from, narrow),
+    day: Some(|days| format!("dateadd('d', {days}, date_trunc('day', now()))")),
     contains: |column, text| format!("strpos(lower(CAST({column} AS varchar)), lower({text})) > 0"),
     foreign_keys: None,
     identifiers: "SELECT table_name, column_name, data_type FROM information_schema.columns

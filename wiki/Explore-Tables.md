@@ -14,7 +14,7 @@ Click the name of a column to see its chart in full, with its lowest, mean and h
 
 ## Filter by clicking
 
-Click a value, or a bar in the full chart, to keep only its rows. The condition goes in the `WHERE` field, where you can read and change it. Another click adds to it. **Rows** then shows the rows behind the numbers, and **Clear Filter** goes back to the whole table.
+Click a value, or a bar in the full chart, to keep only its rows. The condition goes in the `WHERE` field, where you can read and change it. Another click adds to it. The funnel of a column [filters it](Filters) by any value or period. **Rows** then shows the rows behind the numbers, and **Clear Filter** goes back to the whole table.
 
 ## What the numbers cover
 

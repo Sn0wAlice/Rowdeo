@@ -43,6 +43,9 @@ pub struct Search {
     pub filter: Option<String>,
     /// Those of `columns` that are never read, whatever the text.
     pub unread: Vec<String>,
+    /// The names of the columns that `filter` reads, each with its own condition.
+    #[serde(skip)]
+    pub conditions: Vec<(String, String)>,
 }
 
 impl Search {
@@ -52,17 +55,18 @@ impl Search {
             columns: vec![],
             filter: None,
             unread: vec![],
+            conditions: vec![],
         };
-        let mut conditions = vec![];
         for (name, holds, condition) in columns {
             search.columns.push(name.clone());
             if holds == Holds::Nothing {
                 search.unread.push(name);
             } else if holds.accepts(text) {
-                conditions.push(condition);
+                search.conditions.push((name, condition));
             }
         }
-        if !conditions.is_empty() {
+        if !search.conditions.is_empty() {
+            let conditions: Vec<_> = search.conditions.iter().map(|c| &*c.1).collect();
             search.filter = Some(conditions.join(" OR "));
         }
         search

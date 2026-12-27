@@ -17,8 +17,8 @@ use futures_util::StreamExt;
 use nativeclick::{Client, ClientOptions, NativeclickError, block::Block};
 use rowdeo_core::{
     Address, Applied, Capabilities, Cell, Change, ConnectConfig, Dialect, Driver, Editing, Error,
-    Execution, Exploration, ExploreQuery, Kind, Node, Place, Product, READ_ONLY_REFUSAL, Relation,
-    Result, Search, Session, Syntax, TableQuery, Target, Tls, async_trait, search::Holds,
+    Execution, Exploration, ExploreQuery, Filters, Kind, Node, Place, Product, READ_ONLY_REFUSAL,
+    Relation, Result, Search, Session, Syntax, TableQuery, Target, Tls, async_trait, search::Holds,
     split_statements, tls_config,
 };
 use rustls::pki_types::ServerName;
@@ -211,6 +211,11 @@ impl Session for ClickHouseSession {
 
     async fn relations(&self, path: &[String]) -> Result<Vec<Relation>> {
         introspect::relations(&self.browse().await?.client, path).await
+    }
+
+    async fn filters(&self, path: &[String]) -> Result<Filters> {
+        let (database, table) = table_path(path)?;
+        explore::filters(&self.browse().await?.client, database, table).await
     }
 
     /// No key, and `SELECT *` leaves out the columns that nobody can write.

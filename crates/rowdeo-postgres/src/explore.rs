@@ -8,6 +8,7 @@ use rowdeo_core::{
         BINS, DAY, Explored, LONGEST, MONDAY, MONTHS, Measure, SECONDS, Scope, VALUES, WEEK, pairs,
         step,
     },
+    filter::Subject,
 };
 use tokio_postgres::Client;
 
@@ -25,6 +26,25 @@ pub struct Column {
     pub base: String,
     /// Smallest width of a bin: 1 for integers, a day for dates.
     pub unit: u32,
+}
+
+impl Column {
+    /// For the filter of the column.
+    pub fn subject(self) -> Subject {
+        let Explored { name, measure, .. } = self.explored;
+        // The words of the catalog are not those of the results.
+        let type_name = match (measure, self.unit, &*self.base) {
+            (Measure::Number, 1, _) => "int8",
+            (Measure::Number, _, "numeric" | "decimal") => "numeric",
+            (Measure::Time, DAY, _) => "date",
+            (Measure::Time, ..) => "timestamp",
+            _ => "text",
+        };
+        let mut subject = Subject::new(name, measure, self.expression, type_name.into());
+        // The grid shows it with its currency, which is not a number.
+        subject.equals &= self.base != "money";
+        subject
+    }
 }
 
 pub async fn plan(
@@ -130,6 +150,11 @@ pub async fn columns(
             )
             | ("time without time zone" | "time with time zone" | "time", _)
             | (_, Some("B" | "E" | "I" | "S" | "T" | "D")) => (Measure::Value, 0),
+            // `IS NULL` is also true of a composite value that only has NULL inside.
+            (_, Some("C")) => {
+                expression.push_str("::text");
+                (Measure::Other, 0)
+            }
             // QuestDB does not mix decimals with the other numbers.
             (base, _) if base.starts_with("decimal(") => (Measure::Value, 0),
             _ => (Measure::Other, 0),

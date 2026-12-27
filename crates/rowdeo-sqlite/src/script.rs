@@ -1,6 +1,7 @@
 //! Rows as SQL text.
 
 use rowdeo_core::{Cell, Kind, Result, Target};
+use rusqlite::types::Value;
 
 use crate::{
     introspect::Table,
@@ -27,6 +28,19 @@ pub fn kind(type_name: &str) -> Kind {
 /// Where the column does not decide, what looks like a number or a blob is one.
 pub fn literal(type_name: &str, cell: &Cell) -> Result<String> {
     Ok(value::literal(&typed(cell, affinity(type_name), None)?))
+}
+
+/// Every value that the grid shows as `shown`, and that a column of this type can hold.
+pub fn values(type_name: &str, shown: &str) -> Result<Vec<String>> {
+    let affinity = affinity(type_name);
+    let mut values = vec![typed(&Some(shown.into()), affinity, None)?];
+    for value in value::candidates(shown) {
+        let possible = affinity == Affinity::None || matches!(value, Value::Blob(_));
+        if possible && !values.contains(&value) {
+            values.push(value);
+        }
+    }
+    Ok(values.iter().map(value::literal).collect())
 }
 
 pub fn target(table: Table) -> Target {

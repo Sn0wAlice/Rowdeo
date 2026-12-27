@@ -17,8 +17,8 @@ use client::Client;
 use execution::SqlServerExecution;
 use rowdeo_core::{
     ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Driver, Editing, Error,
-    Execution, Exploration, ExploreQuery, Kind, Node, Place, Product, Relation, Result, Search,
-    Session, Syntax, TableQuery, Target, async_trait,
+    Execution, Exploration, ExploreQuery, Filters, Kind, Node, Place, Product, Relation, Result,
+    Search, Session, Syntax, TableQuery, Target, async_trait,
 };
 use tokio::{
     sync::{Mutex, MutexGuard},
@@ -198,6 +198,10 @@ impl Session for SqlServerSession {
             query.offset, query.limit
         ));
         Ok((Box::new(reader), statement))
+    }
+
+    async fn filters(&self, path: &[String]) -> Result<Filters> {
+        explore::filters(&mut *self.browse().await?, Path::of(path)?).await
     }
 
     async fn target(&self, path: &[String]) -> Result<Target> {

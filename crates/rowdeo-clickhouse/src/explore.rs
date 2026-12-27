@@ -2,11 +2,12 @@
 
 use nativeclick::Client;
 use rowdeo_core::{
-    Error, Exploration, ExploreQuery, Result,
+    Error, Exploration, ExploreQuery, Filters, Result,
     explore::{
         BINS, DAY, Explored, LONGEST, MONDAY, MONTHS, Measure, SECONDS, Scope, VALUES, WEEK, pairs,
         step,
     },
+    filter::{Subject, shifted},
     search::Holds,
 };
 
@@ -19,21 +20,42 @@ const SOME_ROWS: u64 = 1_000_000;
 /// Above, counting each value would take too much memory on the server, to find nothing frequent.
 const MOST_VALUES: u32 = 1_000_000;
 
+async fn columns(client: &Client, database: &str, table: &str) -> Result<Vec<Explored>> {
+    let columns = introspect::readable_columns(client, database, table).await?;
+    let explored = |(name, type_name): (String, String)| Explored {
+        measure: measure(&type_name),
+        name,
+        type_name,
+    };
+    Ok(columns.into_iter().map(explored).collect())
+}
+
+/// For the filters of the columns.
+pub async fn filters(client: &Client, database: &str, table: &str) -> Result<Filters> {
+    let subject = |column| {
+        let Explored {
+            name,
+            type_name,
+            measure,
+        } = column;
+        let expression = quote(&name);
+        Subject::new(name, measure, expression, type_name)
+    };
+    let columns = columns(client, database, table).await?;
+    Ok(Filters {
+        subjects: columns.into_iter().map(subject).collect(),
+        day: Some(|days| shifted("today()", days)),
+        values: None,
+    })
+}
+
 pub async fn plan(
     client: &Client,
     database: &str,
     table: &str,
     query: &ExploreQuery,
 ) -> Result<Exploration> {
-    let columns: Vec<_> = introspect::readable_columns(client, database, table)
-        .await?
-        .into_iter()
-        .map(|(name, type_name)| Explored {
-            measure: measure(&type_name),
-            name,
-            type_name,
-        })
-        .collect();
+    let columns = columns(client, database, table).await?;
     if columns.is_empty() {
         return Err(Error::Unsupported("this table has no columns".into()));
     }

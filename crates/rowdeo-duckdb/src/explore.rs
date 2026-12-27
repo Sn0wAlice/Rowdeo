@@ -1,11 +1,12 @@
 //! The SQL behind the dashboard of a table.
 
 use rowdeo_core::{
-    Exploration, ExploreQuery,
+    Exploration, ExploreQuery, Filters,
     explore::{
         BINS, DAY, Explored, LONGEST, MONDAY, MONTHS, Measure, SECONDS, Scope, VALUES, WEEK, pairs,
         step,
     },
+    filter::{Subject, shifted},
 };
 
 use crate::{
@@ -58,6 +59,29 @@ pub fn plan(table: &Table, query: &ExploreQuery) -> Exploration {
         total: table.rows,
         columns,
         statements,
+    }
+}
+
+/// For the filters of the columns.
+pub fn filters(table: &Table) -> Filters {
+    let subject = |column| {
+        let column = explored(column);
+        let compared = compared(&column);
+        Subject::new(column.name, column.measure, compared, column.type_name)
+    };
+    Filters {
+        subjects: table.columns.iter().map(subject).collect(),
+        day: Some(|days| shifted("current_date", days)),
+        values: None,
+    }
+}
+
+/// SQL of its value, to compare it with dates that nanoseconds may not reach.
+fn compared(column: &Explored) -> String {
+    let name = quote(&column.name);
+    match &*column.type_name {
+        "TIMESTAMP_NS" => format!("{name}::TIMESTAMP"),
+        _ => name,
     }
 }
 
@@ -116,11 +140,7 @@ fn statement(column: &Explored, from: &str, narrow: &str) -> String {
     }
     let condition = |operator: &str| text_literal(&format!("{narrow}{name} {operator} "));
     let equal = condition("=");
-    // Bins may start before the first time that nanoseconds can tell.
-    let compared = match &*column.type_name {
-        "TIMESTAMP_NS" => format!("{name}::TIMESTAMP"),
-        _ => name,
-    };
+    let compared = compared(column);
     let from = text_literal(&format!("{narrow}{compared} >= "));
     let to = text_literal(&format!(" AND {compared} < "));
     let quoted = |sql: &str| format!("'''' || replace({sql}, '''', '''''') || ''''");

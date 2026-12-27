@@ -4,7 +4,7 @@ import type { Value } from "./edits.ts";
 import { withBreaks } from "./record.ts";
 import { visibleRows } from "./rows.ts";
 import { areaOf, isIn, isOneCell, type Area, type Cell, type Selection } from "./selection.ts";
-import { find, icon } from "./ui.ts";
+import { find, icon, keys } from "./ui.ts";
 
 const ROW_HEIGHT = 24;
 /** Of a character, and of the space around the text of a cell. */
@@ -41,6 +41,8 @@ interface Options {
   onEnd?: () => void;
   onSelect?: () => void;
   onFollow?: (row: number, column: number) => void;
+  /** From the header, or with Alt+Down. */
+  onFilter?: (column: number) => void;
   onRefuse?: (reason: CopyRefusal) => void;
   canEdit?: (row: number) => boolean;
   onEdit?: (row: number, column: number, value: string) => void;
@@ -57,6 +59,8 @@ export interface Viewer {
   sorted(column: string | undefined, descending: boolean): void;
   /** Says in the headers what the columns are linked to. */
   linked(linkOf: (column: string) => Link | undefined): void;
+  /** Which columns can be filtered, and which ones are. */
+  filters(stateOf: (column: string) => "possible" | "set" | undefined): void;
   /** The cell that the keyboard moves. */
   selected(): Cell | undefined;
   area(): Area | undefined;
@@ -131,7 +135,10 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
     const sample = Array.from({ length: Math.min(count, 50) }, (_, i) => rows?.get(i) ?? []);
     widths = columns.map(({ name, typeName }, column) => {
       const lengths = sample.map((row) => row[column]?.length ?? 4);
-      const chars = Math.max(name.length + typeName.length + (options.onSort ? 4 : 2), ...lengths);
+      const chars = Math.max(
+        name.length + typeName.length + (options.onSort ? 4 : 2) + (options.onFilter ? 3 : 0),
+        ...lengths,
+      );
       return Math.min(Math.max(chars * CHAR + PADDING, 64), 360);
     });
     numeric = columns.map((_, column) => {
@@ -163,6 +170,15 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
         resize(event, column);
       });
       header.append(label, link, arrow, type, grip);
+      if (options.onFilter) {
+        // Alt+Down does the same from the keyboard.
+        const funnel = document.createElement("button");
+        funnel.className = "funnel quiet square";
+        funnel.tabIndex = -1;
+        funnel.hidden = true;
+        funnel.addEventListener("click", () => options.onFilter?.(column));
+        header.insertBefore(funnel, grip);
+      }
       head.append(header);
     });
     scroller.setAttribute("aria-colcount", String(rows.columns.length));
@@ -412,6 +428,18 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
     select(firstRow(), Number(column ?? 0), extend, column === undefined ? "all" : "columns");
     scroller.focus();
   });
+  scroller.addEventListener("keydown", (event) => {
+    if (options.onFilter && event.altKey && event.key === "ArrowDown") {
+      const header = (event.target as HTMLElement).closest<HTMLElement>(".th");
+      const column = header ? Number(header.dataset["column"]) : selection?.focus.column;
+      // Or the selection would also move.
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      if (column !== undefined) {
+        options.onFilter(column);
+      }
+    }
+  });
   body.addEventListener("mouseover", (event) => {
     if (!(event.buttons & 1)) {
       dragging = undefined;
@@ -581,6 +609,19 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
         if (header && mark) {
           header.title = `${name} (${typeName})${link ? `\n${link.text}` : ""}`;
           mark.innerHTML = link ? icon(link.guessed ? "guess" : "references") : "";
+        }
+      });
+    },
+    filters(stateOf) {
+      rows?.columns.forEach(({ name }, index) => {
+        const funnel = head.children[index + 1]?.querySelector<HTMLElement>(".funnel");
+        if (funnel) {
+          const state = stateOf(name);
+          funnel.hidden = !state;
+          funnel.classList.toggle("on", state === "set");
+          funnel.innerHTML = icon(state === "set" ? "filtered" : "filter");
+          funnel.title = `${state === "set" ? "Change the filter of" : "Filter"} ${name} (${keys("⌥↓", "Alt+Down")})`;
+          funnel.ariaLabel = `${state === "set" ? "Change the filter of" : "Filter"} ${name}`;
         }
       });
     },

@@ -22,7 +22,7 @@ Type a condition after `WHERE`, in the SQL of your database, and choose **Apply*
 amount > 100 AND name LIKE 'A%'
 ```
 
-The server filters, so the whole table is searched.
+The server filters, so the whole table is searched. The funnel of a column writes the condition for you, by value or by period, and the bookmark keeps your filters: see [Filter rows](Filters).
 
 ### Sort
 
