@@ -225,6 +225,16 @@
         "command": "rowdeo.copyAs",
         "title": "Copy As…",
         "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.goToColumn",
+        "title": "Go to Column…",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.chooseButtons",
+        "title": "Choose Grid Buttons…",
+        "category": "Rowdeo"
       }
     ],
     "languages": [
@@ -500,6 +510,10 @@
           "when": "false"
         },
         {
+          "command": "rowdeo.goToColumn",
+          "when": "false"
+        },
+        {
           "command": "rowdeo.exportTable",
           "when": "false"
         },
@@ -534,6 +548,11 @@
           "command": "rowdeo.copyAs",
           "when": "webviewId =~ /^rowdeo\\.(results|table)$/ && webviewSection == grid",
           "group": "1_copy@2"
+        },
+        {
+          "command": "rowdeo.goToColumn",
+          "when": "webviewId =~ /^rowdeo\\.(results|table)$/ && webviewSection == grid",
+          "group": "2_grid@1"
         }
       ]
     },
@@ -555,6 +574,11 @@
         "key": "ctrl+shift+c",
         "mac": "cmd+shift+c",
         "when": "rowdeo.gridFocus"
+      },
+      {
+        "command": "rowdeo.goToColumn",
+        "key": "ctrl+g",
+        "when": "rowdeo.gridFocus"
       }
     ],
     "configuration": {
@@ -565,6 +589,27 @@
           "default": 1000000,
           "minimum": 1000,
           "description": "Rows loaded before the results view stops and asks whether to continue."
+        },
+        "rowdeo.grid.hiddenButtons": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "row",
+              "chart",
+              "pivot",
+              "format",
+              "copyAs",
+              "related",
+              "export",
+              "compare",
+              "goToColumn",
+              "transpose"
+            ]
+          },
+          "uniqueItems": true,
+          "default": [],
+          "description": "Buttons that the grids of results and tables do not show."
         }
       }
     }

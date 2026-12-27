@@ -68,6 +68,25 @@ export interface Window {
 /** Browsers clamp elements at about 33 million pixels. */
 const MAX_HEIGHT = 30_000_000;
 
+/** Where to scroll to, so that a row is on screen: nowhere else when it already is. */
+export function scrollFor(
+  index: number,
+  count: number,
+  rowHeight: number,
+  scrollTop: number,
+  viewHeight: number,
+): number {
+  const view = visibleRows(count, rowHeight, scrollTop, viewHeight);
+  const fitting = Math.max(1, Math.floor(viewHeight / rowHeight));
+  if (index >= view.first && index < view.first + fitting) {
+    return scrollTop;
+  }
+  const first = index < view.first ? index : index - fitting + 1;
+  return view.height < count * rowHeight
+    ? (first / (count - fitting)) * (view.height - viewHeight)
+    : first * rowHeight;
+}
+
 /** Rows to draw for a scroll position. */
 export function visibleRows(
   count: number,

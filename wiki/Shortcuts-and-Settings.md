@@ -7,7 +7,7 @@
 | `Cmd+Alt+Enter`, `Ctrl+Alt+Enter` | Run the file, or the selection |
 | `Ctrl+Space` | Show the [suggestions](Run-Queries#suggestions) |
 
-Change them in the Keyboard Shortcuts of VS Code: the command that runs is `rowdeo.runQuery`, and the one that copies from a grid is `rowdeo.copyAs`.
+Change them in the Keyboard Shortcuts of VS Code: the command that runs is `rowdeo.runQuery`, and those of a grid are `rowdeo.copyAs` and `rowdeo.goToColumn`.
 
 ## In a document
 
@@ -28,12 +28,15 @@ Change them in the Keyboard Shortcuts of VS Code: the command that runs is `rowd
 | `Cmd+A`, `Ctrl+A` | Select everything loaded |
 | `Cmd+C`, `Ctrl+C` | Copy the selection |
 | `Cmd+Shift+C`, `Ctrl+Shift+C` | [Copy it as](Copy-Rows) CSV, JSON, SQL… |
+| `Ctrl+G`, on macOS too | [Go to a column](Browse-Tables#go-to-a-column) |
 | `Space` | Show the whole value on the side |
 | `Shift+Enter` | Open the [row panel](Row-Panel) and go to the field of the cell |
 | `Escape` | Close the side panel, or go back to one cell |
 | `Alt+↓` | In a table tab, [filter the column](Filters) |
 | `F12` | In a table tab, go to the [related rows](Follow-Relations) |
 | `Enter`, `F2` | Edit the cell, or show its value when it cannot be edited |
+
+When the grid is [transposed](Browse-Tables#transpose), the keys follow what you see: `↑` `↓` go from column to column, `Home` and `End` to the first and last loaded row.
 
 While editing a cell:
 
@@ -62,10 +65,11 @@ In a table tab, `Cmd+Z` or `Ctrl+Z` undoes a change, and with `Shift` does it ag
 
 ## Commands
 
-From the command palette: **Rowdeo: Add Connection**, **New Query**, **Refresh**, **Cancel Query** and [**Clear the Results of All Documents**](Documents#the-last-results-stay). In a SQL file, also **Run Query**, [**Export Query to File…**](Export-Rows) and **Select Connection for This File**.
+From the command palette: **Rowdeo: Add Connection**, **New Query**, **Refresh**, **Cancel Query**, [**Choose Grid Buttons…**](Browse-Tables#choose-the-buttons) and [**Clear the Results of All Documents**](Documents#the-last-results-stay). In a SQL file, also **Run Query**, [**Export Query to File…**](Export-Rows) and **Select Connection for This File**.
 
 ## Settings
 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `rowdeo.results.maxRows` | `1000000` | Rows loaded before the results pause and ask whether to continue. At least 1,000. |
+| `rowdeo.grid.hiddenButtons` | `[]` | [Buttons](Browse-Tables#choose-the-buttons) that the grids of results and tables do not show. |

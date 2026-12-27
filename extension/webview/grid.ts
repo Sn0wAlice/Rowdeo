@@ -8,6 +8,7 @@ import { createPlot } from "./plot.ts";
 import { Rows } from "./rows.ts";
 import { createScript } from "./script.ts";
 import { effect, progress, type RunState } from "./steps.ts";
+import { createToolbar } from "./toolbar.ts";
 import { find, icon, keys, onFocus, showFacts, showMessage } from "./ui.ts";
 import { createViewer, duration, plural } from "./viewer.ts";
 
@@ -72,6 +73,13 @@ const formatter = createFormatter({
   button: formatButton,
   // The same query again keeps its formats.
   keyOf: (columns, column) => JSON.stringify([columns, column]),
+  ask: (request) => {
+    vscode.postMessage(request);
+  },
+});
+const toolbar = createToolbar({
+  source: () => statements[shown],
+  viewer,
   ask: (request) => {
     vscode.postMessage(request);
   },
@@ -182,6 +190,7 @@ function showStatus(): void {
   copy.hidden = rowButton.hidden = chartButton.hidden = pivotButton.hidden = !rows?.count;
   formatButton.hidden = !rows?.count;
   formatter.draw();
+  toolbar.draw();
   copy.disabled = !viewer.area();
   exportButton.hidden = compareButton.hidden = !rows?.count;
   exportButton.disabled = exporting !== undefined;
@@ -305,6 +314,13 @@ window.addEventListener("message", ({ data }: MessageEvent<ToResults>) => {
       break;
     case "copyAs":
       copyAs();
+      break;
+    case "askColumn":
+      toolbar.goToColumn();
+      break;
+    case "goToColumn":
+    case "buttons":
+      toolbar.answer(data);
       break;
     case "exportNext":
       vscode.postMessage({ type: "exportRows", rows: exporting?.shift() ?? null });

@@ -10,6 +10,8 @@ A connection opens on its databases, then schemas where the database has them, t
 
 Click a table or a view to see its rows. The first 1,000 load, and more follow as you scroll. Each load is a query of its own: an open tab holds no lock and no transaction on your server.
 
+A click opens a preview: the next table you click takes its place, so looking around does not leave ten tabs behind. A tab stays when you double-click the table in the tree, filter, sort or edit its rows, or press the pin at the top. A table opened from related rows always has a tab that stays. To have every table stay, turn off `workbench.editor.enablePreview`, the setting that VS Code has for files.
+
 ![The tree on the left, and the rows of a table on the right](images/table.webp)
 
 **Explore**, at the top, shows the same table as [a dashboard](Explore-Tables).
@@ -46,9 +48,26 @@ From a row, [follow its foreign keys](Follow-Relations) to the rows of other tab
 - **Chart** draws the loaded rows, or the selected cells, [as bars, lines and more](Charts).
 - **Pivot** groups and crosses them in a [pivot table](Pivot-Tables).
 - **Format…** shows a column [as amounts, percentages, links and more](Display-Formats).
+- The target, or `Ctrl+G`, goes [to a column by its name](#go-to-a-column).
+- The two arrows [turn the grid](#transpose).
+- The gear chooses [which buttons you see](#choose-the-buttons).
 - `NULL` is written differently from a text, so it cannot be mistaken for one.
 
 In a narrow tab, these buttons show only their icon: point at one to read what it does.
+
+### Go to a column
+
+In a table with many columns, press `Ctrl+G` in the grid, on macOS too, and type a part of the name. The selection moves to that column, in the same row.
+
+### Transpose
+
+The two arrows show the rows as columns: each column of the table becomes a line, with its name on the left. Handy to compare a few rows of a wide table.
+
+Only the display turns. Sorting, filters and edits work the same, and a copy or an export still writes one line per row. The arrow keys follow what you see: `Home` and `End` go to the first and last loaded row.
+
+### Choose the buttons
+
+The gear hides the buttons you never use, in the results and in every table. Keyboard shortcuts keep working. The choice is in the [`rowdeo.grid.hiddenButtons`](Shortcuts-and-Settings#settings) setting, and **Rowdeo: Choose Grid Buttons…** in the command palette changes it too.
 
 Unless you choose a format, values are shown as the server writes them, with every digit: large integers and decimals are never rounded.
 

@@ -4,6 +4,7 @@ import type {
   CopiedRows,
   CopyRefusal,
   CopyRequest,
+  GridCommand,
   JsonRequest,
   PlacesRequest,
   RowPlaces,
@@ -30,11 +31,11 @@ const REFUSALS: Record<CopyRefusal, string> = {
   default: "New rows have values that only the server knows. Save your changes first.",
 };
 
-/** Asks the last grid that had the keyboard for its selection. The menu takes the focus away. */
-let last: (() => void) | undefined;
+/** Asks the last grid that had the keyboard. The menu takes the focus away. */
+let last: ((command: GridCommand) => void) | undefined;
 
 /** `ask` tells which grid it is: always the same function. */
-export function setFocus(ask: () => void, focused: boolean): void {
+export function setFocus(ask: (command: GridCommand) => void, focused: boolean): void {
   // A grid may say that it lost the focus after another one got it.
   if (focused || last === ask) {
     last = ask;
@@ -42,8 +43,8 @@ export function setFocus(ask: () => void, focused: boolean): void {
   }
 }
 
-export function askSelection(): void {
-  last?.();
+export function askGrid(command: GridCommand): void {
+  last?.(command);
 }
 
 const count = (number: number, noun: string): string =>
