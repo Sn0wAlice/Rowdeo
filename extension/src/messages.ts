@@ -22,6 +22,8 @@ export interface Product {
     explore: boolean;
     search: boolean;
     builder: boolean;
+    /** It takes the values of another query, in `IN (:ids)`. */
+    lists: boolean;
     import: boolean;
     listen: boolean;
     backup: boolean;
@@ -747,6 +749,14 @@ export type FromTable =
 export type Picture =
   "bars" | "lines" | "areas" | "pie" | "donut" | "points" | "calendar" | "number" | "table";
 
+/** `ids = failed.customer_id`: the values of a column, for `IN (:ids)`. */
+export interface Link {
+  parameter: string;
+  /** Name of the block that gives them. */
+  from: string;
+  column: string;
+}
+
 /** A `rowdeo` block of a document, as it is written. */
 export interface Block {
   /** The same for the same query on the same connection. */
@@ -760,6 +770,11 @@ export interface Block {
   x: string | null;
   y: string | null;
   order: "largest" | "rows" | null;
+  /** What the other blocks call it. */
+  name: string | null;
+  links: Link[];
+  /** The blocks that run before it, in this order, by their place in the document. */
+  first: number[];
   /** What is wrong in the text of the block. */
   error: string | null;
 }
@@ -772,6 +787,8 @@ export interface Answer {
   at: number;
   /** False when there were more rows than a document reads. */
   complete: boolean;
+  /** The values that its query looked for. */
+  note?: string;
 }
 
 export interface BlockState extends Block {
@@ -780,10 +797,13 @@ export interface BlockState extends Block {
   /** Why it cannot run now, whatever its text. */
   refusal: string | null;
   running: "now" | "waiting" | null;
-  /** How its last run ended, when it did not give rows. */
-  failure: { cancelled: boolean; message: string } | null;
-  /** `changed`: the query is not the one that gave these rows. */
-  answer: (Answer & { changed: boolean }) | null;
+  /** How its last run ended, when it did not give rows. `quiet`: cancelled, or nothing to do. */
+  failure: { quiet: boolean; message: string } | null;
+  /**
+   * `changed`: the query is not the one that gave these rows. `old`: a block that gave it values
+   * ran again since.
+   */
+  answer: (Answer & { changed: boolean; old: boolean }) | null;
 }
 
 export type ToDocument =

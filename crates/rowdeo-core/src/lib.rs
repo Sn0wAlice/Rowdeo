@@ -9,6 +9,7 @@ pub mod import;
 pub mod keep;
 pub mod layout;
 pub mod lex;
+pub mod list;
 mod place;
 pub mod plan;
 mod product;

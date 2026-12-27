@@ -77,11 +77,15 @@ function drawBlock(index: number, kept: Map<string, HTMLElement>): HTMLElement {
     return figure;
   }
   const { key, title, connection, sql, answer, running, failure } = block;
-  const name = title || `Query ${String(index + 1)}`;
+  const name = title || (block.name ?? `Query ${String(index + 1)}`);
   figure.ariaLabel = name;
 
   const head = element("div", "head");
   head.append(element("strong", title ? "" : "untitled", name));
+  if (block.name !== null && title) {
+    // What the other blocks call it.
+    head.append(element("span", "connection", block.name));
+  }
   if (connection !== "") {
     head.append(element("span", "connection", connection));
   }
@@ -108,6 +112,10 @@ function drawBlock(index: number, kept: Map<string, HTMLElement>): HTMLElement {
   }
   figure.append(head);
 
+  if (block.error === null && block.links.length > 0) {
+    figure.append(drawLinks(block));
+  }
+
   const problem = block.error ?? block.refusal;
   if (problem !== null) {
     figure.append(message("error", problem));
@@ -115,14 +123,23 @@ function drawBlock(index: number, kept: Map<string, HTMLElement>): HTMLElement {
     figure.append(message("busy", running === "now" ? "Running…" : "Waiting for its turn"));
   } else if (failure) {
     figure.append(
-      failure.cancelled ? element("p", "quietly", "Cancelled") : message("error", failure.message),
+      failure.quiet ? element("p", "quietly", failure.message) : message("error", failure.message),
     );
   }
   if (answer?.changed) {
     figure.append(
       message(
         "warning",
-        "The query has changed since this result\nRun it again to bring the drawing up to date.",
+        block.links.length > 0
+          ? "This query, or one that it takes values from, has changed since this result\nRun it again to bring the drawing up to date."
+          : "The query has changed since this result\nRun it again to bring the drawing up to date.",
+      ),
+    );
+  } else if (answer?.old) {
+    figure.append(
+      message(
+        "warning",
+        "This result is old: a block that gives it values has run since\nRun it again to bring the drawing up to date.",
       ),
     );
   }
@@ -135,6 +152,9 @@ function drawBlock(index: number, kept: Map<string, HTMLElement>): HTMLElement {
     kept.set(of, drawing);
     const when = `${time.format(answer.at)} on ${answer.connection}`;
     figure.append(drawing, element("p", "when", when));
+    if (answer.note !== undefined) {
+      figure.append(element("p", "when links", answer.note));
+    }
   }
 
   if (sql !== "") {
@@ -150,6 +170,17 @@ function drawBlock(index: number, kept: Map<string, HTMLElement>): HTMLElement {
     figure.append(query);
   }
   return figure;
+}
+
+/** Where the values come from, and what runs before: to be read before anything runs. */
+function drawLinks({ connection, links, first }: BlockState): HTMLElement {
+  const lines = links.map(({ parameter, from, column }) => {
+    const source = blocks.find(({ name }) => name === from);
+    const other = source && source.connection !== connection ? `, on ${source.connection}` : "";
+    return `:${parameter} is ${column} of "${from}"${other}`;
+  });
+  const names = first.map((at) => `"${blocks[at]?.name ?? ""}"`);
+  return element("p", "quietly links", `${lines.join("\n")}\nRuns ${names.join(", then ")} first`);
 }
 
 function drawAnswer(block: BlockState, { columns, rows }: Rows, complete: boolean): HTMLElement {
@@ -235,9 +266,11 @@ function show({ content, error, blocks: now }: ToDocument & { type: "document" }
   const running = new Set(blocks.flatMap(({ key, running: state }) => (state ? [key] : []))).size;
   const never = blocks.filter(({ answer }) => !answer).length;
   const changed = blocks.filter(({ answer }) => answer?.changed).length;
+  const old = blocks.filter(({ answer }) => answer?.old && !answer.changed).length;
   const facts = [
     ...(never > 0 ? [`${String(never)} without a result`] : []),
     ...(changed > 0 ? [`${String(changed)} changed since`] : []),
+    ...(old > 0 ? [`${String(old)} old`] : []),
   ];
   if (running > 0) {
     showFacts(status, "Running…", `${String(running)} left`);

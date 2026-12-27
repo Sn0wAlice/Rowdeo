@@ -850,6 +850,19 @@ async fn copies_every_type_as_sql() {
     assert!(refused.unwrap_err().to_string().contains("raw bytes"));
 }
 
+#[tokio::test]
+async fn finds_lists_of_values() {
+    let types = [
+        "Int64",
+        "Decimal(20, 2)",
+        "Date32",
+        "DateTime64(6)",
+        "String",
+    ];
+    let end = "ENGINE = MergeTree ORDER BY id";
+    rowdeo_testkit::check_lists(&ClickHouseDriver, "clickhouse", config(false), types, end).await;
+}
+
 /// Nothing is declared here: only names suggest links.
 #[tokio::test]
 async fn follows_relations() {

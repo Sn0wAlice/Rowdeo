@@ -967,6 +967,12 @@ async fn copies_every_type_as_sql() {
 }
 
 #[tokio::test]
+async fn finds_lists_of_values() {
+    let types = ["bigint", "numeric(20, 2)", "date", "timestamptz", "text"];
+    rowdeo_testkit::check_lists(&PostgresDriver, "postgres", config(false), types, "").await;
+}
+
+#[tokio::test]
 async fn follows_relations() {
     let parent = ["rowdeo", "public"];
     let create = str::to_owned;

@@ -287,6 +287,13 @@ async fn explores_a_million_rows() {
 }
 
 #[tokio::test]
+async fn finds_lists_of_values() {
+    let _writing = WRITING.lock().await;
+    let types = ["integer", "decimal(20, 2)", "date", "datetime", "text"];
+    rowdeo_testkit::check_lists(&SqliteDriver, "libsql", config(), types, "").await;
+}
+
+#[tokio::test]
 async fn follows_relations() {
     let _writing = WRITING.lock().await;
     let create = str::to_owned;

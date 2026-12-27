@@ -62,6 +62,7 @@ const PRODUCTS: &[Product] = &[Product {
         explore: true,
         search: true,
         builder: true,
+        lists: true,
         import: true,
         listen: false,
         backup: false,

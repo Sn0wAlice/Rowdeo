@@ -11,7 +11,7 @@ use rowdeo_core::{
     explore::{Measure, Scope},
     filter::{self, Test},
     layout::{self, layout},
-    plan, relations, script,
+    list, plan, relations, script,
 };
 use tokio::time::timeout;
 
@@ -143,6 +143,9 @@ pub async fn check(sample: Sample<'_>) {
     }
 
     parameters(session.as_ref(), select).await;
+    if product.capabilities.lists {
+        list_of_ids(*driver, session.as_ref(), select).await;
+    }
     tables(session.as_ref(), &path).await;
     if product.capabilities.explore {
         explore(session.as_ref(), &path).await;
@@ -213,6 +216,23 @@ async fn parameters(session: &dyn Session, select: &str) {
     assert_eq!(run(&mut execution, select).await.unwrap().1, all);
     let missing = run_with(&mut execution, &sql, &[("id", None)]).await;
     assert!(matches!(missing, Err(Error::Unsupported(_))), "{missing:?}");
+}
+
+/// `check_lists` tries every type, where a table can be made.
+async fn list_of_ids(driver: &dyn Driver, session: &dyn Session, select: &str) {
+    let mark = match session.parameters("SELECT :a").is_empty() {
+        true => "{ids:Int64}",
+        false => ":ids",
+    };
+    let sql = select.replace("ORDER BY", &format!("WHERE id IN ({mark}) ORDER BY"));
+    let [ada, _, odd] = CONTRACT;
+    let ids = ("ids".to_owned(), vec![odd.0.to_owned(), ada.0.to_owned()]);
+    let (sql, values) = list::spread(session, driver.dialect(), &sql, &[ids]).unwrap();
+    let mut execution = session.open().await.unwrap();
+    execution.start_with(&sql, &values).await.unwrap();
+    let all = contract();
+    let expected = [all[0].clone(), all[2].clone()];
+    assert_eq!(rest(&mut execution).await.unwrap(), expected);
 }
 
 async fn read(session: &dyn Session, query: TableQuery) -> Result<Vec<Vec<Cell>>> {
@@ -1434,4 +1454,153 @@ pub async fn check_plans(
     assert_eq!(count().await, expected, "a measured statement runs once");
     assert_eq!(written.writes_left_out, product == "mysql");
     vec![estimated, measured]
+}
+
+/// Lists of values, as the linked blocks of documents give them: what the grid shows of a value
+/// finds its row again, and no other. `types` are those of a large integer, a decimal with two
+/// digits after the point, a date, a time with microseconds and a text; `end` closes the table.
+pub async fn check_lists(
+    driver: &dyn Driver,
+    product: &str,
+    config: ConnectConfig,
+    types: [&str; 5],
+    end: &str,
+) {
+    let product = find(driver, product);
+    assert!(product.capabilities.lists);
+    let session = connect(driver, product.id, config).await.unwrap();
+    let mut execution = session.open().await.unwrap();
+    let names = ["big", "amount", "day", "moment", "word"];
+    let own = session.parameters("SELECT :a").is_empty();
+    let null = |type_name: &str| match own {
+        true => format!("Nullable({type_name})"),
+        false => type_name.to_owned(),
+    };
+    let columns: Vec<_> = names
+        .iter()
+        .zip(types)
+        .map(|(name, type_name)| format!("{name} {}", null(type_name)))
+        .collect();
+    let drop = "DROP TABLE IF EXISTS linked_values";
+    let texts = ["it's", "' OR 1=1 --", "a\\b \"é🦀\"", ""];
+    let literal = |text: &str| driver.literal("text", &Some(text.into())).unwrap();
+    let rows = [
+        ("9007199254740993", "0.10", "2024-02-29", "12:34:56.123456"),
+        (
+            "9007199254740992",
+            "90071992547409.93",
+            "2024-03-01",
+            "12:34:56.123457",
+        ),
+        ("0", "90071992547409.92", "1969-12-31", "00:00:00"),
+        (
+            "-9223372036854775807",
+            "-0.01",
+            "2024-03-10",
+            "02:30:00.000001",
+        ),
+    ];
+    let mut values: Vec<_> = rows
+        .iter()
+        .zip(texts)
+        .enumerate()
+        .map(|(n, ((big, amount, day, time), word))| {
+            let word = literal(word);
+            format!("({n}, {big}, {amount}, '{day}', '{day} {time}', {word})")
+        })
+        .collect();
+    values.push("(4, NULL, NULL, NULL, NULL, NULL)".into());
+    for sql in [
+        drop.to_owned(),
+        format!(
+            "CREATE TABLE linked_values (id int, {}) {end}",
+            columns.join(", ")
+        ),
+        format!("INSERT INTO linked_values VALUES {}", values.join(", ")),
+    ] {
+        run(&mut execution, &sql)
+            .await
+            .unwrap_or_else(|error| panic!("{error}: {sql}"));
+    }
+    let mut failed = vec![];
+    for (name, type_name) in names.iter().zip(types) {
+        let sql = format!("SELECT {name} FROM linked_values ORDER BY id");
+        let (_, shown) = run(&mut execution, &sql).await.unwrap();
+        let shown: Vec<_> = shown.iter().filter_map(|row| row[0].clone()).collect();
+        assert_eq!(shown.len(), 4);
+        let mark = match own {
+            true => format!("{{ids:{type_name}}}"),
+            false => ":ids".into(),
+        };
+        // A column, then an expression, whose type the server may see in another way.
+        for left in [(*name).to_owned(), format!("coalesce({name}, {name})")] {
+            let sql = format!("SELECT id FROM linked_values WHERE {left} IN ({mark}) ORDER BY id");
+            for wanted in [
+                vec![0],
+                vec![1],
+                vec![2],
+                vec![3],
+                vec![0, 2],
+                vec![0, 1, 2, 3],
+            ] {
+                let list: Vec<_> = wanted.iter().map(|n: &usize| shown[*n].clone()).collect();
+                let given = [("ids".to_owned(), list)];
+                let (spread, given) =
+                    list::spread(session.as_ref(), driver.dialect(), &sql, &given).unwrap();
+                let started = execution.start_with(&spread, &given).await;
+                let found = match started {
+                    Ok(_) => rest(&mut execution).await,
+                    Err(error) => Err(error),
+                };
+                let expected: Vec<_> = wanted.iter().map(|n| vec![Some(n.to_string())]).collect();
+                if !matches!(&found, Ok(found) if *found == expected) {
+                    failed.push(format!("{left} {given:?}: {found:?}"));
+                }
+            }
+        }
+    }
+    // As many as there can be.
+    let many: Vec<_> = (0..list::MAX_VALUES).map(|n| n.to_string()).collect();
+    let mark = if own {
+        format!("{{ids:{}}}", types[0])
+    } else {
+        ":ids".into()
+    };
+    let sql = format!("SELECT id FROM linked_values WHERE big IN ({mark})");
+    let (spread, given) = list::spread(
+        session.as_ref(),
+        driver.dialect(),
+        &sql,
+        &[("ids".into(), many)],
+    )
+    .unwrap();
+    execution.start_with(&spread, &given).await.unwrap();
+    assert_eq!(rest(&mut execution).await.unwrap(), [[Some("2".into())]]);
+    // The sidecar writes the booleans of every database this way.
+    let mark = if own { "{ids:Bool}" } else { ":ids" };
+    let flag = format!("SELECT id FROM linked_values WHERE (id = 1) IN ({mark})");
+    let one = [("ids".into(), vec!["1".into()])];
+    let (spread, given) = list::spread(session.as_ref(), driver.dialect(), &flag, &one).unwrap();
+    execution.start_with(&spread, &given).await.unwrap();
+    assert_eq!(rest(&mut execution).await.unwrap(), [[Some("1".into())]]);
+    // A text is no number: at worst nothing is found, and not the row with 0.
+    let (spread, given) = list::spread(
+        session.as_ref(),
+        driver.dialect(),
+        &sql,
+        &[("ids".into(), vec!["abc".into()])],
+    )
+    .unwrap();
+    let wrong = match execution.start_with(&spread, &given).await {
+        Ok(_) => rest(&mut execution).await,
+        Err(error) => Err(error),
+    };
+    // MySQL and MariaDB read any text as a number, in every comparison: the wiki says so.
+    let reads_texts = matches!(product.id, "mysql" | "mariadb");
+    if matches!(&wrong, Ok(rows) if !rows.is_empty()) && !reads_texts {
+        failed.push(format!("abc is taken for {wrong:?}"));
+    }
+    let mut execution = session.open().await.unwrap();
+    run(&mut execution, drop).await.unwrap();
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

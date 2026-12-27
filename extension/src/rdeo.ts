@@ -1,8 +1,8 @@
 // Reads `.rdeo` documents: Markdown where the code blocks of type `rowdeo` are queries to draw.
 // Nothing of VS Code here: this is tested alone.
 
-import { createHash } from "node:crypto";
 import { lexer, walkTokens, type Token } from "marked";
+import { hash, isName, linkBlocks, parseLinks } from "./linked.ts";
 import type { Answer, Block, Picture } from "./messages.ts";
 
 /** Beyond this, reading the text again at each change would slow the editor down. */
@@ -20,7 +20,7 @@ const PICTURES: Record<Picture, readonly string[]> = {
   number: ["y"],
   table: [],
 };
-const SETTINGS = ["connection", "chart", "title", "x", "y", "order"];
+const SETTINGS = ["connection", "chart", "title", "x", "y", "order", "name", "values"];
 const EXAMPLE = "Leave an empty line between the settings and the query.";
 
 export interface Rdeo {
@@ -42,7 +42,7 @@ export function parseDocument(text: string): Rdeo {
       blocks.push(block);
     }
   });
-  return { content, blocks };
+  return { content, blocks: linkBlocks(blocks) };
 }
 
 /** Settings, one `name: value` per line, then an empty line, then the query. */
@@ -92,13 +92,20 @@ export function parseBlock(text: string): Block {
   if (order !== null && order !== "largest" && order !== "rows") {
     errors.push(`There is no order called "${order}"\nChoose largest or rows.`);
   }
+  const name = setting("name");
+  if (name !== null && !isName(name)) {
+    errors.push(`"${name}" cannot be the name of a block\nUse letters, digits, "_" and "-".`);
+  }
+  const values = setting("values");
+  const { links, error } = values === null ? { links: [], error: null } : parseLinks(values);
+  if (error !== null) {
+    errors.push(error);
+  }
   if (sql === "") {
     errors.push(`This block has no query\n${EXAMPLE}`);
   }
   return {
-    key: createHash("sha256")
-      .update(JSON.stringify([connection, sql]))
-      .digest("hex"),
+    key: hash(connection, sql),
     connection,
     sql,
     title: setting("title") ?? "",
@@ -106,6 +113,9 @@ export function parseBlock(text: string): Block {
     x: setting("x"),
     y: setting("y"),
     order: order === "largest" || order === "rows" ? order : null,
+    name,
+    links,
+    first: [],
     error: errors[0] ?? null,
   };
 }
@@ -120,6 +130,8 @@ export interface Kept extends Answer {
   key: string;
   title: string;
   index: number;
+  /** Ids of the answers that gave it values, and of those before them. */
+  from?: string[];
   columns: string[];
   rows: (string | null)[][];
 }
