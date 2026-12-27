@@ -62,10 +62,23 @@ jobs:
         env:
           # Windows runners may not have NASM.
           AWS_LC_SYS_PREBUILT_NASM: 1
+      # Before the checks: a package that took half an hour is kept even if they fail.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: extension/*.vsix
+          if-no-files-found: error
       # The binary of the package itself, not the one of the build folder.
       - env:
           TARGET: ${{ matrix.target }}
-        run: unzip -q rowdeo-"$TARGET"-*.vsix -d "$RUNNER_TEMP/vsix"
+        run: |
+          mkdir "$RUNNER_TEMP/vsix"
+          if [ "$RUNNER_OS" = Windows ]; then
+            # There is no unzip, but the tar of Windows reads zip files. The one of bash does not.
+            "$SYSTEMROOT/System32/tar.exe" -xf rowdeo-"$TARGET"-*.vsix -C "$RUNNER_TEMP/vsix"
+          else
+            unzip -q rowdeo-"$TARGET"-*.vsix -d "$RUNNER_TEMP/vsix"
+          fi
       - name: Start the packaged sidecar
         if: ${{ !matrix.rust }}
         run: |
@@ -79,11 +92,6 @@ jobs:
           binary="$RUNNER_TEMP/vsix/extension/bin/rowdeo-sidecar"
           test "$(lipo -archs "$binary")" = arm64
           codesign --verify --strict --verbose "$binary"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ matrix.target }}
-          path: extension/*.vsix
-          if-no-files-found: error
 
   open-vsx:
     needs: package
