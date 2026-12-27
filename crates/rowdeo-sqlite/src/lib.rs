@@ -41,6 +41,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     import: true,
     listen: false,
     backup: true,
+    restore: true,
     new_table: Some(Container::Connection),
     transactions: true,
 };
@@ -87,6 +88,7 @@ const PRODUCTS: &[Product] = &[
             // The server forgets a connection that says nothing for 10 seconds.
             transactions: false,
             backup: false,
+            restore: false,
             ..CAPABILITIES
         },
     },

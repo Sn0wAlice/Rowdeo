@@ -44,6 +44,7 @@ const DATABASE: Capabilities = Capabilities {
     import: true,
     listen: false,
     backup: true,
+    restore: true,
     new_table: Some(Container::Schema),
     transactions: true,
 };
@@ -52,6 +53,7 @@ const DATA: Capabilities = Capabilities {
     foreign_keys: false,
     import: false,
     backup: false,
+    restore: false,
     new_table: None,
     transactions: false,
     ..DATABASE

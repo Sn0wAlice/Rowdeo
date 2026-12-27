@@ -38,6 +38,7 @@ pub const PRODUCTS: &[Product] = &[
             listen: true,
             // There is no way yet to give the password to its tools on Windows.
             backup: cfg!(unix),
+            restore: cfg!(unix),
             new_table: Some(Container::Schema),
             transactions: true,
         },
@@ -60,6 +61,7 @@ pub const PRODUCTS: &[Product] = &[
             import: true,
             listen: true,
             backup: false,
+            restore: false,
             new_table: Some(Container::Schema),
             transactions: true,
         },
@@ -83,6 +85,7 @@ pub const PRODUCTS: &[Product] = &[
             import: true,
             listen: false,
             backup: false,
+            restore: false,
             new_table: Some(Container::Schema),
             // Not checked on this server yet.
             transactions: false,
@@ -106,6 +109,7 @@ pub const PRODUCTS: &[Product] = &[
             import: true,
             listen: false,
             backup: false,
+            restore: false,
             new_table: Some(Container::Schema),
             // Not checked on this server yet.
             transactions: false,
@@ -131,6 +135,7 @@ pub const PRODUCTS: &[Product] = &[
             import: true,
             listen: false,
             backup: false,
+            restore: false,
             new_table: Some(Container::Schema),
             // Not checked on this server yet.
             transactions: false,
@@ -155,6 +160,7 @@ pub const PRODUCTS: &[Product] = &[
             import: false,
             listen: false,
             backup: false,
+            restore: false,
             new_table: None,
             transactions: false,
         },
@@ -180,6 +186,7 @@ pub const PRODUCTS: &[Product] = &[
             import: false,
             listen: false,
             backup: false,
+            restore: false,
             new_table: None,
             transactions: false,
         },
@@ -203,6 +210,7 @@ pub const PRODUCTS: &[Product] = &[
             import: false,
             listen: false,
             backup: false,
+            restore: false,
             new_table: None,
             transactions: false,
         },

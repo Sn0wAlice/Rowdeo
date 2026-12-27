@@ -80,3 +80,5 @@ From the command palette: **Rowdeo: Add Connection**, **New Query**, **Refresh**
 | `rowdeo.grid.hiddenButtons` | `[]` | [Buttons](Browse-Tables#choose-the-buttons) that the grids of results and tables do not show. |
 | `rowdeo.history.enabled` | `true` | Keeps the queries you run in the [history](History-and-Library), on this computer only. Turning it off does not clear it. A project cannot change it. |
 | `rowdeo.postgres.toolsFolder` | empty | Full path of the folder that holds `pg_dump` and `pg_restore`, to [back up PostgreSQL](Backups#postgresql). Empty to look in the usual places. Only your own settings count, not those of a project. |
+| `rowdeo.mysql.toolsFolder` | empty | The same for `mysqldump`, to [back up MySQL](Backups#mysql-and-mariadb). |
+| `rowdeo.mariadb.toolsFolder` | empty | The same for `mariadb-dump`, to [back up MariaDB](Backups#mysql-and-mariadb). |

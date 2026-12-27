@@ -2267,6 +2267,7 @@ mod tests {
                         import: false,
                         listen: false,
                         backup: false,
+                        restore: false,
                         new_table: None,
                         transactions: true,
                     },

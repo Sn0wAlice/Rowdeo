@@ -33,7 +33,7 @@ Rowdeo is in beta. [Install it](Getting-Started#install) from the VS Code Market
 | [Import rows](Import-Rows) | Read a file or another table into a table, new or not. |
 | [Compare tables](Compare-Tables) | Find what differs between two tables or queries, and make one like the other. |
 | [Join or stack](Join-or-Stack) | Put the rows of tables, queries and files together, even from different databases. |
-| [Back up and restore](Backups) | Copy a SQLite, PocketBase, DuckDB or PostgreSQL database into a new file, and bring it back. |
+| [Back up and restore](Backups) | Copy a SQLite, PocketBase, DuckDB or PostgreSQL database into a new file, and bring it back. MySQL and MariaDB: copy only. |
 | [Live messages](Live-Messages) | Watch what `NOTIFY` sends, in PostgreSQL. |
 | [Shortcuts and settings](Shortcuts-and-Settings) | Everything the keyboard does, and the settings. |
 | [Security](Security) | What Rowdeo guarantees, and what it cannot. |

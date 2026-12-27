@@ -24,6 +24,8 @@ export interface Product {
     import: boolean;
     listen: boolean;
     backup: boolean;
+    /** A backup can be brought back. */
+    restore: boolean;
     /** What a new table goes into, or null when Rowdeo cannot make one. */
     newTable: "connection" | "database" | "schema" | null;
     /** A transaction can stay open while the user thinks. */
@@ -402,8 +404,12 @@ export interface Contents {
   tool: string | null;
   /** Each part of the backup to restore, in the words of the tool. */
   entries: string[];
-  /** What restoring could do, that the user must accept first. */
+  /** What restoring could do, that the user must accept first. For a backup, why it may have holes. */
   warning: string | null;
+  /** What happens on the server meanwhile, and what the file is good for. */
+  notes: string[];
+  /** How the names of such files end, when a tool writes them. */
+  extension: string | null;
 }
 
 /** What was read in the new file, or database. `damage` when the database has some. */
