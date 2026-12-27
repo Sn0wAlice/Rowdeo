@@ -1249,6 +1249,32 @@ async fn explores_a_big_table_by_its_first_rows(server: Server) {
     assert_eq!(plan.scope, Scope::First { rows: 100_000 });
 }
 
+async fn a_query_laid_out_gives_the_same_rows(server: Server) {
+    let queries = [
+        // The name of a column is the text of its expression.
+        "select a+  1,count( * ) ,  ( 2 ),  a  from (select 1 as a) t group by a",
+        "select `a+  1`  from (select a+  1 from (select 1 as a) t) u",
+        "select 'a' 'b'  as c, 'it\\'s  ', \"d  e\" , 5--1  as f, # g  h\n  2 as i",
+    ];
+    // TiDB has no read-only connection.
+    let session = server.connect(server.product != "tidb").await;
+    rowdeo_testkit::check_layout(&MysqlDriver, session.as_ref(), &queries).await;
+}
+
+async fn shows_definitions(server: Server) {
+    let session = server.connect(false).await;
+    let table = "CREATE TABLE `def ``x``` (
+        id int PRIMARY KEY, a varchar(9) DEFAULT 'b;''', KEY (a))";
+    let view = "CREATE VIEW def_view AS SELECT 1 AS a";
+    for (name, create, drop) in [
+        ("def `x`", table, "DROP TABLE IF EXISTS `def ``x```"),
+        ("def_view", view, "DROP VIEW IF EXISTS def_view"),
+    ] {
+        let path = ["demo", name];
+        rowdeo_testkit::check_definition(&MysqlDriver, session.as_ref(), &path, create, drop).await;
+    }
+}
+
 async fn follows_relations(server: Server) {
     let model = match server.product {
         "doris" => "UNIQUE KEY",
@@ -1290,6 +1316,8 @@ server! { mysql, 55500, heavy: any(),
     values_are_never_part_of_the_sql()
     keeps_a_transaction_open()
     keeps_the_common_contract()
+    a_query_laid_out_gives_the_same_rows()
+    shows_definitions()
     follows_relations()
     reads_places()
     copies_every_type_as_sql()
@@ -1320,6 +1348,8 @@ server! { mariadb, 55501, heavy: any(),
     values_are_never_part_of_the_sql()
     keeps_a_transaction_open()
     keeps_the_common_contract()
+    a_query_laid_out_gives_the_same_rows()
+    shows_definitions()
     follows_relations()
     reads_places()
     copies_every_type_as_sql()
@@ -1351,6 +1381,8 @@ server! { tidb, 55502, heavy: any(),
     values_are_never_part_of_the_sql()
     keeps_a_transaction_open()
     keeps_the_common_contract()
+    a_query_laid_out_gives_the_same_rows()
+    shows_definitions()
     follows_relations()
     copies_every_type_as_sql()
     explores_every_table_and_view()
@@ -1376,6 +1408,8 @@ server! { tidb, 55502, heavy: any(),
 
 server! { singlestore, 55503, heavy: all(),
     keeps_the_common_contract()
+    a_query_laid_out_gives_the_same_rows()
+    shows_definitions()
     follows_relations()
     copies_every_type_as_sql()
     explores_every_table_and_view()
@@ -1489,6 +1523,8 @@ mod any {
 
 server! { doris, 55504, heavy: all(),
     keeps_the_common_contract()
+    a_query_laid_out_gives_the_same_rows()
+    shows_definitions()
     follows_relations()
     copies_every_type_as_sql()
     explores_every_table_and_view()
@@ -1514,6 +1550,8 @@ server! { doris, 55504, heavy: all(),
 
 server! { starrocks, 55505, heavy: all(),
     keeps_the_common_contract()
+    a_query_laid_out_gives_the_same_rows()
+    shows_definitions()
     follows_relations()
     copies_every_type_as_sql()
     explores_every_table_and_view()
@@ -1535,4 +1573,24 @@ server! { starrocks, 55505, heavy: all(),
     )
     refuses_every_edit()
     connection_errors_are_clear_and_hold_no_secret()
+}
+
+#[test]
+fn lays_out_whole_scripts() {
+    let script =
+        "select  1;\nDELIMITER //\ncreate procedure p() begin select  1; end//\nselect  2//
+DELIMITER ;\n/*!40101 SET  NAMES utf8 */;\nselect  3 # it's";
+    let laid = rowdeo_testkit::lay_out(&MysqlDriver, script);
+    let expected = script
+        .replace("select  1;\nD", "select 1;\nD")
+        .replace("select  2", "select 2")
+        .replace("select  3", "select 3");
+    assert_eq!(laid, expected);
+    for script in [
+        include_str!("../../../testdata/mysql/common.sql"),
+        include_str!("../../../testdata/mysql/mysql.sql"),
+        include_str!("../../../testdata/samples/mysql.sql"),
+    ] {
+        rowdeo_testkit::lay_out(&MysqlDriver, script);
+    }
 }

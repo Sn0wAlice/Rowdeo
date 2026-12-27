@@ -245,6 +245,8 @@ pub struct Flavor {
     /// Reads the names of the columns whose order costs nothing, for Explore to read the first
     /// rows of a table. Without it, they are those of the storage.
     pub first: Option<&'static str>,
+    /// `definition::read` works. False where it was not checked yet.
+    pub definitions: bool,
 }
 
 macro_rules! databases {
@@ -422,6 +424,7 @@ const POSTGRES: Flavor = Flavor {
             .into()
     }),
     first: None,
+    definitions: true,
 };
 
 const TIMESCALEDB: Flavor = Flavor {
@@ -445,6 +448,7 @@ const TIMESCALEDB: Flavor = Flavor {
                 $1::text, $2::text), true, false, '')::text NOT LIKE '%<row%' END"
     )),
     parameters: false,
+    definitions: false,
     ..POSTGRES
 };
 
@@ -469,6 +473,7 @@ const COCKROACHDB: Flavor = Flavor {
     whole_rows: 200_000,
     first: Some(PRIMARY_KEY),
     parameters: false,
+    definitions: false,
     ..POSTGRES
 };
 
@@ -485,6 +490,7 @@ const YUGABYTEDB: Flavor = Flavor {
     size: None,
     whole_rows: 200_000,
     parameters: false,
+    definitions: false,
     ..POSTGRES
 };
 
@@ -507,6 +513,7 @@ const GREENPLUM: Flavor = Flavor {
     ),
     day: None,
     parameters: false,
+    definitions: false,
     ..POSTGRES
 };
 
@@ -537,6 +544,7 @@ const RISINGWAVE: Flavor = Flavor {
     correlates: false,
     types: None,
     parameters: false,
+    definitions: false,
     ..POSTGRES
 };
 
@@ -571,6 +579,7 @@ const QUESTDB: Flavor = Flavor {
         WHERE table_schema = $1 AND $2 <> '' AND lower(column_name) LIKE '%id'
         ORDER BY table_name, ordinal_position",
     parameters: false,
+    definitions: false,
     ..POSTGRES
 };
 
@@ -624,6 +633,7 @@ const H2: Flavor = Flavor {
         ORDER BY table_name, ordinal_position",
     types: None,
     parameters: false,
+    definitions: false,
     ..POSTGRES
 };
 

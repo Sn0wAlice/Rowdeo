@@ -9,11 +9,11 @@ use rowdeo_core::{
 use crate::{Path, client::Client, quote};
 
 /// Text of a value that is never NULL.
-fn text(cell: &mut Cell) -> String {
+pub fn text(cell: &mut Cell) -> String {
     cell.take().unwrap_or_default()
 }
 
-fn yes(cell: &Cell) -> bool {
+pub fn yes(cell: &Cell) -> bool {
     cell.as_deref() == Some("1")
 }
 
@@ -303,7 +303,7 @@ pub async fn expect_table(client: &mut Client, path: Path<'_>) -> Result<bool> {
 }
 
 impl Path<'_> {
-    fn values(&self) -> [Cell; 2] {
+    pub fn values(&self) -> [Cell; 2] {
         [Some(self.schema.into()), Some(self.table.into())]
     }
 }

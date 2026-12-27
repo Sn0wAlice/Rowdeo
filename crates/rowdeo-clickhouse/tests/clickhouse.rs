@@ -759,3 +759,51 @@ async fn reads_places() {
     ];
     rowdeo_testkit::check_places(&ClickHouseDriver, session.as_ref(), sql, &texts).await;
 }
+
+#[tokio::test]
+async fn a_query_laid_out_gives_the_same_rows() {
+    let queries = [
+        "select [1,2][1]  as a, (1,2).1 as b, 'it\\'s  ' as c , `d  e` from (select 1 `d  e`) t",
+        "select n,arrayMap(x->x+1,[n])  as m from (select 1 as n) t array join [1,2] as k
+            limit 1 by k settings max_threads=1",
+        "select a+  1,count( * )  from (select 1 as a) t group by a",
+        "select * except (a)  from (select 1 as a,2 as b) t",
+    ];
+    let session = connect(false).await;
+    rowdeo_testkit::check_layout(&ClickHouseDriver, session.as_ref(), &queries).await;
+}
+
+#[tokio::test]
+async fn shows_definitions() {
+    let session = connect(false).await;
+    for (name, create, drop) in [
+        (
+            "def `x`",
+            r"CREATE TABLE default.`def \`x\`` (
+                id UInt64, a Nullable(String) DEFAULT 'b;', c Enum8('d  e' = 1), d Date)
+                ENGINE = MergeTree PARTITION BY id % 2 ORDER BY id TTL d + INTERVAL 1 DAY",
+            r"DROP TABLE IF EXISTS default.`def \`x\`` SYNC",
+        ),
+        (
+            "def_view",
+            "CREATE VIEW default.def_view AS
+                SELECT 1 AS a, count() AS b FROM system.one WHERE dummy = 0",
+            "DROP VIEW IF EXISTS default.def_view SYNC",
+        ),
+    ] {
+        let (session, path) = (session.as_ref(), ["default", name]);
+        let check = rowdeo_testkit::check_definition;
+        let found = check(&ClickHouseDriver, session, &path, create, drop).await;
+        assert!(found.lines().count() > 3, "{found}");
+    }
+}
+
+#[test]
+fn lays_out_whole_scripts() {
+    for script in [
+        include_str!("../../../testdata/clickhouse/init.sql"),
+        include_str!("../../../testdata/samples/clickhouse.sql"),
+    ] {
+        rowdeo_testkit::lay_out(&ClickHouseDriver, script);
+    }
+}

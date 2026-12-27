@@ -2,6 +2,7 @@
 
 use rowdeo_core::{
     Cell, Editing, Error, Node, NodeKind, Relation, Result,
+    layout::layout,
     relations::{self as links, ForeignKey, Identifier},
     size_text,
 };
@@ -187,6 +188,31 @@ pub async fn table(
         bytes: source.bytes(),
         is_table,
     })
+}
+
+/// What DuckDB writes of a table or a view, and of its indexes: each on one line.
+pub async fn definition(
+    connection: &Connection,
+    schema: &str,
+    relation: &str,
+) -> Result<Option<String>> {
+    let sql = "SELECT sql FROM (
+            SELECT 1 AS place, '' AS name, sql FROM duckdb_tables()
+                WHERE database_name = current_database() AND schema_name = $1 AND table_name = $2
+            UNION ALL SELECT 1, '', sql FROM duckdb_views()
+                WHERE database_name = current_database() AND schema_name = $1 AND view_name = $2
+            UNION ALL SELECT 2, index_name, sql FROM duckdb_indexes()
+                WHERE database_name = current_database() AND schema_name = $1 AND table_name = $2)
+        WHERE sql IS NOT NULL ORDER BY place, name";
+    let path = [schema, relation].map(|name| Some(name.to_owned()));
+    let rows = connection.query(sql, path.into()).await?;
+    let statements = rows.iter().map(|row| {
+        let sql = text(&row[0]);
+        let sql = sql.trim_end().trim_end_matches(';');
+        format!("{};\n", layout(sql, crate::DIALECT, false, "    "))
+    });
+    let statements: Vec<_> = statements.collect();
+    Ok((!statements.is_empty()).then(|| statements.join("\n")))
 }
 
 /// The links of the table at `path`. A key never leaves its schema.

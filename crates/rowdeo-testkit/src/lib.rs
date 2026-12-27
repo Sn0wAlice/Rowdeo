@@ -9,6 +9,7 @@ use rowdeo_core::{
     TableQuery, Transaction, Values,
     explore::{Measure, Scope},
     filter::{self, Test},
+    layout::{self, layout},
     relations, script,
 };
 use tokio::time::timeout;
@@ -1101,4 +1102,72 @@ pub async fn check_listen(
     }
     let more = timeout(Duration::from_millis(300), listening.next_batch(2)).await;
     assert!(more.is_err(), "nothing else was sent");
+}
+
+/// Runs each query as it is and once laid out: same names of columns, same rows. `own` are those
+/// that only this server knows.
+pub async fn check_layout(driver: &dyn Driver, session: &dyn Session, own: &[&str]) {
+    const QUERIES: [&str; 5] = [
+        "select  a,b from (select 1 as a,2 as b) t where a=1 and b>=2 and b<> 3 order by a",
+        "select   1+  1 as c, 'a  b'  as d , ( 2 ) as e",
+        "select a+  1 as b,a -  -1 as c from (select 1 as a) t",
+        "with t as (select 1 as a union all select 2)
+            select case when a>1 then 'x' else 'y' end as k, count(*) as n from t
+            group by case when a>1 then 'x' else 'y' end order by k",
+        "select 1 as a -- 'one
+            , 2 /* two  ' */ as b",
+    ];
+    let mut execution = session.open().await.unwrap();
+    for query in QUERIES.iter().chain(own) {
+        let laid = layout(query, driver.dialect(), driver.headings_are_text(), "  ");
+        assert_ne!(laid, *query, "it was left as it is");
+        let before = run(&mut execution, query).await;
+        let after = run(&mut execution, &laid).await;
+        let before = before.unwrap_or_else(|error| panic!("{error}: {query}"));
+        let after = after.unwrap_or_else(|error| panic!("{error}: {laid}"));
+        assert_eq!(after, before, "{laid}");
+    }
+}
+
+/// Makes the last thing of `path` with `create`, then again with its definition: the server must
+/// give the same one. `drop` removes it, before and after.
+pub async fn check_definition(
+    driver: &dyn Driver,
+    session: &dyn Session,
+    path: &[&str],
+    create: &str,
+    drop: &str,
+) -> String {
+    let path: Vec<String> = path.iter().map(ToString::to_string).collect();
+    let mut execution = session.open().await.unwrap();
+    let mut write = async |sql: &str| {
+        for statement in driver.split(sql) {
+            let done = run(&mut execution, statement).await;
+            done.unwrap_or_else(|error| panic!("{error}: {statement}"));
+        }
+    };
+    write(drop).await;
+    write(create).await;
+    let definition = session.definition(&path).await.unwrap().unwrap();
+    write(drop).await;
+    write(&definition).await;
+    let again = session.definition(&path).await.unwrap().unwrap();
+    write(drop).await;
+    assert_eq!(again, definition);
+    definition
+}
+
+/// The script once laid out, as an editor would apply it. Doing it again must change nothing.
+pub fn lay_out(driver: &dyn Driver, script: &str) -> String {
+    let apply = |script: &str| {
+        let mut units: Vec<u16> = script.encode_utf16().collect();
+        let edits = layout::edits(script, driver, "  ").unwrap();
+        for edit in edits.iter().rev() {
+            units.splice(edit.start..edit.end, edit.text.encode_utf16());
+        }
+        String::from_utf16(&units).unwrap()
+    };
+    let laid = apply(script);
+    assert_eq!(apply(&laid), laid, "the second time");
+    laid
 }

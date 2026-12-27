@@ -20,8 +20,8 @@ use rowdeo_core::{
     Address, Applied, Capabilities, Cell, Change, ConnectConfig, Container, Dialect, Driver,
     Editing, Error, Execution, Exploration, ExploreQuery, Filters, Import, ImportPlan, ImportTable,
     Kind, Node, Place, Product, READ_ONLY_REFUSAL, Relation, Result, Search, Session, Shape,
-    Syntax, TableQuery, Target, Tls, async_trait, number_after, search::Holds, split_statements,
-    tls_config,
+    Syntax, TableQuery, Target, Tls, async_trait, layout::layout, number_after, search::Holds,
+    split_statements, tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{net::TcpStream, sync::Mutex, time::timeout};
@@ -228,6 +228,13 @@ impl Session for ClickHouseSession {
 
     async fn relations(&self, path: &[String]) -> Result<Vec<Relation>> {
         introspect::relations(&self.browse().await?.client, path).await
+    }
+
+    async fn definition(&self, path: &[String]) -> Result<Option<String>> {
+        let (database, table) = table_path(path)?;
+        let sql = introspect::definition(&self.browse().await?.client, database, table).await?;
+        // The server gives it on one line.
+        Ok(sql.map(|sql| format!("{};\n", layout(&sql, DIALECT, false, "    "))))
     }
 
     async fn filters(&self, path: &[String]) -> Result<Filters> {

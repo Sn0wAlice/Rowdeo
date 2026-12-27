@@ -272,6 +272,14 @@ impl Session for DuckDbSession {
         introspect::links(&self.connect()?, path).await
     }
 
+    async fn definition(&self, path: &[String]) -> Result<Option<String>> {
+        // A data file has none: its tables are what Rowdeo made of it.
+        let [schema, relation] = path else {
+            return Ok(None);
+        };
+        introspect::definition(&self.connect()?, schema, relation).await
+    }
+
     async fn search(&self, path: &[String], text: &str) -> Result<Search> {
         let table = self.table(&self.connect()?, path).await?;
         let text_sql = script::text_literal(text);

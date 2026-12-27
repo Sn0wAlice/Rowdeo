@@ -292,3 +292,14 @@ async fn follows_relations() {
     let create = str::to_owned;
     rowdeo_testkit::check_relations(&SqliteDriver, "libsql", config(), &[], create).await;
 }
+
+#[tokio::test]
+async fn shows_definitions() {
+    let _writing = WRITING.lock().await;
+    let session = connect(config()).await.unwrap();
+    let table = "CREATE TABLE def_table (id INTEGER PRIMARY KEY, a text DEFAULT 'b;');
+        CREATE INDEX def_a ON def_table (a);";
+    let drop = "DROP TABLE IF EXISTS def_table";
+    let check = rowdeo_testkit::check_definition;
+    check(&SqliteDriver, session.as_ref(), &["def_table"], table, drop).await;
+}

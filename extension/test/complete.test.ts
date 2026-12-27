@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { complete, enumValues, type Catalog } from "../src/complete.ts";
+import { complete, define, enumValues, type Catalog } from "../src/complete.ts";
 import type { Node, Syntax } from "../src/messages.ts";
 
 const POSTGRES: Syntax = {
@@ -163,4 +163,72 @@ test("keywords follow the case of what is typed", async () => {
     ).items.map(({ label }) => label);
   assert.ok((await labels("sel")).includes("select"));
   assert.ok((await labels("S")).includes("SELECT"));
+});
+
+/** The text from the place of the definition on, or the path of the table. */
+async function defined(marked: string, using = catalog): Promise<string | undefined> {
+  const sql = marked.replace("|", "");
+  const found = await define(sql, marked.indexOf("|"), using);
+  if (!found) {
+    return undefined;
+  }
+  return "path" in found ? found.path.join("/") : sql.slice(found.start);
+}
+
+test("goes to a table, wherever it is named", async () => {
+  for (const [sql, path] of [
+    ["SELECT * FROM us|ers", "users"],
+    ["SELECT * FROM |USERS u JOIN x", "users"],
+    ["SELECT * FROM a, public.users|", "users"],
+    ['SELECT 1; INSERT INTO "Active |Users" (id) VALUES (1)', "Active Users"],
+    ["DELETE FROM users| WHERE id = 1", "users"],
+    ["SELECT us|ers.id FROM users", "users"],
+    ["SELECT public.us|ers.id FROM public.users", "users"],
+    ["CREATE TABLE a (b int REFERENCES us|ers (id))", "users"],
+  ] as const) {
+    assert.equal(await defined(sql), `app/public/${path}`, sql);
+  }
+  assert.equal(await defined("SELECT * FROM app.shop.ord|ers"), "app/shop/orders");
+  const brackets = { ...catalog, syntax: SQL_SERVER };
+  assert.equal(await defined("SELECT 1\nGO\nSELECT * FROM [us|ers]", brackets), "app/public/users");
+});
+
+test("goes to an alias, the nearest one", async () => {
+  assert.equal(await defined("SELECT u|.id FROM users AS u"), "u");
+  assert.equal(await defined("SELECT U|.id FROM users u -- u"), "u -- u");
+  assert.equal(await defined("UPDATE u| SET id = 1 FROM users u"), "u");
+  const nested = (inner: string, outer: string): string =>
+    `SELECT ${outer}.id FROM users u WHERE id IN (SELECT ${inner}.id FROM orders u) AND 1 = 1`;
+  assert.equal(await defined(nested("|u", "u")), "u) AND 1 = 1");
+  assert.match((await defined(nested("u", "|u"))) ?? "", /^u WHERE/);
+  // From inside, one of the outside is seen. From outside, one of the inside is not.
+  const from = "SELECT * FROM users u WHERE EXISTS (SELECT 1 FROM orders o WHERE o.id = u|.id)";
+  assert.match((await defined(from)) ?? "", /^u WHERE/);
+  assert.equal(await defined("SELECT o|.id FROM (SELECT 1 FROM orders o) x"), undefined);
+  const union = "SELECT u.id FROM users u UNION ALL SELECT u|.id FROM shop.orders u";
+  assert.equal(await defined(union), "u");
+  const except = "SELECT u|.id, u.* EXCEPT (id) FROM users u";
+  assert.equal(await defined(except), "u");
+});
+
+test("goes to a name of WITH, before a table of the same name", async () => {
+  const sql = "WITH a AS (SELECT 1), users AS (SELECT 2) SELECT * FROM a";
+  assert.match((await defined(`${sql}, us|ers`)) ?? "", /^users AS \(SELECT 2\)/);
+  assert.match((await defined(`${sql.replace(/a$/, "|a")} b`)) ?? "", /^a AS \(SELECT 1\)/);
+});
+
+test("goes nowhere from what it does not know", async () => {
+  for (const sql of [
+    "SELECT i|d FROM users",
+    "SELECT u.i|d FROM users u",
+    "SELECT * FROM miss|ing",
+    "SELECT * FROM pub|lic.users",
+    "SEL|ECT * FROM users",
+    "SELECT 'us|ers' FROM users",
+    "SELECT 1 -- us|ers\nFROM users",
+    "SELECT * FROM users; SELECT u|sers.id",
+    "",
+  ]) {
+    assert.equal(await defined(sql), undefined, sql);
+  }
 });

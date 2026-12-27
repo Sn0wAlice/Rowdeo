@@ -167,6 +167,10 @@ impl Driver for MysqlDriver {
         DIALECT
     }
 
+    fn headings_are_text(&self) -> bool {
+        true
+    }
+
     /// Most statements commit before they run, and again after: CREATE, ALTER, DROP, GRANT...
     fn commits(&self, statement: &str) -> bool {
         const NEVER: [&str; 11] = [
@@ -321,6 +325,19 @@ impl Session for MysqlSession {
             return Ok(vec![]);
         }
         introspect::relations(&mut *self.browse().await?, self.foreign_keys, path).await
+    }
+
+    async fn definition(&self, path: &[String]) -> Result<Option<String>> {
+        // Not checked on these servers yet. Remove a name once its `shows_definitions` passes.
+        if matches!(self.product, "tidb" | "singlestore" | "doris" | "starrocks") {
+            return Ok(None);
+        }
+        let (database, table) = table_path(path)?;
+        // For a view too.
+        let sql = format!("SHOW CREATE TABLE {}.{}", quote(database), quote(table));
+        let (mut rows, _) = self.browse().await?.run(&sql, &[]).await?;
+        let sql = rows.pop().and_then(|mut row| row.swap_remove(1));
+        Ok(sql.map(|sql| format!("{sql};\n")))
     }
 
     async fn filters(&self, path: &[String]) -> Result<Filters> {

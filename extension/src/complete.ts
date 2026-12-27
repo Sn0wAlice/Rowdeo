@@ -1,4 +1,5 @@
-// What to suggest at a place of a SQL file. No editor here: this is tested alone.
+// What to suggest at a place of a SQL file, and where the name at that place is defined. No editor
+// here: this is tested alone.
 // It reads the text just enough to know which tables a statement names. It never decides what may
 // run.
 
@@ -44,6 +45,10 @@ interface Token {
 interface Reference {
   path: string[];
   alias: string | undefined;
+  /** Where its path starts, among the tokens. */
+  first: number;
+  /** Where its alias is, among the tokens. */
+  aliasAt: number | undefined;
 }
 
 // Those after which a name is not an alias, and which need quotes as names.
@@ -204,13 +209,19 @@ function references(tokens: Token[]): Reference[] {
       if (first === undefined || (tokens[at]?.kind === "word" && isKeyword(first))) {
         return;
       }
+      const start = at;
       at += path.length * 2 - 1;
       if (is(tokens[at], "AS")) {
         at++;
       }
       const next = tokens[at];
       const named = isName(next) && (next.kind === "name" || !isKeyword(next.text));
-      found.push({ path, alias: named ? next.text : undefined });
+      found.push({
+        path,
+        alias: named ? next.text : undefined,
+        first: start,
+        aliasAt: named ? at : undefined,
+      });
       if (named) {
         at++;
       }
@@ -226,16 +237,14 @@ const isKeyword = (word: string): boolean =>
   RESERVED.has(word.toUpperCase()) || NOT_ALIASES.has(word.toUpperCase());
 
 /** Names given by `WITH a AS (...), b AS (...)`. */
-function named(tokens: Token[]): string[] {
+function named(tokens: Token[]): Token[] {
   if (!is(tokens[0], "WITH")) {
     return [];
   }
-  return tokens
-    .filter((token, i) => {
-      const [as, next] = [tokens[i + 1], tokens[i + 2]];
-      return isName(token) && is(as, "AS") && is(next, "(", "MATERIALIZED", "NOT");
-    })
-    .map(({ text }) => text);
+  return tokens.filter((token, i) => {
+    const [as, next] = [tokens[i + 1], tokens[i + 2]];
+    return isName(token) && is(as, "AS") && is(next, "(", "MATERIALIZED", "NOT");
+  });
 }
 
 /** A table is expected after `before`. */
@@ -295,8 +304,47 @@ function quoteText(text: string, { backslashEscapes }: Syntax): string {
   return `'${escaped.replaceAll("'", "''")}'`;
 }
 
+const find = (nodes: Node[], name: string): Node | undefined =>
+  nodes.find((node) => node.name === name) ?? nodes.find((node) => same(node.name, name));
+
+/** The tables that can be named alone, what holds the others, and how to find any of them. */
+async function places({ location, children }: Catalog): Promise<{
+  root: string[];
+  tables: Node[];
+  containers: Node[];
+  locate: (path: string[]) => Promise<string[] | undefined>;
+}> {
+  // Schemas or databases are next to the place where tables are looked for, or right there when
+  // none was chosen.
+  const here = await children(location);
+  const tables = here.filter(({ kind }) => RELATIONS.has(kind));
+  const isContainer = ({ kind }: Node): boolean => kind === "database" || kind === "schema";
+  const root = here.some(isContainer) ? location : location.slice(0, -1);
+  const containers =
+    location.length === 0 && tables.length > 0 ? [] : (await children(root)).filter(isContainer);
+
+  /** Path of a table in the tree, from the way it is written. */
+  const locate = async (path: string[]): Promise<string[] | undefined> => {
+    const name = path.at(-1) ?? "";
+    // The database may be written too, where there are schemas.
+    const [parent, extra] = [path.at(-2), path.at(-3)];
+    if (extra !== undefined && !same(extra, root.at(-1) ?? "")) {
+      return undefined;
+    }
+    if (parent === undefined) {
+      const table = find(tables, name);
+      return table && [...location, table.name];
+    }
+    const container = find(containers, parent);
+    const inside = container && [...root, container.name];
+    const table = inside && find(await children(inside), name);
+    return table && [...inside, table.name];
+  };
+  return { root, tables, containers, locate };
+}
+
 export async function complete(sql: string, at: number, catalog: Catalog): Promise<Suggestions> {
-  const { syntax, location, children } = catalog;
+  const { syntax, children } = catalog;
   const tokens = tokenize(sql, syntax);
   const nothing = { start: at, end: at, items: [] };
   // What is not closed goes on to the end of the file, or of the line for `--`.
@@ -332,35 +380,8 @@ export async function complete(sql: string, at: number, catalog: Catalog): Promi
       : syntax.quote + name.replaceAll(last, last + last) + last;
   };
 
-  // Schemas or databases are next to the place where tables are looked for, or right there when
-  // none was chosen.
-  const here = await children(location);
-  const tables = here.filter(({ kind }) => RELATIONS.has(kind));
-  const isContainer = ({ kind }: Node): boolean => kind === "database" || kind === "schema";
-  const root = here.some(isContainer) ? location : location.slice(0, -1);
-  const containers =
-    location.length === 0 && tables.length > 0 ? [] : (await children(root)).filter(isContainer);
-
-  const find = (nodes: Node[], name: string): Node | undefined =>
-    nodes.find((node) => node.name === name) ?? nodes.find((node) => same(node.name, name));
-  /** Path of a table in the tree, from the way it is written. */
-  const locate = async (path: string[]): Promise<string[] | undefined> => {
-    const name = path.at(-1) ?? "";
-    // The database may be written too, where there are schemas.
-    const [parent, extra] = [path.at(-2), path.at(-3)];
-    if (extra !== undefined && !same(extra, root.at(-1) ?? "")) {
-      return undefined;
-    }
-    if (parent === undefined) {
-      const table = find(tables, name);
-      return table && [...location, table.name];
-    }
-    const container = find(containers, parent);
-    const inside = container && [...root, container.name];
-    const table = inside && find(await children(inside), name);
-    return table && [...inside, table.name];
-  };
-  const withs = named(others);
+  const { root, tables, containers, locate } = await places(catalog);
+  const withs = named(others).map(({ text }) => text);
   const columnsOf = async (path: string[]): Promise<Node[]> => {
     if (path.length === 1 && withs.some((name) => same(name, path[0] ?? ""))) {
       return [];
@@ -492,3 +513,94 @@ function tableStart(before: Token[]): number {
 
 const unique = (items: Suggestion[]): Suggestion[] =>
   items.filter(({ label }, i) => items.findIndex((item) => item.label === label) === i);
+
+/** Where a name is defined: in the file, or a table of the tree. */
+export type Definition = { start: number; end: number } | { path: string[] };
+
+/** What each token is in, from the outside in: parentheses, and sides of a UNION. */
+function scopes(tokens: Token[]): number[][] {
+  let around = [-1];
+  return tokens.map((token, index) => {
+    if (is(token, ")") && around.length > 1) {
+      around = around.slice(0, -1);
+    }
+    const mine = around;
+    if (is(token, "(")) {
+      around = [...around, index];
+    } else if (is(token, "UNION", "EXCEPT", "INTERSECT", "MINUS")) {
+      // Elsewhere, EXCEPT leaves columns out: `* EXCEPT (a)`.
+      const next = tokens.slice(index + 1).find((one) => !is(one, "ALL", "DISTINCT", "("));
+      if (is(next, "SELECT", "WITH", "VALUES")) {
+        around = [...around.slice(0, -1), index];
+      }
+    }
+    return mine;
+  });
+}
+
+/** Where the name at `at` is defined: the alias, the `WITH` or the table. Not for columns. */
+export async function define(
+  sql: string,
+  at: number,
+  catalog: Catalog,
+): Promise<Definition | undefined> {
+  const { syntax } = catalog;
+  const statement = statementAt(sql, tokenize(sql, syntax), at, syntax);
+  const tokens = statement.filter(({ kind }) => kind !== "comment");
+  const index = tokens.findIndex(
+    (token) => isName(token) && token.start <= at && at <= token.end && token.closed,
+  );
+  const token = tokens[index];
+  if (!token) {
+    return undefined;
+  }
+  const inFile = ({ start, end }: Token): Definition => ({ start, end });
+  const table = async (path: string[]): Promise<Definition | undefined> => {
+    const [only = ""] = path;
+    const common = path.length === 1 && named(tokens).find(({ text }) => same(text, only));
+    if (common) {
+      return inFile(common);
+    }
+    const found = await (await places(catalog)).locate(path);
+    return found && { path: found };
+  };
+
+  const used = references(tokens);
+  const path = pathBefore(tokens, index);
+  const first = index - (path.length - 1) * 2;
+  const isLast = !is(tokens[index + 1], ".");
+  const isReference = used.some((one) => one.first === first);
+  if (isReference || is(tokens[first - 1], "REFERENCES", "VIEW")) {
+    const found = isLast ? await table(path) : undefined;
+    // `UPDATE u SET ... FROM users u`: an alias may stand where a table does.
+    if (found || path.length > 1) {
+      return found;
+    }
+  }
+  if (path.length === 1) {
+    const around = scopes(tokens);
+    const mine = around[index] ?? [];
+    const visible = used.flatMap(({ alias, aliasAt }) => {
+      const declared = tokens[aliasAt ?? -1];
+      const scope = around[aliasAt ?? -1] ?? [];
+      const seen = scope.every((one, depth) => one === mine[depth]);
+      return declared && alias !== undefined && same(alias, token.text) && seen
+        ? [{ declared, depth: scope.length }]
+        : [];
+    });
+    const [nearest] = visible.sort((a, b) => b.depth - a.depth);
+    if (nearest) {
+      return inFile(nearest.declared);
+    }
+  }
+  // `users.id`, `shop.orders.id`: the table goes by its own name.
+  const owner = used.find(({ path: whole, alias }) => {
+    const end = whole.slice(-path.length);
+    return (
+      alias === undefined &&
+      end.length === path.length &&
+      end.every((name, i) => same(name, path[i] ?? ""))
+    );
+  });
+  return owner && !isLast ? table(owner.path) : undefined;
+}
