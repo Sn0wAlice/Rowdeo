@@ -20,7 +20,7 @@ use rowdeo_core::{
     Batch, Canceller, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, ExploreQuery,
     READ_ONLY_REFUSAL, Session, TableQuery, Target, Transaction, Values, async_trait,
     backup::{Copying, Place},
-    filter, keep, layout,
+    compose, filter, keep, layout,
     lex::{self, Control, Token},
     plan, relations,
 };
@@ -403,6 +403,13 @@ struct FilterParams {
     test: filter::Test,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ComposeParams {
+    session_id: String,
+    draft: compose::Draft,
+}
+
 /// Rows that the extension already holds, for the clipboard. Needs no connection.
 #[derive(Deserialize)]
 struct FormatParams {
@@ -622,6 +629,7 @@ impl Server {
             "remember" => rpc::params(params).and_then(|p| self.remember(&p)),
             "layout" => rpc::params(params).and_then(|p| self.layout(&p)),
             "filters" => rpc::params(params).and_then(|p| self.filters(p)),
+            "compose" => rpc::params(params).and_then(|p| self.compose(p)),
             "filter" => rpc::params(params).and_then(|p| self.filter(p)),
             "related" => rpc::params(params).and_then(|p| self.related(&p)),
             "target" => rpc::params(params).and_then(|p| self.target(p)),
@@ -1052,6 +1060,18 @@ impl Server {
             } = &params;
             let sql = filter::condition(&*driver, &*session, path, column, test).await?;
             Ok(json!({ "filter": sql }))
+        }
+        .boxed())
+    }
+
+    /// The statement of the query builder. Runs nothing.
+    fn compose(&self, params: ComposeParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let OpenSession {
+            session, driver, ..
+        } = self.session(&params.session_id)?;
+        Ok(async move {
+            let composed = compose::compose(&*driver, &*session, &params.draft).await?;
+            Ok(json!(composed))
         }
         .boxed())
     }
@@ -2264,6 +2284,7 @@ mod tests {
                         replication: false,
                         explore: true,
                         search: false,
+                        builder: true,
                         import: false,
                         listen: false,
                         backup: false,
@@ -2808,6 +2829,65 @@ mod tests {
             params["row"] = row;
             let refused = client.error_kind("related", params.clone()).await;
             assert_eq!(refused, "unsupported");
+        }
+    }
+
+    #[tokio::test]
+    async fn writes_the_query_of_the_builder() {
+        let mut client = Client::connected().await;
+        let column = |table: usize, column: &str, summary: Value| json!({ "type": "column", "table": table, "column": column, "summary": summary });
+        let join = |on: Value| json!({ "path": ["s", "t"], "join": { "keepAll": true, "on": on } });
+        let on = json!([{ "here": "t_id", "to": 0, "there": "id" }]);
+        let mut draft = json!({
+            "tables": [{ "path": ["s", "t"], "join": null }],
+            "columns": [], "conditions": [], "sorts": [], "limit": 100,
+        });
+        let mut ask = async |draft: &Value| {
+            let params = json!({ "sessionId": "1", "draft": draft });
+            client.ok("compose", params).await
+        };
+        assert_eq!(
+            ask(&draft).await,
+            json!({ "sql": "SELECT *\nFROM s.t\nLIMIT 100", "notes": [] })
+        );
+        draft["tables"] = json!([draft["tables"][0], join(on)]);
+        draft["columns"] = json!([
+            column(0, "a", Value::Null),
+            column(1, "a", Value::Null),
+            column(1, "a", json!("sum")),
+            { "type": "rows" },
+        ]);
+        let test = json!({ "type": "between", "from": "1", "to": null });
+        draft["conditions"] = json!([{ "table": 1, "column": "a", "test": test }]);
+        draft["sorts"] = json!([{ "value": { "type": "rows" }, "descending": true }]);
+        draft["limit"] = Value::Null;
+        let sql = "SELECT
+    \"t\".\"a\" AS \"t_a\",
+    \"t_2\".\"a\" AS \"t_2_a\",
+    SUM(\"t_2\".\"a\") AS \"sum_a\",
+    COUNT(*) AS \"rows\"
+FROM s.t AS \"t\"
+LEFT JOIN s.t AS \"t_2\" ON \"t\".\"id\" = \"t_2\".\"t_id\"
+WHERE < a > >= 1
+GROUP BY \"t\".\"a\", \"t_2\".\"a\"
+ORDER BY COUNT(*) DESC";
+        let note = "A condition on t_2 also leaves out the rows that match nothing there.";
+        assert_eq!(ask(&draft).await, json!({ "sql": sql, "notes": [note] }));
+
+        // What the page does not let the user do.
+        for (key, value) in [
+            ("tables", json!([])),
+            ("tables", json!([draft["tables"][0], join(json!([]))])),
+            ("columns", json!([column(2, "a", Value::Null)])),
+            (
+                "sorts",
+                json!([{ "value": column(0, "b", Value::Null), "descending": false }]),
+            ),
+        ] {
+            let mut draft = draft.clone();
+            draft[key] = value;
+            let params = json!({ "sessionId": "1", "draft": draft });
+            assert_eq!(client.error_kind("compose", params).await, "unsupported");
         }
     }
 

@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import { backUp, restore } from "./backup.ts";
 import { AnswerCache } from "./cache.ts";
 import { Comparisons } from "./compare.ts";
+import { Builder } from "./builder.ts";
 import { Combinations } from "./combine.ts";
 import { Completion } from "./completion.ts";
 import { addressOf, Connections } from "./connections.ts";
@@ -275,6 +276,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     results.take(queryId, name),
   );
 
+  const builder = new Builder(services, {
+    run: (connection, sql) => results.run(connection, { sql, linesBefore: 0 }),
+    edit: newQuery,
+  });
+
   const testConnection = async (connection: Connection): Promise<void> => {
     const { serverVersion, gap } = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `Testing ${connection.name}…` },
@@ -403,6 +409,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           : undefined,
       ),
     ),
+    command("buildQuery", (element?: Element) => {
+      if (element?.type === "node") {
+        return builder.start(element.connection, element.path);
+      }
+      return builder.start(element?.type === "connection" ? element.connection : undefined);
+    }),
     command("combineQuery", async () => {
       const query = await queryToRun();
       return (

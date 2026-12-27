@@ -10,9 +10,3 @@ dialog .sql {
   overflow-wrap: anywhere;
   user-select: text;
 }
-dialog .buttons {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 12px 16px;
-}

@@ -1,6 +1,7 @@
 //! Shared types, errors and the `Driver` trait. No database-specific code here.
 
 pub mod backup;
+pub mod compose;
 mod edit;
 pub mod explore;
 pub mod filter;
@@ -293,6 +294,10 @@ pub trait Driver: Send + Sync {
     fn headings_are_text(&self) -> bool {
         false
     }
+    /// What a LEFT JOIN puts where nothing matches, for the user to know when it is not NULL.
+    fn unmatched(&self) -> Option<&'static str> {
+        None
+    }
     /// Whether a statement may commit the transaction it runs in, even when it then fails.
     fn commits(&self, _statement: &str) -> bool {
         false
@@ -325,6 +330,10 @@ pub trait Session: Send + Sync {
     /// Path of the node where queries look for a table named without its schema or database.
     fn location(&self) -> Vec<String> {
         vec![]
+    }
+    /// Refuses a table that no query of this connection can read, even by its full name.
+    fn reach(&self, _path: &[String]) -> Result<()> {
+        Ok(())
     }
     /// Children of the node at `path` (names from the root); each driver has its own levels.
     async fn introspect(&self, path: &[String]) -> Result<Vec<Node>>;

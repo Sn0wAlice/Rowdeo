@@ -62,6 +62,7 @@ const PRODUCTS: &[Product] = &[Product {
         replication: true,
         explore: true,
         search: true,
+        builder: false,
         import: false,
         listen: false,
         backup: false,

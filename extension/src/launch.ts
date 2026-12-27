@@ -4,13 +4,16 @@ import type { Connection, Statement } from "./messages.ts";
 import type { Sidecar } from "./sidecar.ts";
 import { warningOf } from "./warning.ts";
 
-/** What the user runs, and where it stands. */
-export interface Source {
+/** What the user runs. */
+export interface Script {
   sql: string;
-  uri: vscode.Uri;
+  /** Where it stands. A query that Rowdeo wrote has no file. */
+  uri?: vscode.Uri;
   /** Of the file, before the first one of `sql`. */
   linesBefore: number;
 }
+
+export type Source = Script & { uri: vscode.Uri };
 
 export interface Launch {
   statements: Statement[];
@@ -26,7 +29,7 @@ export async function prepare(
   sidecar: Sidecar,
   connections: Connections,
   connection: Connection,
-  source: Source,
+  source: Script,
   signal?: AbortSignal,
 ): Promise<Launch | undefined> {
   const outline = await sidecar.request<{ statements: Statement[]; parameters: string[] }>(

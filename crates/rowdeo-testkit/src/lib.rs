@@ -7,6 +7,7 @@ use rowdeo_core::{
     Address, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, Exploration,
     ExploreQuery, NodeKind, Plan, Product, READ_ONLY_REFUSAL, Relation, Result, Secret, Session,
     Sort, TableQuery, Transaction, Values,
+    compose::{self, Composed, Draft, Join, Pair, SortBy, Summary, Value},
     explore::{Measure, Scope},
     filter::{self, Test},
     layout::{self, layout},
@@ -150,6 +151,9 @@ pub async fn check(sample: Sample<'_>) {
         search(session.as_ref(), &path).await;
     }
     filters(*driver, session.as_ref(), &path).await;
+    if product.capabilities.builder {
+        composes(*driver, session.as_ref(), &path).await;
+    }
     errors(&sample, product).await;
     if product.read_only {
         read_only(&sample, product, &path).await;
@@ -374,6 +378,137 @@ async fn filters(driver: &dyn Driver, session: &dyn Session, path: &[String]) {
             .map(|row| contract()[*row].clone())
             .collect();
         assert_eq!(found, expected, "{}", query.filter);
+    }
+}
+
+async fn composed(
+    driver: &dyn Driver,
+    session: &dyn Session,
+    draft: &Draft,
+) -> (Composed, Vec<String>, Vec<Vec<Cell>>) {
+    let composed = compose::compose(driver, session, draft).await.unwrap();
+    let mut execution = session.open().await.unwrap();
+    let found = run(&mut execution, &composed.sql).await;
+    let (columns, rows) = found.unwrap_or_else(|error| panic!("{error}: {}", composed.sql));
+    let names = columns.into_iter().map(|column| column.name).collect();
+    (composed, names, rows)
+}
+
+fn shown(table: usize, column: &str, summary: Option<Summary>) -> Value {
+    Value::Column {
+        table,
+        column: column.into(),
+        summary,
+    }
+}
+
+/// The queries of the builder on the `contract` table: alone, then joined with itself.
+async fn composes(driver: &dyn Driver, session: &dyn Session, path: &[String]) {
+    let cells = |row: &[Option<&str>]| -> Vec<Cell> {
+        row.iter().map(|cell| cell.map(ToOwned::to_owned)).collect()
+    };
+    let by = |value: Value| SortBy {
+        value,
+        descending: true,
+    };
+    let odd = CONTRACT[2].1.unwrap();
+    let mut draft = Draft {
+        tables: vec![compose::Table {
+            path: path.to_vec(),
+            join: None,
+        }],
+        columns: vec![],
+        conditions: vec![compose::Condition {
+            table: 0,
+            column: "id".into(),
+            test: Test::Between {
+                from: Some("2".into()),
+                to: None,
+            },
+        }],
+        sorts: vec![by(shown(0, "id", None))],
+        limit: Some(1),
+    };
+    let (_, names, rows) = composed(driver, session, &draft).await;
+    assert_eq!(names, ["id", "name"]);
+    assert_eq!(rows, contract()[2..]);
+
+    let all = [
+        (Summary::Count, "2"),
+        (Summary::Distinct, "2"),
+        (Summary::Smallest, "Ada"),
+    ];
+    draft.columns = all
+        .map(|(summary, _)| shown(0, "name", Some(summary)))
+        .into();
+    draft.columns.push(Value::Rows);
+    draft.columns.push(shown(0, "id", Some(Summary::Largest)));
+    draft.conditions.clear();
+    draft.sorts.clear();
+    let (_, names, rows) = composed(driver, session, &draft).await;
+    assert_eq!(
+        names,
+        ["count_name", "distinct_name", "min_name", "rows", "max_id"]
+    );
+    // Where `<` comes before letters, as nearly everywhere.
+    let smallest = rows[0][2].clone();
+    assert!(smallest.as_deref() == Some("Ada") || smallest.as_deref() == Some(odd));
+    let expected = [
+        Some("2"),
+        Some("2"),
+        smallest.as_deref(),
+        Some("3"),
+        Some(CONTRACT[2].0),
+    ];
+    assert_eq!(rows, [cells(&expected)]);
+
+    // Each row with itself, and the text that has all there is to escape in a condition.
+    let join = |keep_all| Join {
+        keep_all,
+        on: vec![Pair {
+            here: "id".into(),
+            to: 0,
+            there: "id".into(),
+        }],
+    };
+    draft.tables.push(compose::Table {
+        path: path.to_vec(),
+        join: Some(join(false)),
+    });
+    draft.columns = vec![
+        shown(0, "id", None),
+        shown(1, "id", None),
+        shown(1, "name", None),
+        Value::Rows,
+        shown(0, "id", Some(Summary::Sum)),
+        shown(0, "id", Some(Summary::Average)),
+    ];
+    draft.sorts = vec![by(Value::Rows), by(shown(1, "id", None))];
+    draft.limit = None;
+    let (_, names, rows) = composed(driver, session, &draft).await;
+    let table = path.last().unwrap();
+    let repeated = [format!("{table}_id"), format!("{table}_2_id")];
+    assert_eq!(names[..2], repeated);
+    // ClickHouse adds the table when both have the column.
+    assert!(names[2].ends_with("name"), "{names:?}");
+    assert_eq!(names[3..], ["rows", "sum_id", "avg_id"]);
+    let start: Vec<_> = rows.iter().map(|row| row[..4].to_vec()).collect();
+    let expected = CONTRACT.map(|(id, name)| cells(&[Some(id), Some(id), name, Some("1")]));
+    assert_eq!(start, expected.into_iter().rev().collect::<Vec<_>>());
+    let tests = [
+        (Test::Equal { value: odd.into() }, 1),
+        (Test::Different { value: odd.into() }, 2),
+        (Test::Contains { text: odd.into() }, 1),
+        (Test::Null, 1),
+    ];
+    for (test, count) in tests {
+        draft.conditions = vec![compose::Condition {
+            table: 1,
+            column: "name".into(),
+            test,
+        }];
+        let (composed, _, rows) = composed(driver, session, &draft).await;
+        assert_eq!(rows.len(), count, "{}", composed.sql);
     }
 }
 
@@ -1074,6 +1209,50 @@ pub async fn check_relations(
         let found = read(session.as_ref(), rows(relation.path.clone(), &filter)).await;
         let found = found.unwrap_or_else(|error| panic!("{error}: {filter}"));
         assert_eq!(found.len(), *count, "{table}: {filter}");
+    }
+    if product.capabilities.builder {
+        for (table, relation, _) in &expected {
+            let other = relation.path.last().unwrap();
+            // The pairs of rows, then with the rows that match nothing.
+            let (matched, all) = match (*table, &**other) {
+                ("nav_orders", _) => (3, 4),
+                ("nav_customers", "nav_orders") | ("nav_shipments", "nav_batches") => (3, 3),
+                ("nav_shipments", _) => (1, 3),
+                ("nav_batches", _) => (3, 4),
+                _ => (1, 2),
+            };
+            for (keep_all, count) in [(false, matched), (true, all)] {
+                let on = relation.columns.iter().zip(&relation.others);
+                let join = Join {
+                    keep_all,
+                    on: on
+                        .map(|(there, here)| Pair {
+                            here: here.clone(),
+                            to: 0,
+                            there: there.clone(),
+                        })
+                        .collect(),
+                };
+                let draft = Draft {
+                    tables: vec![
+                        compose::Table {
+                            path: path(table),
+                            join: None,
+                        },
+                        compose::Table {
+                            path: relation.path.clone(),
+                            join: Some(join),
+                        },
+                    ],
+                    columns: vec![Value::Rows],
+                    conditions: vec![],
+                    sorts: vec![],
+                    limit: None,
+                };
+                let (composed, _, rows) = composed(driver, session.as_ref(), &draft).await;
+                assert_eq!(rows, [[Some(count.to_string())]], "{}", composed.sql);
+            }
+        }
     }
     drop(&mut execution).await;
 }

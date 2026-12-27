@@ -187,6 +187,15 @@ impl Session for PostgresSession {
         self.location.clone()
     }
 
+    fn reach(&self, path: &[String]) -> Result<()> {
+        match (path.first(), self.location.first()) {
+            (Some(asked), Some(own)) if asked != own => Err(Error::Unsupported(format!(
+                "This connection runs its queries in the database {own}, and PostgreSQL cannot read {asked} from there. Add a connection to {asked}."
+            ))),
+            _ => Ok(()),
+        }
+    }
+
     async fn introspect(&self, path: &[String]) -> Result<Vec<Node>> {
         let flavor = &self.connector.flavor;
         match path {

@@ -23,6 +23,7 @@ Rowdeo is in beta. [Install it](Getting-Started#install) from the VS Code Market
 | [The row panel](Row-Panel) | One row as a form or as JSON, its shapes on a map, and one value for several rows. |
 | [Display formats](Display-Formats) | Show a column as amounts, percentages, links, indented JSON and more. |
 | [Run queries](Run-Queries) | SQL files, several statements, big results, cancelling. |
+| [Build a query](Build-Queries) | Join tables, pick columns and conditions, and see the SQL as you go. |
 | [Execution plans](Execution-Plans) | How the server runs a statement, and which step weighs the most. |
 | [History and library](History-and-Library) | Find what you ran, keep your queries in folders and your tables at hand. |
 | [Charts](Charts) | Bars, lines, areas, pies and points, from any grid. |

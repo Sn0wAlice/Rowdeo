@@ -60,6 +60,7 @@ const MYSQL: Product = Product {
         replication: true,
         explore: true,
         search: true,
+        builder: true,
         import: true,
         listen: false,
         // There is no way yet to give the password to its tools on Windows.
@@ -105,6 +106,7 @@ const PRODUCTS: &[Product] = &[
             replication: false,
             explore: true,
             search: true,
+            builder: false,
             import: true,
             listen: false,
             backup: false,
@@ -130,6 +132,7 @@ const PRODUCTS: &[Product] = &[
             explore: true,
             // Not checked on this server yet.
             search: false,
+            builder: false,
             import: true,
             listen: false,
             backup: false,
@@ -164,6 +167,7 @@ const DORIS: Product = Product {
         explore: true,
         // Not checked on this server yet.
         search: false,
+        builder: false,
         import: false,
         listen: false,
         backup: false,
