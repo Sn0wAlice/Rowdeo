@@ -626,12 +626,18 @@ impl Server {
         let transactions = product.capabilities.transactions && !params.config.read_only;
         let session = driver.connect(product, params.config).await?;
         let (server_version, location) = (session.server_version(), session.location());
+        let gap = session.gap();
         let id = self.keep(OpenSession {
             driver,
             session,
             transactions,
         });
-        Ok(json!({ "sessionId": id, "serverVersion": server_version, "location": location }))
+        Ok(json!({
+            "sessionId": id,
+            "serverVersion": server_version,
+            "location": location,
+            "gap": gap,
+        }))
     }
 
     /// The id of a session from now on.
@@ -2262,7 +2268,8 @@ mod tests {
             let reply = client
                 .ok("connect", json!({ "product": "fake", "config": config }))
                 .await;
-            let expected = json!({ "sessionId": "1", "serverVersion": "1.0", "location": [] });
+            let expected =
+                json!({ "sessionId": "1", "serverVersion": "1.0", "location": [], "gap": null });
             assert_eq!(reply, expected);
             client
         }

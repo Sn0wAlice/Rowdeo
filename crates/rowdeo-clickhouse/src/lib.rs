@@ -18,10 +18,10 @@ use futures_util::StreamExt;
 use nativeclick::{Client, ClientOptions, NativeclickError, block::Block};
 use rowdeo_core::{
     Address, Applied, Capabilities, Cell, Change, ConnectConfig, Container, Dialect, Driver,
-    Editing, Error, Execution, Exploration, ExploreQuery, Filters, Import, ImportPlan, ImportTable,
-    Kind, Node, Place, Product, READ_ONLY_REFUSAL, Relation, Result, Search, Session, Shape,
-    Syntax, TableQuery, Target, Tls, async_trait, number_after, search::Holds, split_statements,
-    tls_config,
+    Editing, Error, Execution, Exploration, ExploreQuery, Filters, Gap, Import, ImportPlan,
+    ImportTable, Kind, Node, Place, Product, READ_ONLY_REFUSAL, Relation, Result, Search, Session,
+    Shape, Syntax, TableQuery, Target, Tls, async_trait, number_after, search::Holds,
+    split_statements, tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{net::TcpStream, sync::Mutex, time::timeout};
@@ -129,6 +129,15 @@ impl Driver for ClickHouseDriver {
         let connection = connector.connect().await?;
         let sql = "SELECT currentDatabase(), ''";
         let location = introspect::text_pairs(&connection.client, sql).await?;
+        let gap = if connector.config.read_only {
+            match introspect::grants(&connection.client).await {
+                Ok(grants) => gap(&grants),
+                Err(error @ Error::Connection(_)) => return Err(error),
+                Err(_) => Some(unknown_gap()),
+            }
+        } else {
+            None
+        };
         let server = connection.client.server_info();
         Ok(Arc::new(ClickHouseSession {
             version: format!(
@@ -136,6 +145,7 @@ impl Driver for ClickHouseDriver {
                 server.name, server.version_major, server.version_minor, server.version_patch
             ),
             location: location.into_iter().map(|(name, _)| name).collect(),
+            gap,
             connector,
             browsing: Mutex::new(Arc::new(connection)),
         }))
@@ -147,6 +157,7 @@ struct ClickHouseSession {
     version: String,
     /// The database.
     location: Vec<String>,
+    gap: Option<Gap>,
     /// Connection used by the tree view.
     browsing: Mutex<Arc<Connection>>,
 }
@@ -165,6 +176,10 @@ impl ClickHouseSession {
 impl Session for ClickHouseSession {
     fn server_version(&self) -> String {
         self.version.clone()
+    }
+
+    fn gap(&self) -> Option<Gap> {
+        self.gap.clone()
     }
 
     fn location(&self) -> Vec<String> {
@@ -388,6 +403,35 @@ async fn read(client: &Client, sql: &str) -> Result<Vec<Block>> {
     Ok(all)
 }
 
+/// Rights to write that `readonly` forgets: only their absence stops these statements.
+const FORGOTTEN: [&str; 2] = ["BACKUP", "UNDROP TABLE"];
+
+/// Reads the answer of `SHOW GRANTS`. Better a warning too many than one that is missing.
+fn gap(grants: &[String]) -> Option<Gap> {
+    let has = |right: &str| {
+        let mut given = grants.iter().filter(|line| line.starts_with("GRANT "));
+        given.any(|line| line.contains(right) || line.starts_with("GRANT ALL ON "))
+    };
+    let held: Vec<_> = FORGOTTEN.into_iter().filter(|right| has(right)).collect();
+    if held.is_empty() {
+        return None;
+    }
+    let names = held.join(" and ");
+    Some(Gap {
+        label: "partly read-only".into(),
+        reason: format!(
+            "This user may run {names}, and ClickHouse does not refuse that in a read-only session. To close the gap, connect with a user who does not have this right."
+        ),
+    })
+}
+
+fn unknown_gap() -> Gap {
+    Gap {
+        label: "unverified read-only".into(),
+        reason: "ClickHouse accepts BACKUP and UNDROP TABLE in a read-only session from the users who have the right, and this server did not say whether this one has it.".into(),
+    }
+}
+
 fn io_error(error: std::io::Error) -> Error {
     Error::Connection(format!("error connecting to server: {error}"))
 }
@@ -415,5 +459,24 @@ fn error(error: NativeclickError) -> Error {
         | NativeclickError::ProtocolError(_)
         | NativeclickError::Timeout => Error::Connection(error.to_string()),
         _ => Error::Unsupported(error.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knows_the_rights_that_readonly_forgets() {
+        let held = |grant: &str| gap(&[grant.to_owned()]).map(|gap| gap.reason);
+        assert_eq!(held("GRANT SELECT ON demo.* TO ada"), None);
+        assert_eq!(held("REVOKE BACKUP ON demo.* FROM ada"), None);
+        let one = held("GRANT SELECT, BACKUP ON demo.* TO ada").unwrap();
+        assert!(one.starts_with("This user may run BACKUP, and"), "{one}");
+        let all = held("GRANT ALL ON *.* TO ada WITH GRANT OPTION").unwrap();
+        assert!(
+            all.starts_with("This user may run BACKUP and UNDROP TABLE, and"),
+            "{all}"
+        );
     }
 }

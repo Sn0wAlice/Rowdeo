@@ -3,6 +3,7 @@ import * as vscode from "vscode";
 import type { Connections } from "./connections.ts";
 import { pickDataFile, type DataFile } from "./dataFile.ts";
 import { confirmWrites } from "./documents.ts";
+import { errorMessage } from "./form.ts";
 import { askParameters, type Launch } from "./launch.ts";
 import type { Batch, Column, Connection, Node, RowSource, Target } from "./messages.ts";
 import { pickTable, sampleTable } from "./pick.ts";
@@ -155,6 +156,20 @@ export class Sources {
     }
     if (writing.length > 0 && !(await confirmWrites(writing))) {
       return false;
+    }
+    for (const [id, own] of Map.groupBy(queries, ({ connection }) => connection.id)) {
+      try {
+        const [first] = own;
+        const gap =
+          !first || (await this.#canWrite(first.connection)) ? null : await connections.gap(id);
+        const writing = own.map(({ connection: { name }, sql }) => ({ name, sql }));
+        if (gap && !(await confirmWrites(writing, gap))) {
+          return false;
+        }
+      } catch (error) {
+        void vscode.window.showErrorMessage(`Rowdeo: ${errorMessage(error)}`);
+        return false;
+      }
     }
     for (const source of queries) {
       const { connection, sql } = source;

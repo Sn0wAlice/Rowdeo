@@ -110,10 +110,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
     const connection = connectionOf(document.uri);
     const writable = connection?.readOnly === false;
+    const { label, reason } = connection ? connections.mode(connection) : {};
+    const mode = writable || reason ? ` (${label ?? ""})` : "";
     status.text = connection
-      ? `$(${writable ? "unlock" : "server"}) ${connection.name}${writable ? " (read-write)" : ""}`
+      ? `$(${writable ? "unlock" : "server"}) ${connection.name}${mode}`
       : "$(server) Select a connection";
-    status.tooltip = "Rowdeo: connection this file runs on";
+    const use = "Rowdeo: connection this file runs on";
+    status.tooltip = reason ? `${use}\n\n${reason}` : use;
     status.backgroundColor = writable
       ? new vscode.ThemeColor("statusBarItem.warningBackground")
       : undefined;
@@ -135,7 +138,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       list.map((connection) => ({
         label: connection.name,
         iconPath: driverIcon(extensionUri, connection.driver),
-        description: connection.readOnly ? "read-only" : "$(unlock) read-write",
+        description: `${connection.readOnly ? "" : "$(unlock) "}${connections.mode(connection).label}`,
         detail: addressOf(connection),
         connection,
       })),
@@ -191,11 +194,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   );
 
   const testConnection = async (connection: Connection): Promise<void> => {
-    const version = await vscode.window.withProgress(
+    const { serverVersion, gap } = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `Testing ${connection.name}…` },
       () => connections.test(connection, "", connection.id),
     );
-    void vscode.window.showInformationMessage(`${connection.name}: connected to ${version}`);
+    void vscode.window.showInformationMessage(
+      `${connection.name}: connected to ${serverVersion}${gap ? `, ${gap.label}. ${gap.reason}` : ""}`,
+    );
   };
 
   const deleteConnection = async (connection: Connection): Promise<void> => {
