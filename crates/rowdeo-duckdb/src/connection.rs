@@ -309,7 +309,7 @@ impl Worker {
     }
 }
 
-fn text(column: &dyn Array, row: usize) -> Cell {
+pub fn text(column: &dyn Array, row: usize) -> Cell {
     let texts = column.as_any().downcast_ref::<StringArray>();
     texts
         .filter(|texts| texts.is_valid(row))

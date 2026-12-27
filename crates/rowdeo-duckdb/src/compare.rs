@@ -1,22 +1,12 @@
 //! Finds the rows that differ between two sources, in a DuckDB of its own: the order in which each
 //! server sorts its rows does not matter, and what does not fit in memory goes to a folder.
 
-use std::sync::{
-    Arc, Mutex, MutexGuard, PoisonError,
-    atomic::{AtomicBool, Ordering::Relaxed},
-};
-
-use duckdb::{
-    Config, Connection, InterruptHandle, appender_params_from_iter, params, types::Value,
-};
-use rowdeo_core::{Error, Result};
+use duckdb::{appender_params_from_iter, params, types::Value};
+use rowdeo_core::Result;
 use serde::{Deserialize, Serialize};
-use tempfile::TempDir;
 
-use crate::{script::text_literal, source::NO_DOWNLOAD};
+use crate::scratch::Scratch;
 
-const MEMORY: &str = "256MB";
-const DISK: &str = "10GB";
 /// Bytes of the rows read at once, about.
 const MAX_PAGE: usize = 8 << 20;
 
@@ -83,54 +73,24 @@ pub struct Counts {
 pub type Pair = (Option<String>, Option<String>);
 
 /// Its calls block. The rows go away with it.
-pub struct Comparison {
-    connection: Mutex<Connection>,
-    running: Arc<InterruptHandle>,
-    stopped: AtomicBool,
-    // After the connection, which has files open in it. Only this user can read it.
-    _folder: TempDir,
-}
+pub struct Comparison(Scratch);
 
 impl Comparison {
     pub fn new() -> Result<Self> {
-        let folder = tempfile::Builder::new()
-            .prefix("rowdeo-compare-")
-            .tempdir()
-            .map_err(|error| Error::Unsupported(format!("No temporary folder: {error}")))?;
-        let connection = open(&folder).map_err(explain)?;
-        Ok(Self {
-            running: connection.interrupt_handle(),
-            connection: Mutex::new(connection),
-            stopped: AtomicBool::new(false),
-            _folder: folder,
-        })
+        let columns = "number UBIGINT, key UHUGEINT, value UHUGEINT, content VARCHAR";
+        let tables =
+            format!("CREATE TABLE left_rows ({columns}); CREATE TABLE right_rows ({columns});");
+        Scratch::new(&tables).map(Self)
     }
 
     /// Ends what runs, and refuses the rest.
     pub fn stop(&self) {
-        self.stopped.store(true, Relaxed);
-        self.running.interrupt();
-    }
-
-    fn connection(&self) -> Result<MutexGuard<'_, Connection>> {
-        let connection = self.connection.lock();
-        if self.stopped.load(Relaxed) {
-            return Err(Error::Cancelled);
-        }
-        Ok(connection.unwrap_or_else(PoisonError::into_inner))
-    }
-
-    fn error(&self, error: duckdb::Error) -> Error {
-        if self.stopped.load(Relaxed) {
-            return Error::Cancelled;
-        }
-        explain(error)
+        self.0.stop();
     }
 
     /// The next rows of a side. `first` is the number of the first one.
     pub fn add(&self, side: Side, first: u64, rows: Vec<Row>) -> Result<()> {
-        let connection = self.connection()?;
-        let add = || {
+        self.0.run(|connection| {
             let mut appender = connection.appender(side.table())?;
             for (number, row) in (first..).zip(rows) {
                 appender.append_row(appender_params_from_iter([
@@ -141,8 +101,7 @@ impl Comparison {
                 ]))?;
             }
             appender.flush()
-        };
-        add().map_err(|error| self.error(error))
+        })
     }
 
     /// A row whose key another one of the same side has too.
@@ -152,13 +111,11 @@ impl Comparison {
             "SELECT content FROM {table} WHERE number IN (
                 SELECT max(number) FROM {table} GROUP BY key HAVING count(*) > 1 LIMIT 1)"
         );
-        let connection = self.connection()?;
-        let read = || {
+        self.0.run(|connection| {
             let mut statement = connection.prepare(&sql)?;
             let mut rows = statement.query([])?;
             rows.next()?.map(|row| row.get(0)).transpose()
-        };
-        read().map_err(|error| self.error(error))
+        })
     }
 
     /// Compares all the rows. Several rows of a side with one key are matched one by one, in their
@@ -180,20 +137,16 @@ impl Comparison {
                 FROM (SELECT l, r, CASE WHEN r IS NULL THEN 0 WHEN l IS NULL THEN 1 ELSE 2 END AS kind
                     FROM matched WHERE changed OR l IS NULL OR r IS NULL)",
         ] {
-            // An interruption between two statements is forgotten.
-            let connection = self.connection()?;
-            let done = connection.execute_batch(sql);
-            done.map_err(|error| self.error(error))?;
+            self.0.run(|connection| connection.execute_batch(sql))?;
         }
-        let connection = self.connection()?;
-        let count = |sql: &str| connection.query_row(sql, [], |row| row.get::<_, u64>(0));
-        let of = |kind: Kind| {
-            count(&format!(
-                "SELECT count(*) FROM found WHERE kind = {}",
-                kind.number()
-            ))
-        };
-        let read = || {
+        self.0.run(|connection| {
+            let count = |sql: &str| connection.query_row(sql, [], |row| row.get::<_, u64>(0));
+            let of = |kind: Kind| {
+                count(&format!(
+                    "SELECT count(*) FROM found WHERE kind = {}",
+                    kind.number()
+                ))
+            };
             let (only_left, only_right, changed) = (
                 of(Kind::Only(Side::Left))?,
                 of(Kind::Only(Side::Right))?,
@@ -206,15 +159,13 @@ impl Comparison {
                 changed,
                 same: all - only_left - only_right - changed,
             })
-        };
-        read().map_err(|error| self.error(error))
+        })
     }
 
     /// The differences of a kind, after the first `offset` ones. Fewer than `limit` when they are
     /// large: there are no others only when none comes back.
     pub fn read(&self, kind: Kind, offset: u64, limit: u64) -> Result<Vec<Pair>> {
-        let connection = self.connection()?;
-        let read = || {
+        self.0.run(|connection| {
             let mut statement = connection.prepare(
                 "SELECT a.content, b.content FROM found
                 LEFT JOIN left_rows a ON a.number = l
@@ -236,41 +187,8 @@ impl Comparison {
                 pairs.push(pair);
             }
             Ok(pairs)
-        };
-        read().map_err(|error| self.error(error))
+        })
     }
-}
-
-fn open(folder: &TempDir) -> duckdb::Result<Connection> {
-    let mut config = Config::default();
-    for (name, value) in NO_DOWNLOAD {
-        config = config.with(name, value)?;
-    }
-    let connection = Connection::open_in_memory_with_flags(config)?;
-    let place = text_literal(&folder.path().to_string_lossy());
-    connection.execute_batch(&format!(
-        "SET temp_directory = {place};
-        SET max_temp_directory_size = '{DISK}';
-        SET memory_limit = '{MEMORY}';
-        SET threads = 2;
-        SET preserve_insertion_order = false;
-        SET allow_community_extensions = false;
-        SET enable_external_access = false;
-        SET lock_configuration = true;
-        CREATE TABLE left_rows (number UBIGINT, key UHUGEINT, value UHUGEINT, content VARCHAR);
-        CREATE TABLE right_rows (number UBIGINT, key UHUGEINT, value UHUGEINT, content VARCHAR);"
-    ))?;
-    Ok(connection)
-}
-
-fn explain(error: duckdb::Error) -> Error {
-    let message = error.to_string();
-    if message.contains("Out of Memory") || message.contains("max_temp_directory_size") {
-        return Error::Unsupported(format!(
-            "There is not enough room to compare these rows: Rowdeo uses up to {DISK} of temporary files.\n{message}"
-        ));
-    }
-    Error::Unsupported(format!("The rows could not be compared: {message}"))
 }
 
 #[cfg(test)]
@@ -333,10 +251,13 @@ mod tests {
     #[test]
     fn leaves_nothing_behind() {
         let comparison = Comparison::new().unwrap();
-        let folder = comparison._folder.path().to_owned();
+        let folder = comparison.0._folder.path().to_owned();
         assert!(folder.exists());
         comparison.stop();
-        assert!(matches!(comparison.find(), Err(Error::Cancelled)));
+        assert!(matches!(
+            comparison.find(),
+            Err(rowdeo_core::Error::Cancelled)
+        ));
         drop(comparison);
         assert!(!folder.exists());
     }

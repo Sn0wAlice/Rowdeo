@@ -30,6 +30,7 @@ Rowdeo is in beta. It is not on the Marketplace yet: [build it from source](Gett
 | [Export rows](Export-Rows) | Write a table or a query to CSV, Excel, JSON, Parquet, SQL or a web page. |
 | [Import rows](Import-Rows) | Read a file or another table into a table, new or not. |
 | [Compare tables](Compare-Tables) | Find what differs between two tables or queries, and make one like the other. |
+| [Join or stack](Join-or-Stack) | Put the rows of tables, queries and files together, even from different databases. |
 | [Live messages](Live-Messages) | Watch what `NOTIFY` sends, in PostgreSQL. |
 | [Shortcuts and settings](Shortcuts-and-Settings) | Everything the keyboard does, and the settings. |
 | [Security](Security) | What Rowdeo guarantees, and what it cannot. |

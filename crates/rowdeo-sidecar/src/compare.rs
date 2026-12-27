@@ -39,7 +39,7 @@ pub struct Source {
 
 /// How to tell whether two values are the same.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Meaning {
+pub enum Meaning {
     Number,
     Boolean,
     Time,
@@ -52,7 +52,7 @@ enum Meaning {
 
 impl Meaning {
     /// One side is enough: a CSV file only has texts.
-    fn of(columns: [(&Column, Kind); 2]) -> Self {
+    pub fn of(columns: &[(&Column, Kind)]) -> Self {
         let any = |is: &dyn Fn(&str, Kind) -> bool| {
             columns.iter().any(|(column, kind)| {
                 let type_name = column.type_name.to_ascii_lowercase();
@@ -80,7 +80,7 @@ impl Meaning {
     }
 
     /// The same text for the values that mean the same. What cannot be read stays as it is.
-    fn canonical<'a>(self, type_name: &str, text: &'a str) -> Cow<'a, str> {
+    pub fn canonical<'a>(self, type_name: &str, text: &'a str) -> Cow<'a, str> {
         let read = match self {
             Self::Number => number(text),
             Self::Boolean => match &*text.to_ascii_lowercase() {
@@ -150,6 +150,54 @@ fn moment(text: &str) -> Option<String> {
     })
 }
 
+/// Nobody can choose values that these take for the same.
+#[derive(Default)]
+pub struct Hasher([RandomState; 2]);
+
+impl Hasher {
+    pub fn hash(&self, values: &[Option<Cow<'_, str>>]) -> u128 {
+        let [high, low] = self.0.each_ref().map(|hasher| hasher.hash_one(values));
+        u128::from(high) << 64 | u128::from(low)
+    }
+}
+
+/// The columns of a source are still those that the user saw.
+pub fn same_columns(expected: &[Column], columns: &[Column]) -> Result<()> {
+    let names = |columns: &[Column]| columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+    if names(expected) != names(columns) {
+        return Err(changed());
+    }
+    Ok(())
+}
+
+/// What a value of a row means. `None` is NULL.
+pub fn meant<'a>(
+    source: &Source,
+    index: usize,
+    meaning: Meaning,
+    row: &'a [Cell],
+) -> Result<Option<Cow<'a, str>>> {
+    let (Some(cell), Some(column)) = (row.get(index), source.columns.get(index)) else {
+        return Err(changed());
+    };
+    let Some(text) = cell else {
+        return Ok(None);
+    };
+    // No number, day or boolean is empty: this is how a CSV file says NULL.
+    if text.is_empty() && !matches!(meaning, Meaning::Text | Meaning::Bytes) {
+        return Ok(None);
+    }
+    // The driver says when it does not show the whole value.
+    let literal = source.driver.literal(&column.type_name, cell);
+    literal.map_err(|error| {
+        let name = &column.name;
+        Error::Unsupported(format!(
+            "Column \"{name}\": {error}. Leave this column out to compare the others."
+        ))
+    })?;
+    Ok(Some(meaning.canonical(&column.type_name, text)))
+}
+
 fn at(side: Side) -> usize {
     match side {
         Side::Left => 0,
@@ -161,8 +209,7 @@ fn at(side: Side) -> usize {
 pub struct Comparing {
     sources: [Source; 2],
     pairs: Vec<(Pair, Meaning)>,
-    /// Nobody can choose values that these take for the same.
-    hashers: [RandomState; 2],
+    hasher: Hasher,
 }
 
 impl Comparing {
@@ -176,13 +223,13 @@ impl Comparing {
                 let column = source.columns.get(pair.of(side)).ok_or_else(changed)?;
                 Ok::<_, Error>((column, source.driver.kind(&column.type_name)))
             };
-            let meaning = Meaning::of([column(Side::Left)?, column(Side::Right)?]);
+            let meaning = Meaning::of(&[column(Side::Left)?, column(Side::Right)?]);
             Ok((pair, meaning))
         });
         Ok(Self {
             pairs: pairs.collect::<Result<_>>()?,
             sources,
-            hashers: [RandomState::new(), RandomState::new()],
+            hasher: Hasher::default(),
         })
     }
 
@@ -190,16 +237,8 @@ impl Comparing {
         self.pairs.iter().any(|(pair, _)| pair.key)
     }
 
-    /// The columns of a side are still those that the user saw.
     pub fn check(&self, side: Side, columns: &[Column]) -> Result<()> {
-        let expected = self.sources[at(side)].columns.iter();
-        if expected
-            .map(|column| &column.name)
-            .ne(columns.iter().map(|c| &c.name))
-        {
-            return Err(changed());
-        }
-        Ok(())
+        same_columns(&self.sources[at(side)].columns, columns)
     }
 
     /// `None` is NULL.
@@ -209,35 +248,7 @@ impl Comparing {
         (pair, meaning): (Pair, Meaning),
         row: &'a [Cell],
     ) -> Result<Option<Cow<'a, str>>> {
-        let source = &self.sources[at(side)];
-        let index = pair.of(side);
-        let (Some(cell), Some(column)) = (row.get(index), source.columns.get(index)) else {
-            return Err(changed());
-        };
-        let Some(text) = cell else {
-            return Ok(None);
-        };
-        // No number, day or boolean is empty: this is how a CSV file says NULL.
-        if text.is_empty() && !matches!(meaning, Meaning::Text | Meaning::Bytes) {
-            return Ok(None);
-        }
-        // The driver says when it does not show the whole value.
-        let literal = source.driver.literal(&column.type_name, cell);
-        literal.map_err(|error| {
-            let name = &column.name;
-            Error::Unsupported(format!(
-                "Column \"{name}\": {error}. Leave this column out to compare the others."
-            ))
-        })?;
-        Ok(Some(meaning.canonical(&column.type_name, text)))
-    }
-
-    fn hash(&self, values: &[Option<Cow<'_, str>>]) -> u128 {
-        let [high, low] = self
-            .hashers
-            .each_ref()
-            .map(|hasher| hasher.hash_one(values));
-        u128::from(high) << 64 | u128::from(low)
+        meant(&self.sources[at(side)], pair.of(side), meaning, row)
     }
 
     /// Without a key, all the values are one.
@@ -253,8 +264,8 @@ impl Comparing {
             }
         }
         Ok(Row {
-            key: self.hash(&key),
-            value: self.hash(&others),
+            key: self.hasher.hash(&key),
+            value: self.hasher.hash(&others),
             content: serde_json::to_string(cells).map_err(unreadable)?,
         })
     }
@@ -545,8 +556,8 @@ fn unreadable(error: serde_json::Error) -> Error {
     Error::Unsupported(format!("a row could not be kept: {error}"))
 }
 
-fn changed() -> Error {
-    Error::Unsupported("The columns changed: open the comparison again.".into())
+pub fn changed() -> Error {
+    Error::Unsupported("The columns changed: open this page again.".into())
 }
 
 #[cfg(test)]
@@ -636,7 +647,7 @@ mod tests {
             (("UUID", Kind::Text), ("text", Kind::Text), Meaning::Uuid),
             (("text", Kind::Text), ("text", Kind::Text), Meaning::Text),
         ] {
-            let meaning = Meaning::of([(&column(left.0), left.1), (&column(right.0), right.1)]);
+            let meaning = Meaning::of(&[(&column(left.0), left.1), (&column(right.0), right.1)]);
             assert_eq!(meaning, expected, "{left:?} {right:?}");
         }
     }

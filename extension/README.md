@@ -33,6 +33,7 @@ Rowdeo is in beta.
 - **Export.** Write a table, results or a query straight to CSV, Excel, JSON, Parquet, Markdown, `INSERT` or a web page to search and sort offline. Millions of rows are fine, and a cancelled export leaves no half file.
 - **Import.** Read a CSV, Excel, Parquet, Avro or Arrow file, or a table of another server, into a table that exists or a new one. Types are guessed, you review the SQL, and a refused row leaves nothing behind where the database can undo.
 - **Compare.** See what differs between two tables or two queries, even on two different databases, then review the SQL that makes one like the other.
+- **Join or stack.** Put the rows of tables, queries and files together without writing SQL, even when they come from different databases, then chart or export the result.
 - **Stop for real.** Cancelling a query stops it on the server too.
 - **Keep every digit.** Big integers, decimals and dates are shown without losing precision.
 

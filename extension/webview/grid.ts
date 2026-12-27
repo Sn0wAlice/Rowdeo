@@ -118,6 +118,7 @@ let shown = 0;
 let state: RunState = "idle";
 let connection = "";
 let maxRows = 0;
+let compares = false;
 /** Rows loaded, all statements together, and how many before asking to continue. */
 let loaded = 0;
 let limit = 0;
@@ -192,7 +193,8 @@ function showStatus(): void {
   formatter.draw();
   toolbar.draw();
   copy.disabled = !viewer.area();
-  exportButton.hidden = compareButton.hidden = !rows?.count;
+  exportButton.hidden = !rows?.count;
+  compareButton.hidden = !rows?.count || !compares;
   exportButton.disabled = exporting !== undefined;
   const selection = viewer.describe();
   document.body.classList.toggle("working", state === "running");
@@ -302,6 +304,7 @@ window.addEventListener("message", ({ data }: MessageEvent<ToResults>) => {
       shown = loaded = 0;
       connection = data.connection;
       limit = maxRows = data.maxRows;
+      ({ compares } = data);
       startedAt = performance.now();
       elapsed = 0;
       state = "idle";

@@ -12,13 +12,17 @@ use std::{
     time::Duration,
 };
 
-use futures_util::{FutureExt, future::BoxFuture, future::join_all};
+use futures_util::{
+    FutureExt,
+    future::{BoxFuture, join_all, try_join_all},
+};
 use rowdeo_core::{
     Batch, Canceller, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, ExploreQuery,
     Session, TableQuery, Target, Values, async_trait, filter,
     lex::{self, Token},
     relations,
 };
+use rowdeo_duckdb::combine::{Combination, Rows};
 use rowdeo_duckdb::compare::{Comparison, Counts, Kind as Found, Row, Side};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -30,6 +34,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    combine::{Combining, How},
     compare::{Comparing, Pair, Source, Wanted},
     export::{Export, FileFormat},
     format::{self, Format},
@@ -195,6 +200,27 @@ impl From<String> for Statement {
             line: 1,
             values: None,
         }
+    }
+}
+
+/// Stops what fills a combination, then what reads it.
+#[derive(Default)]
+struct Filling {
+    /// Empty once they are read.
+    sources: Mutex<Vec<Arc<Query>>>,
+    /// Set once there is something to stop.
+    rows: OnceLock<Arc<Combination>>,
+}
+
+#[async_trait]
+impl Canceller for Filling {
+    async fn cancel(&self) -> Result<(), Error> {
+        if let Some(rows) = self.rows.get() {
+            rows.stop().await;
+        }
+        let sources = std::mem::take(&mut *lock(&self.sources));
+        let ended = join_all(sources.iter().map(|query| query.cancel())).await;
+        ended.into_iter().collect()
     }
 }
 
@@ -416,6 +442,24 @@ struct CompareParams {
     pairs: Vec<Pair>,
 }
 
+/// Reads open queries to their end, and opens another one, `query_id`, with their rows together.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CombineParams {
+    query_id: String,
+    sources: Vec<CombinedParams>,
+    how: How,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CombinedParams {
+    query_id: String,
+    /// For the user.
+    name: String,
+    columns: Vec<Column>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum FoundParams {
@@ -507,6 +551,7 @@ impl Server {
             "reviewImport" => rpc::params(params).and_then(|p| self.review_import(p)),
             "import" => rpc::params(params).and_then(|p| server.import(p)),
             "compare" => rpc::params(params).and_then(|p| server.compare(p)),
+            "combine" => rpc::params(params).and_then(|p| server.combine(p)),
             "differences" => rpc::params(params).and_then(|p| self.differences(&p)),
             "reviewSync" => rpc::params(params).and_then(|p| self.sync(p, false)),
             "sync" => rpc::params(params).and_then(|p| self.sync(p, true)),
@@ -671,6 +716,50 @@ impl Server {
                 compared.cancel().await.ok();
             }
             Ok(done.map_err(|_| RpcError::internal())??)
+        }
+        .boxed())
+    }
+
+    fn combine(
+        self: Arc<Self>,
+        params: CombineParams,
+    ) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let CombineParams {
+            query_id,
+            sources,
+            how,
+        } = params;
+        let queries = sources.iter().map(|source| self.running(&source.query_id));
+        let queries: Vec<_> = queries.collect::<Result<_, _>>()?;
+        // The rows are written like DuckDB does.
+        let query = self.add(&query_id, self.driver("duckdb")?, None, None)?;
+        let filling = Arc::new(Filling::default());
+        lock(&filling.sources).clone_from(&queries);
+        query.canceller.set(filling.clone()).ok();
+        let ids: Vec<_> = sources.iter().map(|s| s.query_id.clone()).collect();
+        Ok(async move {
+            let combined = query.until_cancelled(filling.fill(&queries, sources, how));
+            let done = AssertUnwindSafe(combined).catch_unwind().await;
+            for id in &ids {
+                lock(&self.queries).remove(id);
+            }
+            let done = done
+                .map_err(|_| RpcError::internal())
+                .and_then(|done| Ok(done?));
+            let rows = match done {
+                Ok(rows) => rows,
+                Err(error) => {
+                    lock(&self.queries).remove(&query_id);
+                    // The other sources may still be sending rows.
+                    filling.cancel().await.ok();
+                    return Err(error);
+                }
+            };
+            lock(&filling.sources).clear();
+            query
+                .open(Box::new(rows), vec![String::new().into()])
+                .await?;
+            Ok(Value::Null)
         }
         .boxed())
     }
@@ -1147,6 +1236,28 @@ impl Server {
     }
 }
 
+impl Filling {
+    async fn fill(
+        &self,
+        queries: &[Arc<Query>],
+        sources: Vec<CombinedParams>,
+        how: How,
+    ) -> Result<Rows, Error> {
+        let names = sources.iter().map(|source| source.name.clone()).collect();
+        let sources = queries.iter().zip(sources).map(|(query, source)| Source {
+            driver: query.driver.clone(),
+            columns: source.columns,
+        });
+        let combining = Arc::new(Combining::new(sources.collect(), names, how)?);
+        let widths = combining.widths();
+        let rows = Arc::new(on_disk(move || Combination::new(widths)).await?);
+        self.rows.set(rows.clone()).ok();
+        let reading = queries.iter().enumerate();
+        try_join_all(reading.map(|(index, query)| query.combine(&combining, &rows, index))).await?;
+        rows.read(combining.plan(), combining.columns())
+    }
+}
+
 impl Compared {
     async fn compare(&self, columns: [Vec<Column>; 2], pairs: Vec<Pair>) -> Result<Value, Error> {
         let [left, right] = &self.queries;
@@ -1203,12 +1314,13 @@ impl Compared {
 }
 
 impl Query {
-    /// Reads all the rows, for a comparison.
-    async fn compare(
+    /// Reads all the rows. `check` sees the columns, then `keep` gets the rows, with the number of
+    /// the first one. `purpose` is for the errors.
+    async fn drain(
         &self,
-        comparing: &Arc<Comparing>,
-        rows: &Arc<Comparison>,
-        side: Side,
+        purpose: &str,
+        check: impl Fn(&[Column]) -> Result<(), Error> + Send,
+        keep: impl Fn(u64, Vec<Vec<Cell>>) -> Result<(), Error> + Clone + Send + 'static,
     ) -> Result<(), Error> {
         let mut run = self.run.lock().await;
         let mut started = false;
@@ -1216,22 +1328,17 @@ impl Query {
             let step = self.until_cancelled(run.step(MAX_ROWS)).await?;
             if let Some(columns) = step.columns.filter(|columns| !columns.is_empty()) {
                 if started {
-                    return Err(Error::Unsupported(
-                        "This query has several results, and a comparison takes one. Select a single statement."
-                            .into(),
-                    ));
+                    return Err(Error::Unsupported(format!(
+                        "This query has several results, and {purpose} takes one. Select a single statement."
+                    )));
                 }
-                comparing.check(side, &columns)?;
+                check(&columns)?;
                 started = true;
             }
             let count = step.batch.rows.len();
             let first = self.exported.load(Ordering::Relaxed) as u64 + 1;
-            let (comparing, rows) = (comparing.clone(), rows.clone());
-            on_disk(move || {
-                let read = step.batch.rows.iter().map(|row| comparing.row(side, row));
-                rows.add(side, first, read.collect::<Result<Vec<Row>, _>>()?)
-            })
-            .await?;
+            let keep = keep.clone();
+            on_disk(move || keep(first, step.batch.rows)).await?;
             self.exported.fetch_add(count, Ordering::Relaxed);
             if step.done {
                 break;
@@ -1242,9 +1349,45 @@ impl Query {
         if started {
             return Ok(());
         }
-        Err(Error::Unsupported(
-            "There is nothing to compare: no rows came back.".into(),
-        ))
+        Err(Error::Unsupported(format!(
+            "There is nothing for {purpose}: no rows came back."
+        )))
+    }
+
+    async fn compare(
+        &self,
+        comparing: &Arc<Comparing>,
+        rows: &Arc<Comparison>,
+        side: Side,
+    ) -> Result<(), Error> {
+        let (reading, rows) = (comparing.clone(), rows.clone());
+        self.drain(
+            "a comparison",
+            |columns| comparing.check(side, columns),
+            move |first, cells| {
+                let read = cells.iter().map(|row| reading.row(side, row));
+                rows.add(side, first, read.collect::<Result<Vec<Row>, _>>()?)
+            },
+        )
+        .await
+    }
+
+    async fn combine(
+        &self,
+        combining: &Arc<Combining>,
+        rows: &Arc<Combination>,
+        source: usize,
+    ) -> Result<(), Error> {
+        let (reading, rows) = (combining.clone(), rows.clone());
+        self.drain(
+            "this",
+            |columns| combining.check(source, columns),
+            move |first, cells| {
+                let read = cells.iter().map(|row| reading.row(source, row));
+                rows.add(source, first, read.collect::<Result<_, _>>()?)
+            },
+        )
+        .await
     }
 
     async fn until_cancelled<T>(
