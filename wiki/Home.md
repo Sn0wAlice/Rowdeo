@@ -21,6 +21,7 @@ Rowdeo is in beta. It is not on the Marketplace yet: [build it from source](Gett
 | [Explore a table](Explore-Tables) | A table as a dashboard: totals, charts, and filters in a click. |
 | [Edit rows](Edit-Rows) | Change, add and delete rows, and review the SQL before it runs. |
 | [The row panel](Row-Panel) | One row as a form or as JSON, its shapes on a map, and one value for several rows. |
+| [Display formats](Display-Formats) | Show a column as amounts, percentages, links, indented JSON and more. |
 | [Run queries](Run-Queries) | SQL files, several statements, big results, cancelling. |
 | [Charts](Charts) | Bars, lines, areas, pies and points, from any grid. |
 | [Pivot tables](Pivot-Tables) | Group, cross and add up the rows of any grid, by drag and drop or with the keyboard. |

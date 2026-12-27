@@ -68,9 +68,6 @@ h3 {
 article > :first-child {
   margin-top: 0;
 }
-a {
-  color: var(--vscode-textLink-foreground);
-}
 hr {
   margin: 24px 0;
   border: 0;

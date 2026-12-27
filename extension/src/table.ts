@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import type { Connections } from "./connections.ts";
+import type { ByTable } from "./byTable.ts";
+import { chooseFormat } from "./chooseFormat.ts";
 import { copyAs, rowPlaces, rowsJson, setFocus } from "./copy.ts";
 import { exportTable } from "./export.ts";
 import type { SavedFilters } from "./filters.ts";
@@ -14,6 +16,7 @@ import type {
   Exploration,
   ExploreRequest,
   FilterColumn,
+  Format,
   FromTable,
   Part,
   Relation,
@@ -22,6 +25,7 @@ import type {
   Target,
   ToTable,
 } from "./messages.ts";
+import { openLink } from "./openLink.ts";
 import { chooseFilter } from "./savedFilters.ts";
 import { SidecarError, type Sidecar } from "./sidecar.ts";
 import { webviewHtml, webviewRoot } from "./webview.ts";
@@ -35,6 +39,7 @@ export class TableTabs {
   readonly #sidecar: Sidecar;
   readonly #connections: Connections;
   readonly #filters: SavedFilters;
+  readonly #formats: ByTable<Record<string, Format>>;
   /** How to show another view in the tabs that are open. */
   readonly #open = new Map<string, (view: TableView, filter: string | null) => void>();
 
@@ -43,11 +48,13 @@ export class TableTabs {
     sidecar: Sidecar,
     connections: Connections,
     filters: SavedFilters,
+    formats: ByTable<Record<string, Format>>,
   ) {
     this.#extensionUri = extensionUri;
     this.#sidecar = sidecar;
     this.#connections = connections;
     this.#filters = filters;
+    this.#formats = formats;
   }
 
   /**
@@ -251,6 +258,7 @@ export class TableTabs {
           if (filter !== null && panel.active) {
             panel.reveal();
           }
+          post({ type: "formats", formats: this.#formats.get(connection.id, path) ?? {} });
           await open().catch(refused);
           break;
         case "explore":
@@ -268,6 +276,26 @@ export class TableTabs {
           break;
         case "focus":
           setFocus(askSelection, message.focused);
+          break;
+        case "format": {
+          const formatted = await chooseFormat(message, () => {
+            panel.reveal();
+          });
+          if (formatted) {
+            post(formatted);
+            const kept = Object.entries(this.#formats.get(connection.id, path) ?? {});
+            const others = kept.filter(([column]) => column !== message.column);
+            const { format } = formatted;
+            const next = Object.fromEntries<Format>(
+              format ? [...others, [message.column, format]] : others,
+            );
+            const some = Object.keys(next).length > 0;
+            await this.#formats.set(connection.id, path, some ? next : undefined);
+          }
+          break;
+        }
+        case "openLink":
+          await openLink(message.url).catch(showError);
           break;
         case "json":
           post(await rowsJson(this.#sidecar, connection.driver, message));

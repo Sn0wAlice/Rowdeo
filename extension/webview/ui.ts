@@ -10,12 +10,14 @@ import copy from "@vscode/codicons/src/icons/copy.svg";
 import undo from "@vscode/codicons/src/icons/discard.svg";
 import error from "@vscode/codicons/src/icons/error.svg";
 import exported from "@vscode/codicons/src/icons/export.svg";
+import external from "@vscode/codicons/src/icons/link-external.svg";
 import filter from "@vscode/codicons/src/icons/filter.svg";
 import filtered from "@vscode/codicons/src/icons/filter-filled.svg";
 import graph from "@vscode/codicons/src/icons/graph.svg";
 import bookmark from "@vscode/codicons/src/icons/bookmark.svg";
 import busy from "@vscode/codicons/src/icons/loading.svg";
 import panel from "@vscode/codicons/src/icons/layout-sidebar-right.svg";
+import ruler from "@vscode/codicons/src/icons/symbol-ruler.svg";
 import ok from "@vscode/codicons/src/icons/pass.svg";
 import references from "@vscode/codicons/src/icons/references.svg";
 import guess from "@vscode/codicons/src/icons/question.svg";
@@ -38,6 +40,7 @@ const ICONS = {
   down,
   error,
   export: exported,
+  external,
   filter,
   filtered,
   go,
@@ -49,6 +52,7 @@ const ICONS = {
   redo,
   references,
   refresh,
+  ruler,
   search,
   table,
   trash,
@@ -85,6 +89,31 @@ export function onFocus(tell: (focused: boolean) => void): void {
   if (document.hasFocus()) {
     tell(true);
   }
+}
+
+/**
+ * A link to `url`, which `open` receives. It has no `href`: VS Code would open it without asking.
+ */
+export function linkElement(
+  url: string,
+  open: (url: string) => void,
+  ...children: (Node | string)[]
+): HTMLElement {
+  const link = document.createElement("a");
+  link.role = "link";
+  link.tabIndex = 0;
+  link.title = url;
+  link.append(...children);
+  link.addEventListener("click", () => {
+    open(url);
+  });
+  link.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      open(url);
+    }
+  });
+  return link;
 }
 
 /** Shows a message in `box`, or hides it when there is nothing to say. */

@@ -45,8 +45,11 @@ From a row, [follow its foreign keys](Follow-Relations) to the rows of other tab
 - **Row**, or `Shift+Enter`, opens [the whole row on the side](Row-Panel).
 - **Chart** draws the loaded rows, or the selected cells, [as bars, lines and more](Charts).
 - **Pivot** groups and crosses them in a [pivot table](Pivot-Tables).
+- **Format…** shows a column [as amounts, percentages, links and more](Display-Formats).
 - `NULL` is written differently from a text, so it cannot be mistaken for one.
 
-Values are shown as the server writes them, with every digit: large integers and decimals are never rounded.
+In a narrow tab, these buttons show only their icon: point at one to read what it does.
+
+Unless you choose a format, values are shown as the server writes them, with every digit: large integers and decimals are never rounded.
 
 On a read-write connection you can also [edit the rows](Edit-Rows).

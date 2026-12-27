@@ -13,6 +13,7 @@ import { Edits, type Value } from "./edits.ts";
 import { createEmpty, type Empty } from "./empty.ts";
 import { createDashboard } from "./explore.ts";
 import { createFilterDialog } from "./filter.ts";
+import { createFormatter } from "./formatter.ts";
 import { createPanel, ROW_KEYS } from "./panel.ts";
 import { createPivot } from "./pivoter.ts";
 import { createPlot } from "./plot.ts";
@@ -77,6 +78,7 @@ document.body.innerHTML = `
   <button class="row-panel quiet" title="Show the selected row on the side (${ROW_KEYS})">${icon("panel")} Row</button>
   <button class="open-chart quiet" title="Draw the selected cells, or every loaded row">${icon("graph")} Chart</button>
   <button class="open-pivot quiet" title="Group and cross the selected cells, or every loaded row">${icon("table")} Pivot</button>
+  <button class="format quiet" title="Choose how the selected column is shown. Its values do not change">${icon("ruler")} Format…</button>
   <button class="copy-as quiet" title="Copy the selected cells in another format (${keys("⇧⌘C", "Ctrl+Shift+C")})">${icon("copy")} Copy As…</button>
   <button class="related quiet" title="See the rows of other tables that go with this one (F12)" hidden>${icon("references")} Related Rows…</button>
   <button class="export quiet" title="Write the whole table to a file, filtered and sorted as it is here">${icon("export")} Export…</button>
@@ -130,6 +132,9 @@ const viewer = createViewer(find("main"), {
     const { name, typeName } = rows.columns[column] ?? { name: "", typeName: "" };
     filterColumn(name, typeName);
   },
+  onOpen: (url) => {
+    vscode.postMessage({ type: "openLink", url });
+  },
   onRefuse: (reason) => {
     vscode.postMessage({ type: "copyRefused", reason });
   },
@@ -153,6 +158,16 @@ const panel = createPanel(find("main"), {
       edits.set(ids, column, value);
       edited();
     },
+  },
+});
+
+const formatter = createFormatter({
+  source: () => source,
+  viewer,
+  button: button("format"),
+  keyOf: (columns, column) => columns[column]?.name ?? "",
+  ask: (request) => {
+    vscode.postMessage(request);
   },
 });
 
@@ -484,10 +499,11 @@ function showStatus(): void {
   document.body.classList.toggle("working", loading);
   stop.hidden = !loading;
   button("export").hidden = view === "explore" || rows.count === 0;
-  for (const name of ["row-panel", "open-chart", "open-pivot", "copy-as"]) {
+  for (const name of ["row-panel", "open-chart", "open-pivot", "format", "copy-as"]) {
     button(name).hidden = view === "explore" || source.count === 0;
   }
   button("copy-as").disabled = !viewer.area();
+  formatter.draw();
   button("related").hidden = view === "explore" || source.count === 0 || relations.length === 0;
   button("related").disabled = related() === undefined;
   if (view === "explore") {
@@ -730,6 +746,12 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
       hasSaved = data.some;
       showFilter();
       return;
+    case "formatted":
+      formatter.answer(data);
+      return;
+    case "formats":
+      formatter.keep(data.formats);
+      return;
     case "useFilter":
       filterBy(data.filter);
       return;
@@ -774,6 +796,7 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
         viewer.replace(source);
       } else {
         viewer.show(source);
+        formatter.show();
       }
       viewer.sorted(sort?.column, sort?.descending ?? false);
       showLinks();

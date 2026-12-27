@@ -1,10 +1,11 @@
-import type { Column, CopyRefusal } from "../src/messages.ts";
+import type { Column, CopyRefusal, Format } from "../src/messages.ts";
 import { plainText } from "./copy.ts";
+import { display, inCell, nameOf } from "./display.ts";
 import type { Value } from "./edits.ts";
 import { withBreaks } from "./record.ts";
 import { visibleRows } from "./rows.ts";
 import { areaOf, isIn, isOneCell, type Area, type Cell, type Selection } from "./selection.ts";
-import { find, icon, keys } from "./ui.ts";
+import { find, icon, keys, linkElement } from "./ui.ts";
 
 const ROW_HEIGHT = 24;
 /** Of a character, and of the space around the text of a cell. */
@@ -41,6 +42,8 @@ interface Options {
   onEnd?: () => void;
   onSelect?: () => void;
   onFollow?: (row: number, column: number) => void;
+  /** The address of a page. */
+  onOpen: (url: string) => void;
   /** From the header, or with Alt+Down. */
   onFilter?: (column: number) => void;
   onRefuse?: (reason: CopyRefusal) => void;
@@ -61,6 +64,8 @@ export interface Viewer {
   linked(linkOf: (column: string) => Link | undefined): void;
   /** Which columns can be filtered, and which ones are. */
   filters(stateOf: (column: string) => "possible" | "set" | undefined): void;
+  /** How each column is shown. */
+  formats(formats: (Format | undefined)[]): void;
   /** The cell that the keyboard moves. */
   selected(): Cell | undefined;
   area(): Area | undefined;
@@ -91,7 +96,7 @@ const NUMBER = /^(-?(0|[1-9]\d*)(\.\d+)?|nan|-?inf(inity)?)$/i;
 const text = (value: Value): string => value ?? (value === null ? "NULL" : "DEFAULT");
 
 /** Fills `main` with a grid that only draws the visible rows, and a side panel for long values. */
-export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
+export function createViewer(main: HTMLElement, options: Options): Viewer {
   main.innerHTML = `
   <div class="scroller" role="grid" aria-label="Results" aria-readonly="true" aria-multiselectable="true" tabindex="0"
     data-vscode-context='{"webviewSection":"grid","preventDefaultContextMenuItems":true}' hidden>
@@ -111,6 +116,8 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
   let rows: Source | undefined;
   let widths: number[] = [];
   let numeric: boolean[] = [];
+  let formats: (Format | undefined)[] = [];
+  let links: (Link | undefined)[] = [];
   /** Of the row numbers. */
   let corner = 0;
   let selection: Selection | undefined;
@@ -119,6 +126,36 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
 
   const area = (): Area | undefined =>
     areaOf(selection, rows?.count ?? 0, rows?.columns.length ?? 0);
+
+  const firstRows = (): (readonly Value[])[] =>
+    Array.from({ length: Math.min(rows?.count ?? 0, 50) }, (_, i) => rows?.get(i) ?? []);
+
+  /** What stands next to the name of a column. */
+  function typeOf(column: number): string {
+    const format = formats[column];
+    const type = rows?.columns[column]?.typeName ?? "";
+    return format ? `${type} · ${nameOf(format)}` : type;
+  }
+
+  function widthOf(column: number, sample: (readonly Value[])[]): number {
+    const lengths = sample.map((row) => inCell(row[column] ?? "NULL", formats[column]).length);
+    const name = rows?.columns[column]?.name ?? "";
+    const chars = Math.max(
+      name.length + typeOf(column).length + (options.onSort ? 4 : 2) + (options.onFilter ? 3 : 0),
+      ...lengths,
+    );
+    return Math.min(Math.max(chars * CHAR + PADDING, 64), 360);
+  }
+
+  function showType(column: number): void {
+    const header = head.children[column + 1] as HTMLElement | undefined;
+    const small = header?.querySelector("small");
+    if (header && small) {
+      const link = links[column];
+      small.textContent = typeOf(column);
+      header.title = `${rows?.columns[column]?.name ?? ""} (${typeOf(column)})${link ? `\n${link.text}` : ""}`;
+    }
+  }
 
   /** Columns are sized after the first rows. */
   function show(source: Source | undefined): void {
@@ -131,16 +168,11 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
     if (!rows?.columns.length) {
       return;
     }
-    const { count, columns } = rows;
-    const sample = Array.from({ length: Math.min(count, 50) }, (_, i) => rows?.get(i) ?? []);
-    widths = columns.map(({ name, typeName }, column) => {
-      const lengths = sample.map((row) => row[column]?.length ?? 4);
-      const chars = Math.max(
-        name.length + typeName.length + (options.onSort ? 4 : 2) + (options.onFilter ? 3 : 0),
-        ...lengths,
-      );
-      return Math.min(Math.max(chars * CHAR + PADDING, 64), 360);
-    });
+    const { columns } = rows;
+    const sample = firstRows();
+    formats = [];
+    links = [];
+    widths = columns.map((_, column) => widthOf(column, sample));
     numeric = columns.map((_, column) => {
       const values = sample.flatMap((row) => row[column] ?? []);
       return values.length > 0 && values.every((value) => NUMBER.test(value));
@@ -148,7 +180,7 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
     corner = 0;
     head.append(cell("th corner", ""));
     find(".head .corner").title = "Select all";
-    columns.forEach(({ name, typeName }, column) => {
+    columns.forEach(({ name }, column) => {
       const header = cell(numeric[column] ? "th number" : "th", "");
       const label = document.createElement(options.onSort ? "button" : "span");
       label.className = "name";
@@ -157,10 +189,8 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
         label.addEventListener("click", () => options.onSort?.(name));
       }
       header.setAttribute("role", "columnheader");
-      header.title = `${name} (${typeName})`;
       header.dataset["column"] = String(column);
       const type = document.createElement("small");
-      type.textContent = typeName;
       const link = document.createElement("span");
       link.className = "link";
       const arrow = document.createElement("span");
@@ -180,6 +210,7 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
         header.insertBefore(funnel, grip);
       }
       head.append(header);
+      showType(column);
     });
     scroller.setAttribute("aria-colcount", String(rows.columns.length));
     scroller.scrollTo(0, 0);
@@ -240,7 +271,13 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
       header.classList.toggle("chosen", several && isIn(chosen, index, chosen.left));
       line.append(header);
       rows.get(index).forEach((value, column) => {
-        const element = cell(value == null ? "null" : "", text(value).slice(0, CELL_CHARS));
+        const format = formats[column];
+        const shown = value == null ? text(value) : inCell(value, format);
+        const element = cell(value == null ? "null" : "", shown.slice(0, CELL_CHARS));
+        if (value != null && shown !== value) {
+          // The text of the server is never far.
+          element.title = value.slice(0, CELL_CHARS);
+        }
         element.classList.add(...(rows?.cellMark?.(index, column)?.split(" ") ?? []));
         element.classList.toggle("number", numeric[column] ?? false);
         element.setAttribute("role", "gridcell");
@@ -261,6 +298,17 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
           go.title = go.ariaLabel = link.text;
           go.innerHTML = icon(link.guessed ? "guess" : "go");
           element.append(go);
+        } else if (value != null && format === "link") {
+          // The panel of the value has it too, for the keyboard.
+          const url = display(value, format);
+          if (url !== undefined) {
+            const page = document.createElement("button");
+            page.className = "go out quiet square";
+            page.tabIndex = -1;
+            page.title = page.ariaLabel = `Open ${url}`;
+            page.innerHTML = icon("external");
+            element.append(page);
+          }
         }
         line.append(element);
       });
@@ -388,12 +436,21 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
     if (!selection) {
       return;
     }
-    const { name = "", typeName = "" } = rows?.columns[selection.focus.column] ?? {};
-    find("aside strong").textContent = name;
-    find("aside small").textContent = typeName;
+    const { column } = selection.focus;
+    const format = formats[column];
+    find("aside strong").textContent = rows?.columns[column]?.name ?? "";
+    find("aside small").textContent = typeOf(column);
     const box = find(".value");
     // An empty text would look like a broken panel.
     box.textContent = value === "" ? "Empty text" : text(value);
+    if (value && format === "json") {
+      box.textContent = display(value, format) ?? value;
+    } else if (value && format === "link") {
+      const url = display(value, format);
+      if (url !== undefined) {
+        box.replaceChildren(linkElement(url, options.onOpen, value));
+      }
+    }
     box.classList.toggle("null", !value);
     aside.hidden = false;
   }
@@ -455,11 +512,19 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
     }
   });
   body.addEventListener("click", (event) => {
-    const link = (event.target as HTMLElement).closest(".go")?.parentElement;
+    const go = (event.target as HTMLElement).closest(".go");
+    const link = go?.parentElement;
     if (link) {
       const [row, column] = [Number(link.dataset["row"]), Number(link.dataset["column"])];
       select(row, column);
-      options.onFollow?.(row, column);
+      if (go.classList.contains("out")) {
+        const url = display(selectedValue() ?? "", "link");
+        if (url !== undefined) {
+          options.onOpen(url);
+        }
+      } else {
+        options.onFollow?.(row, column);
+      }
     }
   });
   body.addEventListener("mousedown", (event) => {
@@ -601,13 +666,29 @@ export function createViewer(main: HTMLElement, options: Options = {}): Viewer {
       scroller.scrollTop = 0;
       draw();
     },
+    formats(next) {
+      const before = formats;
+      formats = next;
+      const sample = firstRows();
+      next.forEach((format, column) => {
+        if (format !== before[column]) {
+          showType(column);
+          widths[column] = Math.max(widths[column] ?? 0, widthOf(column, sample));
+        }
+      });
+      showWidths();
+      if (!aside.hidden) {
+        showValue();
+      }
+      draw();
+    },
     linked(linkOf) {
-      rows?.columns.forEach(({ name, typeName }, index) => {
-        const header = head.children[index + 1] as HTMLElement | undefined;
-        const mark = header?.querySelector(".link");
+      rows?.columns.forEach(({ name }, index) => {
+        const mark = head.children[index + 1]?.querySelector(".link");
         const link = linkOf(name);
-        if (header && mark) {
-          header.title = `${name} (${typeName})${link ? `\n${link.text}` : ""}`;
+        links[index] = link;
+        if (mark) {
+          showType(index);
           mark.innerHTML = link ? icon(link.guessed ? "guess" : "references") : "";
         }
       });

@@ -12,6 +12,7 @@
 - [Explore a table](Explore-Tables)
 - [Edit rows](Edit-Rows)
 - [The row panel](Row-Panel)
+- [Display formats](Display-Formats)
 - [Run queries](Run-Queries)
 - [Charts](Charts)
 - [Pivot tables](Pivot-Tables)
