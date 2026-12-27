@@ -69,8 +69,10 @@ jobs:
     needs: package
     if: inputs.publish && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    # Holds OVSX_PAT: no other job can read it.
+    # Open VSX trusts this file and this environment (trusted publishing): no token is stored.
     environment: open-vsx
+    permissions:
+      id-token: write
     steps:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -80,9 +82,7 @@ jobs:
         with:
           path: packages
           merge-multiple: true
-      # Installed before the token is there, and without the scripts of its dependencies.
+      # Without the scripts of its dependencies: this job may publish.
       - run: npm install --global --ignore-scripts ovsx@1.5.0
       # Skipping what is already there lets a run that failed halfway be started again.
-      - run: ovsx publish --skip-duplicate --packagePath packages/*.vsix
-        env:
-          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+      - run: ovsx publish --trusted-publishing --skip-duplicate --packagePath packages/*.vsix
