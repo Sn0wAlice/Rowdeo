@@ -15,6 +15,7 @@ pub mod search;
 mod split;
 mod table;
 mod tls;
+pub mod tool;
 
 use std::{fmt, sync::Arc};
 
@@ -32,7 +33,7 @@ pub use search::Search;
 use serde::{Deserialize, Serialize};
 pub use split::split_statements;
 pub use table::{ALL_ROWS, Sort, TableQuery, size_text};
-pub use tls::tls_config;
+pub use tls::{tls_config, trusted_roots};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -384,7 +385,7 @@ pub trait Session: Send + Sync {
     }
     /// What `backup` would hold, and leave out. Both only for the products that have
     /// `Capabilities::backup`.
-    async fn contents(&self) -> Result<backup::Contents> {
+    async fn contents(&self, _place: &backup::Place) -> Result<backup::Contents> {
         Err(Error::Unsupported(
             "Rowdeo cannot back up this database".into(),
         ))
@@ -393,11 +394,35 @@ pub trait Session: Send + Sync {
     /// cancellation, there is no file.
     async fn backup(
         &self,
+        _place: &backup::Place,
         _to: &std::path::Path,
         _copying: Arc<backup::Copying>,
     ) -> Result<backup::Copied> {
         Err(Error::Unsupported(
             "Rowdeo cannot back up this database".into(),
+        ))
+    }
+    /// What a backup holds, to restore it on this server. The backup of a file is a database like
+    /// the others: open it, then use `contents` and `backup`.
+    async fn archive(
+        &self,
+        _place: &backup::Place,
+        _file: &std::path::Path,
+    ) -> Result<backup::Contents> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot restore a backup on this server".into(),
+        ))
+    }
+    /// Restores it into a new database, `place.database`, which must not exist. After an error or
+    /// a cancellation, there is none, or the error says so.
+    async fn restore(
+        &self,
+        _place: &backup::Place,
+        _file: &std::path::Path,
+        _copying: Arc<backup::Copying>,
+    ) -> Result<backup::Copied> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot restore a backup on this server".into(),
         ))
     }
 }

@@ -76,3 +76,4 @@ From the command palette: **Rowdeo: Add Connection**, **New Query**, **Refresh**
 | --- | --- | --- |
 | `rowdeo.results.maxRows` | `1000000` | Rows loaded before the results pause and ask whether to continue. At least 1,000. |
 | `rowdeo.grid.hiddenButtons` | `[]` | [Buttons](Browse-Tables#choose-the-buttons) that the grids of results and tables do not show. |
+| `rowdeo.postgres.toolsFolder` | empty | Full path of the folder that holds `pg_dump` and `pg_restore`, to [back up PostgreSQL](Backups#postgresql). Empty to look in the usual places. Only your own settings count, not those of a project. |

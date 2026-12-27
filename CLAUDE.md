@@ -50,6 +50,8 @@ Links between tables come from `Session::relations` (`rowdeo-core/src/relations.
 
 `src/backup.ts` opens the page that backs up or restores a database that is a file (`webview/backup.ts`). A backup is a database like the first one, so restoring is the same copy the other way, always into a new file (`rowdeo-core/src/backup.rs`). SQLite copies its pages itself. DuckDB has no such function: `rowdeo-duckdb/src/backup.rs` copies the bytes while it holds the file alone, since closing a file on Unix drops the locks that this process has on it.
 
+PostgreSQL is backed up by its official tools, which the user installed: `rowdeo-core/src/tool.rs` finds and runs them, `rowdeo-postgres/src/backup.rs` says how. A restore fills a new database that the driver makes, and removes after a failure. `testdata/postgres/tools` runs the tools of the test image, and `testdata/postgres/linux.sh` tests all this on Linux with TLS.
+
 `webview/panel.ts` is the panel with the selected rows as a form or as JSON, for both grids; `webview/record.ts` holds its logic, and is tested alone. The sidecar writes the JSON, as for a copy. A field drops its undo history once its text is kept: VS Code also runs the undo of the browser, which would write in another row.
 
 `webview/plot.ts` is the chart of both grids, SVG by hand; `webview/chart.ts` holds its logic, and is tested alone. It draws the selection or the loaded rows, never asks the server, and always says which rows (`covers`). Numbers become floats to be drawn only: texts are the server's, and sums come from `webview/exact.ts`. Four colours at most, in an order that colour-blind people can tell apart in every theme.
@@ -71,6 +73,8 @@ Where there are no rows, the webviews show `webview/empty.ts`: a drawing from `s
   - DuckDB: the file is opened read-only, then external access, extensions and the settings themselves are locked. CSV and Parquet cannot enforce it: `COPY` may write over the file it may read. Rowdeo reads Excel, Avro and Arrow itself (`reader.rs`, `sheets.rs`), so DuckDB has no file at all and the same lock holds.
 - A document may come from anyone. Its blocks run in a read-only session (`Connections.openReadOnly`), even on a read-write connection. Where nothing enforces it, the user confirms each run. The answers are production data: `src/cache.ts` keeps them in the storage of the extension, never in the project.
 - Write access is explicit, set per connection and visible in the interface.
+- A tool never runs through a shell, and gets an empty environment and home, so that no setting of the user changes the server or the account. Its password goes to its standard input. The sidecar leaves its terminal when it starts, or `pg_dump` would ask there. Its folder is a setting of the machine only: a project could name any program.
+- Restoring a PostgreSQL archive runs its SQL with all the rights of the account: the page and the confirmation say so. Never read a `.sql` script: `psql` has commands that run programs here.
 - Values are bound parameters; the driver escapes identifiers.
 - TLS is verified by default. No silent fallback to plaintext.
 - Webviews: strict CSP with a nonce, nothing remote, database content through `textContent` only.

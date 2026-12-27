@@ -388,22 +388,32 @@ export interface Contents {
   holds: string[];
   leavesOut: string[];
   bytes: number;
+  /** The program that does the work, when it is not Rowdeo. */
+  tool: string | null;
+  /** Each part of the backup to restore, in the words of the tool. */
+  entries: string[];
+  /** What restoring could do, that the user must accept first. */
+  warning: string | null;
 }
 
-/** What was read in the new file. `damage` when the database has some. */
+/** What was read in the new file, or database. `damage` when the database has some. */
 export interface Copied {
   holds: string[];
   bytes: number;
   damage: string | null;
+  /** What the tool said, though it succeeded. */
+  notes: string | null;
 }
 
 export type ToBackup =
-  | { type: "job"; mode: "backup" | "restore"; name: string; file: string }
+  /** `place` is the file, or the server. */
+  | { type: "job"; mode: "backup" | "restore"; onServer: boolean; name: string; place: string }
   | { type: "review"; contents: Contents }
-  /** No file was chosen. */
+  /** The user chose no name. */
   | { type: "ready" }
-  | { type: "progress"; percent: number }
-  | { type: "done"; file: string; copied: Copied }
+  /** `bytes` when nobody knows how many there will be. */
+  | { type: "progress"; percent: number; bytes: number }
+  | { type: "done"; to: string; copied: Copied }
   /** The restored database is in the connections. */
   | { type: "added"; name: string; readOnly: boolean }
   | { type: "cancelled" }

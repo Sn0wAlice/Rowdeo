@@ -11,27 +11,44 @@ use std::{
     },
 };
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 
 use crate::{Canceller, Error, Result, async_trait};
 
 /// What a backup would be, for the user to review.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Contents {
     pub holds: Vec<String>,
     pub leaves_out: Vec<String>,
     pub bytes: u64,
+    /// The program that does the work, when it is not Rowdeo.
+    pub tool: Option<String>,
+    /// Each part of the backup to restore, in the words of the tool.
+    pub entries: Vec<String>,
+    /// What restoring could do, that the user must accept first.
+    pub warning: Option<String>,
+}
+
+/// What a request on a server needs, and that a file does without.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Place {
+    /// `None` for the database of the connection.
+    pub database: Option<String>,
+    /// Where the user says that the tools are.
+    pub tools: Option<PathBuf>,
 }
 
 /// What was read in the new file once written.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Copied {
     pub holds: Vec<String>,
     pub bytes: u64,
     /// Damage that the copy has too.
     pub damage: Option<String>,
+    /// What the tool said, though it succeeded.
+    pub notes: Option<String>,
 }
 
 /// How far a copy is. Cancelling it only asks: the copy then stops and removes what it wrote.
@@ -39,9 +56,27 @@ pub struct Copied {
 pub struct Copying {
     pub stopped: Arc<AtomicBool>,
     percent: AtomicU64,
+    bytes: AtomicU64,
 }
 
 impl Copying {
+    pub fn stop(&self) {
+        self.stopped.store(true, Relaxed);
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.stopped.load(Relaxed)
+    }
+
+    /// For a copy whose end is not known: all that can be said is what is there.
+    pub fn wrote(&self, bytes: u64) {
+        self.bytes.store(bytes, Relaxed);
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.bytes.load(Relaxed)
+    }
+
     /// To call between two pieces.
     pub fn reached(&self, done: u64, total: u64) -> Result<()> {
         if self.stopped.load(Relaxed) {
@@ -59,7 +94,7 @@ impl Copying {
 #[async_trait]
 impl Canceller for Copying {
     async fn cancel(&self) -> Result<()> {
-        self.stopped.store(true, Relaxed);
+        self.stop();
         Ok(())
     }
 }
@@ -109,14 +144,18 @@ impl NewFile {
         Ok(())
     }
 
-    /// Its size. The database must be closed. Who may read `source` may read the new file.
-    pub fn finish(self, source: &Path) -> Result<u64> {
+    /// Its size. The database must be closed. Who may read `source` may read the new file: only the
+    /// user when there is none.
+    pub fn finish(self, source: Option<&Path>) -> Result<u64> {
         let written = self.path();
         let bytes = fs::metadata(&written).map_err(error)?.len();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = fs::metadata(source).map_err(error)?.permissions().mode();
+            let mode = match source {
+                Some(source) => fs::metadata(source).map_err(error)?.permissions().mode(),
+                None => 0,
+            };
             // A new file is its owner's to write.
             let permissions = fs::Permissions::from_mode(mode & 0o777 | 0o600);
             fs::set_permissions(&written, permissions).map_err(error)?;
@@ -190,7 +229,7 @@ mod tests {
         let new = NewFile::create(&to, &["-wal"]).unwrap();
         write(&new);
         fs::write(&to, "mine").unwrap();
-        let refused = new.finish(folder.path()).unwrap_err().to_string();
+        let refused = new.finish(Some(folder.path())).unwrap_err().to_string();
         assert!(refused.contains("already exists"), "{refused}");
         assert!(NewFile::create(&to, &[]).is_err());
         assert_eq!(fs::read_to_string(&to).unwrap(), "mine");
@@ -208,7 +247,7 @@ mod tests {
         }
         let new = NewFile::create(&to, &[]).unwrap();
         write(&new);
-        assert_eq!(new.finish(&source).unwrap(), 4);
+        assert_eq!(new.finish(Some(&source)).unwrap(), 4);
         assert_eq!(fs::read_to_string(&to).unwrap(), "rows");
         #[cfg(unix)]
         {

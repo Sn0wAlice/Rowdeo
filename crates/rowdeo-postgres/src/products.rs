@@ -34,7 +34,8 @@ pub const PRODUCTS: &[Product] = &[
             search: true,
             import: true,
             listen: true,
-            backup: false,
+            // There is no way yet to give the password to its tools on Windows.
+            backup: cfg!(unix),
             new_table: Some(Container::Schema),
             transactions: true,
         },

@@ -35,7 +35,7 @@ Rowdeo is in beta.
 - **Import.** Read a CSV, Excel, Parquet, Avro or Arrow file, or a table of another server, into a table that exists or a new one. Types are guessed, you review the SQL, and a refused row leaves nothing behind where the database can undo.
 - **Compare.** See what differs between two tables or two queries, even on two different databases, then review the SQL that makes one like the other.
 - **Join or stack.** Put the rows of tables, queries and files together without writing SQL, even when they come from different databases, then chart or export the result.
-- **Back up.** Copy a SQLite, PocketBase or DuckDB database into a new file and restore it later. You see what the backup holds and leaves out, and no existing file is ever written over.
+- **Back up.** Copy a SQLite, PocketBase, DuckDB or PostgreSQL database into a new file and restore it later. You see what the backup holds and leaves out, and no existing file or database is ever written over. PostgreSQL needs its official tools, `pg_dump` and `pg_restore`.
 - **Stop for real.** Cancelling a query stops it on the server too.
 - **Keep every digit.** Big integers, decimals and dates are shown without losing precision.
 

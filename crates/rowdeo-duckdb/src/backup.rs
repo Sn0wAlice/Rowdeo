@@ -33,6 +33,7 @@ pub fn contents(source: &Source) -> Result<Contents> {
         bytes: files(source.path(), source.path())
             .map(|(.., size)| size)
             .sum(),
+        ..Contents::default()
     })
 }
 
@@ -66,11 +67,12 @@ pub fn copy(source: &Source, to: &Path, copying: &Copying) -> Result<Copied> {
         ));
     }
     copying.reached(1, 1)?;
-    let bytes = new.finish(source.path())?;
+    let bytes = new.finish(Some(source.path()))?;
     Ok(Copied {
         holds,
         bytes,
         damage: None,
+        ..Copied::default()
     })
 }
 

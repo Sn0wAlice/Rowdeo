@@ -475,7 +475,7 @@
         },
         {
           "command": "rowdeo.restore",
-          "when": "view == rowdeo.connections && viewItem =~ /:backup\\b/",
+          "when": "view == rowdeo.connections && viewItem =~ /:restore\\b/",
           "group": "2_export@6"
         },
         {
@@ -700,6 +700,12 @@
           "uniqueItems": true,
           "default": [],
           "description": "Buttons that the grids of results and tables do not show."
+        },
+        "rowdeo.postgres.toolsFolder": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Full path of the folder that holds `pg_dump` and `pg_restore`, to back up and restore PostgreSQL. Leave it empty to look in the usual places. A project cannot change it."
         }
       }
     }

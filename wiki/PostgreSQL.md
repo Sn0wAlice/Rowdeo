@@ -38,6 +38,10 @@ All the changes are saved in one transaction, or none. Before it changes a row, 
 
 Right-click a database to [listen to its channels](Live-Messages): what `NOTIFY` sends comes in a tab.
 
+## Backups
+
+Right click a database to [back it up](Backups#postgresql) with `pg_dump`, and a read-write connection to restore a backup into a new database. This is not offered for the other databases that speak this protocol.
+
 ## Known limits
 
 - `COPY ... FROM STDIN` and `COPY ... TO STDOUT` do not work.

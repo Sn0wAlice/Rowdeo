@@ -24,7 +24,8 @@ p {
 .muted {
   color: var(--muted);
 }
-.file {
+.place,
+.tool {
   overflow-wrap: anywhere;
 }
 section {
@@ -38,6 +39,22 @@ ul {
 li {
   padding: 5px 0;
   border-top: 1px solid var(--line);
+}
+details {
+  margin-bottom: 24px;
+}
+summary {
+  cursor: pointer;
+}
+.entries {
+  max-height: 240px;
+  margin: 8px 0 0;
+  overflow: auto;
+  white-space: pre;
+  font-family: var(--code);
+}
+.warning {
+  margin-bottom: 24px;
 }
 .buttons {
   display: flex;

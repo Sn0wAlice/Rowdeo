@@ -48,6 +48,7 @@ pub fn contents(file: &File, is_pocketbase: bool) -> Result<Contents> {
         holds,
         leaves_out: leaves_out.into_iter().map(str::to_owned).collect(),
         bytes: bytes.unsigned_abs(),
+        ..Contents::default()
     })
 }
 
@@ -84,11 +85,12 @@ pub fn copy(file: &File, to: &Path, copying: &Copying) -> Result<Copied> {
         other => other,
     })?;
     copy.close().map_err(|(_, e)| refused(e))?;
-    let bytes = new.finish(file.path())?;
+    let bytes = new.finish(Some(file.path()))?;
     Ok(Copied {
         holds,
         bytes,
         damage,
+        ..Copied::default()
     })
 }
 
