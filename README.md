@@ -40,8 +40,8 @@
   <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/DuckDB"><img src="extension/media/drivers/arrow.svg" height="28" alt="Arrow" title="Arrow"></a>
 </p>
 
-> [!WARNING]
-> **Rowdeo is in beta.** It is not available yet on the VS Code Marketplace, nor in the extension stores of other code editors such as Cursor, Windsurf or VSCodium. For now, [build it from source](https://github.com/Sn0wAlice/Rowdeo/wiki/Getting-Started#install).
+> [!NOTE]
+> **Rowdeo is in beta.** Install it from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=Sn0walice.rowdeo), or from [Open VSX](https://open-vsx.org/extension/Sn0walice/rowdeo) in editors such as VSCodium. It runs on Windows, Linux and Macs with Apple silicon. On an Intel Mac, [build it from source](https://github.com/Sn0wAlice/Rowdeo/wiki/Getting-Started#build-it-yourself).
 
 ## How it works
 

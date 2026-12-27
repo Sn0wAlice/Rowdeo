@@ -2,7 +2,18 @@
 
 ## Install
 
-Rowdeo needs VS Code 1.116 or later. It is not on the Marketplace yet, so you build it for your own machine. You need Rust 1.89 and Node 24.
+Rowdeo needs VS Code 1.116 or later. Search for **Rowdeo** in the Extensions view, or open its page:
+
+- [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=Sn0walice.rowdeo), for VS Code.
+- [Open VSX](https://open-vsx.org/extension/Sn0walice/rowdeo), for editors that use it, such as VSCodium.
+
+Rowdeo is in beta, so it only has pre-release versions for now.
+
+There is a package for Windows and Linux, on x64 and arm64, and for Macs with Apple silicon. Linux needs glibc 2.35 or newer, such as Ubuntu 22.04. Alpine is not supported yet.
+
+### Build it yourself
+
+On an Intel Mac or an older Linux, build it for your own machine. You need Rust 1.89 and Node 24.
 
 ```bash
 git clone https://github.com/Sn0wAlice/Rowdeo.git
