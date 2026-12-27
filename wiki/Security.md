@@ -19,6 +19,7 @@
 - **A heavy query is still heavy.** A read-only query can load a production server like any other.
 - **Your `WHERE` is your own SQL.** The filter of a table tab runs as you typed it, with the rights of the connection.
 - **Encryption set to None hides nothing** from whoever is on the network.
+- **A [comparison](Compare-Tables#limits) of big tables writes temporary files.** They hold rows of both sides, in a folder that only your account can read. They are not encrypted, and go away with the page.
 
 ## How it is built
 

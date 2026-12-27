@@ -290,6 +290,7 @@ pub async fn editing(client: &mut Client, path: Path<'_>) -> Result<Editing> {
         insert: true,
         key,
         automatic,
+        all_or_nothing: true,
     })
 }
 

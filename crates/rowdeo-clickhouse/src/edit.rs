@@ -2,9 +2,18 @@
 //! ClickHouse tells a row from its duplicates.
 
 use nativeclick::QueryOptions;
-use rowdeo_core::{Applied, Cell, Change, Error, Result, Values};
+use rowdeo_core::{Applied, Cell, Change, Column, Error, Import, ImportTable, Result, Values};
 
-use crate::{Connection, introspect, quote, read};
+use crate::{
+    Connection, Connector,
+    import::{ClickHouseImport, is_same},
+    introspect, quote, read, script,
+};
+
+/// Rows of one INSERT. Each makes a part, and the server refuses rows when it has too many to merge.
+const BLOCK: usize = 1000;
+/// Fewer rows go one by one, so that an error says which of them stay.
+const MANY: usize = 100;
 
 fn inserted(change: &Change) -> Result<&Values> {
     match change {
@@ -55,13 +64,64 @@ impl Parameters {
     }
 }
 
+/// Many rows with the same columns, to write in blocks.
+async fn same_columns(
+    connector: &Connector,
+    path: (&str, &str),
+    changes: &[Change],
+) -> Result<Option<(ClickHouseImport, Vec<Vec<Cell>>)>> {
+    let rows = changes.iter().map(inserted).collect::<Result<Vec<_>>>()?;
+    let names =
+        |values: &Values| -> Vec<String> { values.iter().map(|(name, _)| name.clone()).collect() };
+    let known = match &rows[..] {
+        [first, ..] if !first.is_empty() && rows.len() > MANY => names(first),
+        _ => return Ok(None),
+    };
+    if rows.iter().any(|row| names(row) != known) {
+        return Ok(None);
+    }
+    let connection = connector.connect().await?;
+    let types = introspect::columns(&connection.client, path.0, path.1).await?;
+    let mut columns = vec![];
+    for name in known {
+        let column = types.iter().find(|column| column.name == name);
+        let type_name = column.and_then(|column| column.detail.clone());
+        let missing = || Error::Unsupported(format!("there is no column \"{name}\""));
+        let type_name = type_name.ok_or_else(missing)?;
+        columns.push(Column { name, type_name });
+    }
+    for (index, row) in rows.iter().enumerate() {
+        for (name, value) in *row {
+            let checked = check_text(value);
+            checked.map_err(|error| in_column(error, name).of_change(index, changes))?;
+        }
+    }
+    let cells = rows
+        .iter()
+        .map(|row| row.iter().map(|(_, cell)| cell.clone()).collect());
+    let table = ImportTable {
+        path: vec![path.0.into(), path.1.into()],
+        create: false,
+        columns,
+    };
+    let (import, _) = ClickHouseImport::new(connection, connector.clone(), &table, path)?;
+    Ok(Some((import, cells.collect())))
+}
+
 /// The SQL of all the changes, once their values are checked.
 pub async fn preview(
+    connector: &Connector,
     connection: &Connection,
     path: (&str, &str),
     changes: &[Change],
 ) -> Result<String> {
-    check(connection, path, changes).await?;
+    if let Some((import, rows)) = same_columns(connector, path, changes).await? {
+        for (index, rows) in rows.chunks(BLOCK).enumerate() {
+            import.check(rows, index * BLOCK + 1).await?;
+        }
+    } else {
+        check(connection, path, changes).await?;
+    }
     let table = format!("{}.{}", quote(path.0), quote(path.1));
     let mut script = String::new();
     for change in changes {
@@ -73,10 +133,29 @@ pub async fn preview(
 
 /// There is no transaction: the rows written before an error stay.
 pub async fn apply(
-    connection: &Connection,
+    connector: &Connector,
     path: (&str, &str),
     changes: &[Change],
 ) -> Result<Applied> {
+    if let Some((mut import, rows)) = same_columns(connector, path, changes).await? {
+        for (index, rows) in rows.chunks(BLOCK).enumerate() {
+            import.check(rows, index * BLOCK + 1).await?;
+        }
+        for (index, rows) in rows.chunks(BLOCK).enumerate() {
+            let count = index * BLOCK;
+            if let Err(error) = import.write(rows, count + 1).await {
+                return Ok(Applied {
+                    count,
+                    error: Some(error),
+                });
+            }
+        }
+        return Ok(Applied {
+            count: changes.len(),
+            error: None,
+        });
+    }
+    let connection = &connector.connect().await?;
     check(connection, path, changes).await?;
     let table = format!("{}.{}", quote(path.0), quote(path.1));
     for (index, change) in changes.iter().enumerate() {
@@ -140,11 +219,7 @@ pub fn check_writable(type_name: &str) -> Result<()> {
 
 async fn check_value(connection: &Connection, type_name: &str, value: &Cell) -> Result<()> {
     check_writable(type_name)?;
-    if value.as_deref().is_some_and(has_raw_byte) {
-        return Err(Error::Unsupported(
-            "this value has raw bytes (\\xNN), which Rowdeo cannot write".into(),
-        ));
-    }
+    check_text(value)?;
     let mut parameters = Parameters::new();
     let sql = format!(
         "SELECT ifNull(toString(CAST({} AS {type_name})), ''), ''",
@@ -154,13 +229,24 @@ async fn check_value(connection: &Connection, type_name: &str, value: &Cell) -> 
     let stored = introspect::text_pairs(&client, &sql).await?.pop();
     let stored = stored.map(|(text, _)| text).unwrap_or_default();
     match value {
-        Some(typed) if *typed != stored => Err(Error::Unsupported(format!(
-            "the server would store {}, not {}",
-            literal(&Some(stored)),
-            literal(value)
-        ))),
+        Some(typed) if !is_same(script::kind(type_name), typed, &stored) => {
+            Err(Error::Unsupported(format!(
+                "the server would store {}, not {}",
+                literal(&Some(stored)),
+                literal(value)
+            )))
+        }
         _ => Ok(()),
     }
+}
+
+fn check_text(value: &Cell) -> Result<()> {
+    if value.as_deref().is_some_and(has_raw_byte) {
+        return Err(Error::Unsupported(
+            "this value has raw bytes (\\xNN), which Rowdeo cannot write".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// The grid shows a byte that is not UTF-8 as `\xNN`: writing this text would change the value.

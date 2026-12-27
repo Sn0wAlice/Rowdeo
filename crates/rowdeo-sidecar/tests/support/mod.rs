@@ -86,9 +86,20 @@ impl Sidecar {
     }
 
     pub fn open_of(&mut self, session: &Value, path: &Value) {
+        self.open_as("q", session, path);
+    }
+
+    pub fn open_as(&mut self, query: &str, session: &Value, path: &Value) {
         let table = json!({ "path": path, "filter": "", "sort": null, "limit": 0, "offset": 0 });
-        let params = json!({ "sessionId": session, "queryId": "q", "table": table });
+        let params = json!({ "sessionId": session, "queryId": query, "table": table });
         self.ok("table", params);
+    }
+
+    /// Runs a statement to its end.
+    pub fn run(&mut self, session: &Value, sql: &str) {
+        let params = json!({ "sessionId": session, "queryId": "r", "sql": sql });
+        self.ok("query", params);
+        while self.ok("fetch", json!({ "queryId": "r", "maxRows": 1000 }))["done"] != true {}
     }
 
     pub fn rows(&mut self, path: &Value) -> Rows {

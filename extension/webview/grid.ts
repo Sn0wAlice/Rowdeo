@@ -26,6 +26,7 @@ document.body.innerHTML = `
     <button class="format quiet" title="Choose how the selected column is shown. Its values do not change">${icon("ruler")} Format…</button>
     <button class="copy-as quiet" title="Copy the selected cells in another format (${keys("⇧⌘C", "Ctrl+Shift+C")})">${icon("copy")} Copy As…</button>
     <button class="export quiet" title="Write these rows to a file">${icon("export")} Export…</button>
+    <button class="compare quiet" title="Run this query again and compare its rows with another query or a table">${icon("compare")} Compare…</button>
     <button class="more" hidden>Continue</button>
     <button class="stop secondary" hidden>Cancel</button>
   </span>
@@ -42,6 +43,7 @@ const stop = find(".stop");
 const errorBox = find(".message");
 const copy = find<HTMLButtonElement>(".copy-as");
 const exportButton = find<HTMLButtonElement>(".export");
+const compareButton = find<HTMLButtonElement>(".compare");
 const viewer = createViewer(find("main"), {
   onSelect: () => {
     showStatus();
@@ -181,7 +183,7 @@ function showStatus(): void {
   formatButton.hidden = !rows?.count;
   formatter.draw();
   copy.disabled = !viewer.area();
-  exportButton.hidden = !rows?.count;
+  exportButton.hidden = compareButton.hidden = !rows?.count;
   exportButton.disabled = exporting !== undefined;
   const selection = viewer.describe();
   document.body.classList.toggle("working", state === "running");
@@ -384,6 +386,9 @@ exportButton.addEventListener("click", () => {
     showStatus();
     vscode.postMessage({ type: "export", columns: rows.columns, count: rows.count });
   }
+});
+compareButton.addEventListener("click", () => {
+  vscode.postMessage({ type: "compare" });
 });
 more.addEventListener("click", () => {
   limit = loaded + maxRows;

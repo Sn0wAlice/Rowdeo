@@ -36,14 +36,21 @@ export class ResultsView implements vscode.WebviewViewProvider {
   #view: vscode.WebviewView | undefined;
   #ready = Promise.withResolvers<undefined>();
   #run: Run | undefined;
-  /** Of the results on screen. */
-  #source: Source | undefined;
   /** Who waits for the rows of an export. */
   #taken: ((rows: string | null | undefined) => void) | undefined;
+  /** What gave the rows on screen. */
+  #last: { connection: Connection; source: Source } | undefined;
+  readonly #compare: (connection: Connection, sql: string) => Promise<void>;
   /** Id of the `Product` that the rows on screen come from. */
   #product = "";
 
-  constructor(extensionUri: vscode.Uri, sidecar: Sidecar, connections: Connections) {
+  constructor(
+    extensionUri: vscode.Uri,
+    sidecar: Sidecar,
+    connections: Connections,
+    compare: (connection: Connection, sql: string) => Promise<void>,
+  ) {
+    this.#compare = compare;
     this.#extensionUri = extensionUri;
     this.#sidecar = sidecar;
     this.#connections = connections;
@@ -64,6 +71,10 @@ export class ResultsView implements vscode.WebviewViewProvider {
         await vscode.commands.executeCommand("rowdeo.newQuery");
       } else if (message.type === "focus") {
         setFocus(this.#askSelection, message.focused);
+      } else if (message.type === "compare") {
+        if (this.#last) {
+          await this.#compare(this.#last.connection, this.#last.source.sql).catch(showError);
+        }
       } else if (message.type === "exportRows") {
         this.#taken?.(message.rows);
       } else if (message.type === "export") {
@@ -129,7 +140,7 @@ export class ResultsView implements vscode.WebviewViewProvider {
     }
     await this.#ready.promise;
     this.#product = connection.driver;
-    this.#source = source;
+    this.#last = { connection, source };
     this.#post({
       type: "start",
       connection: connection.name,
@@ -227,10 +238,10 @@ export class ResultsView implements vscode.WebviewViewProvider {
 
   /** The text may have changed since it ran: VS Code keeps to the lines that exist. */
   async #goTo(line: number): Promise<void> {
-    if (this.#source) {
+    if (this.#last) {
       const start = new vscode.Position(line - 1, 0);
       const selection = new vscode.Range(start, start);
-      await vscode.window.showTextDocument(this.#source.uri, { selection });
+      await vscode.window.showTextDocument(this.#last.source.uri, { selection });
     }
   }
 

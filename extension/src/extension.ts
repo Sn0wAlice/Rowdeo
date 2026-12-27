@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { AnswerCache } from "./cache.ts";
+import { Comparisons } from "./compare.ts";
 import { Completion } from "./completion.ts";
 import { addressOf, Connections } from "./connections.ts";
 import { askSelection } from "./copy.ts";
@@ -48,7 +49,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     await saveTestConnections(connections, vscode.Uri.joinPath(extensionUri, "..", "testdata"));
   }
   const tree = new ConnectionTree(extensionUri, started, connections);
-  const results = new ResultsView(extensionUri, started, connections);
   const tables = new TableTabs(
     extensionUri,
     started,
@@ -153,8 +153,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   };
 
   /** Without a connection, the first run asks for one. */
-  const newQuery = async (connection?: Connection): Promise<void> => {
-    const document = await vscode.workspace.openTextDocument({ language: "sql" });
+  const newQuery = async (connection?: Connection, content = ""): Promise<void> => {
+    const document = await vscode.workspace.openTextDocument({ language: "sql", content });
     await workspaceState.update(fileKey(document.uri), connection?.id);
     await vscode.window.showTextDocument(document);
     showStatus();
@@ -162,6 +162,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       openFor(connection);
     }
   };
+
+  const comparisons = new Comparisons(
+    { extensionUri, sidecar: started, connections },
+    connectionOf,
+    newQuery,
+  );
+  const results = new ResultsView(extensionUri, started, connections, (connection, sql) =>
+    comparisons.start({ connection, sql, name: "Query result" }),
+  );
 
   const testConnection = async (connection: Connection): Promise<void> => {
     const version = await vscode.window.withProgress(
@@ -233,6 +242,26 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         ? exportTable(started, connections, element.connection, element.path)
         : undefined,
     ),
+    command("compareTable", (element?: Element) =>
+      element?.type === "node"
+        ? comparisons.start({
+            connection: element.connection,
+            path: element.path,
+            kind: element.node.kind,
+          })
+        : undefined,
+    ),
+    command("compareQuery", async () => {
+      const query = await queryToRun();
+      return (
+        query &&
+        comparisons.start({
+          connection: query[0],
+          sql: query[1].sql,
+          name: query[1].uri.path.split("/").at(-1) ?? "Query",
+        })
+      );
+    }),
     command("importRows", (element?: Element) =>
       element?.type === "node"
         ? imports.start({ connection: element.connection, path: element.path, create: false })

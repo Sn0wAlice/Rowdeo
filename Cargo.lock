@@ -1900,6 +1900,7 @@ dependencies = [
  "rust_xlsxwriter 0.99.1",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 

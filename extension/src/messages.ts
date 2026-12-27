@@ -233,6 +233,84 @@ export type FromImport =
   | { type: "import" }
   | { type: "openTable" };
 
+/** What is compared: a table or the result of a query. */
+export interface ComparedSide {
+  name: string;
+  connection: string;
+  readOnly: boolean;
+  columns: Column[];
+  /** Names of columns. Empty when nothing tells the rows apart. */
+  key: string[];
+  /** What Rowdeo can do to make it like the other side: `script` is SQL that runs elsewhere. */
+  sync: "write" | "script" | null;
+}
+
+export type SideName = "left" | "right";
+
+/** Two columns with the same data, by their index. `key`: they tell which rows are the same. */
+export interface ColumnPair {
+  left: number;
+  right: number;
+  key: boolean;
+}
+
+export interface DifferenceCounts {
+  onlyLeft: number;
+  onlyRight: number;
+  changed: number;
+  same: number;
+}
+
+export type DifferenceKind = Exclude<keyof DifferenceCounts, "same">;
+
+/** A row as it is on each side. `changed`: the pairs that are not the same, by their index. */
+export interface Difference {
+  left: (string | null)[] | null;
+  right: (string | null)[] | null;
+  changed: number[];
+}
+
+/** Which side to make like the other one, and how. */
+export interface SyncSettings {
+  to: SideName;
+  insert: boolean;
+  update: boolean;
+  delete: boolean;
+}
+
+/** The changes of a sync. */
+export interface SyncCounts {
+  inserts: number;
+  updates: number;
+  deletes: number;
+  /** Rows that only differ where the server computes the values. */
+  computed: number;
+  /** Too many for one time. */
+  remaining: number;
+}
+
+export type ToCompare =
+  | { type: "open"; left: ComparedSide; right: ComparedSide }
+  /** Rows read so far. */
+  | { type: "progress"; left: number; right: number }
+  | ({ type: "found" } & DifferenceCounts)
+  /** After the ones that the page has. Values may be cut. */
+  | { type: "differences"; kind: DifferenceKind; rows: Difference[] }
+  /** `write`: the SQL can run from here. */
+  | ({ type: "review"; sql: string; write: boolean; allOrNothing: boolean } & SyncCounts)
+  | { type: "written"; ok: boolean; message: string }
+  | { type: "cancelled" }
+  | { type: "refused"; message: string };
+
+export type FromCompare =
+  | { type: "ready" }
+  | { type: "compare"; pairs: ColumnPair[] }
+  | { type: "cancel" }
+  | { type: "differences"; kind: DifferenceKind; offset: number }
+  | ({ type: "review" } & SyncSettings)
+  /** What was reviewed: run it, or open it in an editor. */
+  | { type: "write" | "script" };
+
 export type FromForm =
   { type: "ready" } | { type: "browse" } | ({ type: "save" | "test" } & FormValues);
 
@@ -299,6 +377,8 @@ export type FromResults =
   | { type: "cancel" }
   /** Shows a line of the file that ran. */
   | { type: "goTo"; line: number }
+  /** The query of these rows with another one, or with a table. */
+  | { type: "compare" }
   /** Starts an export of the rows on screen, `count` of them. */
   | { type: "export"; columns: Column[]; count: number }
   /** JSON of a batch, or null after the last one. */
@@ -334,6 +414,8 @@ export interface Editing {
   key: string[];
   /** Left out of a copied row. */
   automatic: string[];
+  /** After an error, nothing of a list of changes stays. */
+  allOrNothing: boolean;
 }
 
 /** Which rows the dashboard counts. `whole`: all of them, however many. */

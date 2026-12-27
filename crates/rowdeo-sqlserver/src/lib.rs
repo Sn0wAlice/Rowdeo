@@ -19,6 +19,7 @@ use rowdeo_core::{
     ALL_ROWS, Address, Applied, Capabilities, Cell, Change, ConnectConfig, Dialect, Driver,
     Editing, Error, Execution, Exploration, ExploreQuery, Filters, Kind, Node, Place, Product,
     Relation, Result, Search, Session, Syntax, TableQuery, Target, async_trait,
+    import::hexadecimal,
 };
 use tokio::{
     sync::{Mutex, MutexGuard},
@@ -244,6 +245,10 @@ impl Session for SqlServerSession {
             return Ok(Editing::default());
         }
         introspect::editing(&mut *self.browse().await?, path).await
+    }
+
+    fn bytes(&self, bytes: &[u8]) -> Option<String> {
+        Some(format!("0x{}", hexadecimal(bytes)))
     }
 
     async fn preview(&self, path: &[String], changes: &[Change]) -> Result<String> {

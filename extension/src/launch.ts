@@ -47,13 +47,35 @@ export async function prepare(
       return undefined;
     }
   }
+  const parameters = await askAll(connection, outline.parameters, signal);
+  return parameters && { statements, parameters };
+}
+
+/** Asks for the values of a query that only reads. Undefined when the user gives up. */
+export async function askParameters(
+  sidecar: Sidecar,
+  connections: Connections,
+  connection: Connection,
+  sql: string,
+): Promise<Launch["parameters"] | undefined> {
+  const sessionId = await connections.session(connection.id);
+  const params = { sessionId, sql };
+  const outline = await sidecar.request<{ parameters: string[] }>("outline", params);
+  return askAll(connection, outline.parameters);
+}
+
+async function askAll(
+  connection: Connection,
+  names: string[],
+  signal?: AbortSignal,
+): Promise<Launch["parameters"] | undefined> {
   const parameters: Launch["parameters"] = {};
-  for (const [index, name] of outline.parameters.entries()) {
+  for (const [index, name] of names.entries()) {
     if (signal?.aborted) {
       return undefined;
     }
     const key = JSON.stringify([connection.id, name]);
-    const step = [index + 1, outline.parameters.length] as const;
+    const step = [index + 1, names.length] as const;
     const value = await ask(name, step, answers.get(key), signal);
     if (value === undefined) {
       return undefined;
@@ -61,7 +83,7 @@ export async function prepare(
     answers.set(key, value);
     parameters[name] = value;
   }
-  return { statements, parameters };
+  return parameters;
 }
 
 /** A value for a parameter; null for NULL, undefined when the user gives up. */

@@ -95,23 +95,23 @@ impl ClickHouseImport {
         Ok((import, plan))
     }
 
-    /// The server silently stores something else when a value does not fit: what comes back must
-    /// be what was read.
-    async fn check(
-        &self,
-        values: &[Value],
-        rows: &[Vec<Cell>],
-        json: &str,
-        first: usize,
-    ) -> Result<()> {
+    /// The rows as a parameter, and how each column reads its value. The server silently stores
+    /// something else when a value does not fit: what comes back must be what was read.
+    pub async fn check(&self, rows: &[Vec<Cell>], first: usize) -> Result<(String, Vec<String>)> {
+        let columns = self.columns.iter().enumerate();
+        let values: Vec<_> = columns
+            .map(|(index, (_, type_name))| Value::new(index, type_name, rows))
+            .collect();
         let place = |error: Error| error.of_rows(first, rows.len());
         let texts: Vec<_> = values.iter().map(|value| value.text.as_str()).collect();
+        let json = serde_json::to_string(rows)
+            .map_err(|error| place(Error::Unsupported(error.to_string())))?;
         // The second column only makes a pair.
         let sql = format!(
             "SELECT toJSONString([{}]), '' FROM {ROWS}",
             texts.join(", ")
         );
-        let options = QueryOptions::new().param_string("rows", json);
+        let options = QueryOptions::new().param_string("rows", &json);
         let client = self.connection.client.with_options(options);
         let stored = introspect::text_pairs(&client, &sql).await.map_err(place)?;
         if stored.len() != rows.len() {
@@ -139,7 +139,7 @@ impl ClickHouseImport {
                 }
             }
         }
-        Ok(())
+        Ok((json, values.into_iter().map(|value| value.value).collect()))
     }
 }
 
@@ -171,7 +171,7 @@ impl Value {
     }
 }
 
-fn is_same(kind: Kind, cell: &str, stored: &str) -> bool {
+pub fn is_same(kind: Kind, cell: &str, stored: &str) -> bool {
     if cell == stored {
         return true;
     }
@@ -207,16 +207,8 @@ impl Import for ClickHouseImport {
     }
 
     async fn write(&mut self, rows: &[Vec<Cell>], first: usize) -> Result<()> {
-        let place = |error: Error| error.of_rows(first, rows.len());
-        let json = serde_json::to_string(rows)
-            .map_err(|error| place(Error::Unsupported(error.to_string())))?;
-        let columns = self.columns.iter().enumerate();
-        let values: Vec<_> = columns
-            .map(|(index, (_, type_name))| Value::new(index, type_name, rows))
-            .collect();
-        self.check(&values, rows, &json, first).await?;
+        let (json, values) = self.check(rows, first).await?;
         let names: Vec<_> = self.columns.iter().map(|(name, _)| quote(name)).collect();
-        let values: Vec<_> = values.into_iter().map(|value| value.value).collect();
         // A replicated table would skip a batch that is the same as another.
         let sql = format!(
             "INSERT INTO {} ({}) SETTINGS insert_deduplicate = 0 SELECT {} FROM {ROWS}",
@@ -226,7 +218,8 @@ impl Import for ClickHouseImport {
         );
         let options = QueryOptions::new().param_string("rows", &json);
         let client = self.connection.client.with_options(options);
-        read(&client, &sql).await.map_err(place)?;
+        let written = read(&client, &sql).await;
+        written.map_err(|error| error.of_rows(first, rows.len()))?;
         Ok(())
     }
 

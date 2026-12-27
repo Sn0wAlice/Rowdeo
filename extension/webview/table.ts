@@ -237,7 +237,7 @@ const ended: Record<TableView, { outcome: Outcome; elapsed: number }> = {
 };
 let startedAt = 0;
 let matches: number[] | undefined;
-let editing: Editing = { insert: false, key: [], automatic: [] };
+let editing: Editing = { insert: false, key: [], automatic: [], allOrNothing: false };
 /** What tells the rows apart, even when they cannot be edited. */
 let key: string[] = [];
 /** The links with other tables, and the path of this one. */
