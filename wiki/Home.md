@@ -28,6 +28,7 @@ Rowdeo is in beta. It is not on the Marketplace yet: [build it from source](Gett
 | [Copy rows](Copy-Rows) | Select cells, and copy them as CSV, JSON, SQL and more. |
 | [Export rows](Export-Rows) | Write a table or a query to CSV, Excel, JSON, Parquet, SQL or a web page. |
 | [Import rows](Import-Rows) | Read a file or another table into a table, new or not. |
+| [Compare tables](Compare-Tables) | Find what differs between two tables or queries, and make one like the other. |
 | [Shortcuts and settings](Shortcuts-and-Settings) | Everything the keyboard does, and the settings. |
 | [Security](Security) | What Rowdeo guarantees, and what it cannot. |
 | [Troubleshooting](Troubleshooting) | Messages you may meet, and what to do. |

@@ -24,7 +24,7 @@ const LOCK_TIMEOUT: Duration = Duration::from_secs(3);
 const RETRY: Duration = Duration::from_millis(50);
 
 /// Nothing is downloaded behind the user's back, and nothing they did not ask for is loaded.
-const NO_DOWNLOAD: [(&str, &str); 2] = [
+pub const NO_DOWNLOAD: [(&str, &str); 2] = [
     ("autoinstall_known_extensions", "false"),
     ("autoload_known_extensions", "false"),
 ];

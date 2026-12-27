@@ -17,6 +17,7 @@ use rowdeo_core::{
     Batch, Canceller, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, ExploreQuery,
     Session, TableQuery, Target, async_trait, filter, relations,
 };
+use rowdeo_duckdb::compare::{Comparison, Counts, Kind as Found, Row, Side};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{
@@ -27,6 +28,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    compare::{Comparing, Pair, Source, Wanted},
     export::{Export, FileFormat},
     format::{self, Format},
     import::{self, Destination, Importing},
@@ -36,6 +38,8 @@ use crate::{
 /// Changes with every incompatible change of the messages; the extension must have the same.
 const PROTOCOL_VERSION: u32 = 2;
 const MAX_ROWS: usize = 10_000;
+/// Differences in one answer.
+const MAX_DIFFERENCES: u64 = 200;
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(10);
 
 type Reply = Result<Value, RpcError>;
@@ -61,6 +65,7 @@ pub async fn serve(
         drivers,
         sessions: Mutex::default(),
         queries: Mutex::default(),
+        comparisons: Mutex::default(),
         next_session: AtomicU64::new(1),
     });
     let mut lines = BufReader::new(input).lines();
@@ -118,6 +123,12 @@ pub async fn serve(
     let ended = join_all(running.iter().map(|query| query.run.lock()));
     tokio::time::timeout(CANCEL_TIMEOUT, ended).await.ok();
     tasks.shutdown().await;
+    // Their temporary files go away with them.
+    let comparisons: Vec<_> = lock(&server.comparisons).drain().collect();
+    for (_, compared) in &comparisons {
+        compared.stop();
+    }
+    drop(comparisons);
     if let Some(id) = shutdown_id {
         replies.send(rpc::response(&id, Ok(Value::Null))).await.ok();
     }
@@ -139,6 +150,7 @@ struct Server {
     drivers: Vec<Arc<dyn Driver>>,
     sessions: Mutex<HashMap<String, OpenSession>>,
     queries: Mutex<HashMap<String, Arc<Query>>>,
+    comparisons: Mutex<HashMap<String, Arc<Compared>>>,
     next_session: AtomicU64,
 }
 
@@ -162,6 +174,14 @@ struct Query {
     /// Set once the connection is open: nothing runs on the server before.
     canceller: OnceLock<Arc<dyn Canceller>>,
     run: tokio::sync::Mutex<Run>,
+}
+
+/// Two sources being compared, then what was found.
+struct Compared {
+    queries: [Arc<Query>; 2],
+    /// Set once there is something to stop.
+    rows: OnceLock<Arc<Comparison>>,
+    found: OnceLock<(Arc<Comparing>, Counts)>,
 }
 
 struct Run {
@@ -337,6 +357,56 @@ struct ImportParams {
     destination: Destination,
 }
 
+/// An open query to compare. `columns` are those that the user saw.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SideParams {
+    query_id: String,
+    columns: Vec<Column>,
+}
+
+/// Reads two open queries to their end. `compare_id` is chosen by the client, like `query_id`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CompareParams {
+    compare_id: String,
+    left: SideParams,
+    right: SideParams,
+    pairs: Vec<Pair>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum FoundParams {
+    OnlyLeft,
+    OnlyRight,
+    Changed,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DifferencesParams {
+    compare_id: String,
+    kind: FoundParams,
+    offset: u64,
+}
+
+/// `session_id` is where the table to change is.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncParams {
+    compare_id: String,
+    session_id: String,
+    #[serde(flatten)]
+    wanted: Wanted,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CompareIdParams {
+    compare_id: String,
+}
+
 /// Reads an open query to its end, into a file.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -393,6 +463,11 @@ impl Server {
             "importTypes" => rpc::params(params).and_then(|p| self.import_types(&p)),
             "reviewImport" => rpc::params(params).and_then(|p| self.review_import(p)),
             "import" => rpc::params(params).and_then(|p| server.import(p)),
+            "compare" => rpc::params(params).and_then(|p| server.compare(p)),
+            "differences" => rpc::params(params).and_then(|p| self.differences(&p)),
+            "reviewSync" => rpc::params(params).and_then(|p| self.sync(p, false)),
+            "sync" => rpc::params(params).and_then(|p| self.sync(p, true)),
+            "closeComparison" => rpc::params(params).map(|p| self.close_comparison(&p)),
             "progress" => rpc::params(params).and_then(|p| self.progress(&p)),
             "cancel" => rpc::params(params).map(|p| self.cancel(&p)),
             _ => Err(RpcError::unknown_method(method)),
@@ -516,6 +591,107 @@ impl Server {
             Ok(imported.map_err(|_| RpcError::internal())??)
         }
         .boxed())
+    }
+
+    fn compare(
+        self: Arc<Self>,
+        params: CompareParams,
+    ) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let CompareParams {
+            compare_id,
+            left,
+            right,
+            pairs,
+        } = params;
+        let queries = [
+            self.running(&left.query_id)?,
+            self.running(&right.query_id)?,
+        ];
+        let compared = Arc::new(Compared {
+            queries,
+            rows: OnceLock::new(),
+            found: OnceLock::new(),
+        });
+        let known = lock(&self.comparisons).insert(compare_id.clone(), compared.clone());
+        debug_assert!(known.is_none(), "a comparison id was used twice");
+        let ids = [left.query_id, right.query_id];
+        let columns = [left.columns, right.columns];
+        Ok(async move {
+            let comparing = AssertUnwindSafe(compared.compare(columns, pairs));
+            let done = comparing.catch_unwind().await;
+            for id in &ids {
+                lock(&self.queries).remove(id);
+            }
+            if !matches!(done, Ok(Ok(_))) {
+                lock(&self.comparisons).remove(&compare_id);
+                // The other side may still be sending rows.
+                compared.cancel().await.ok();
+            }
+            Ok(done.map_err(|_| RpcError::internal())??)
+        }
+        .boxed())
+    }
+
+    fn compared(&self, id: &str) -> Result<Arc<Compared>, RpcError> {
+        let compared = lock(&self.comparisons).get(id).cloned();
+        compared.ok_or_else(|| RpcError::app("unknownComparison", "this comparison is closed"))
+    }
+
+    fn differences(
+        &self,
+        params: &DifferencesParams,
+    ) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let compared = self.compared(&params.compare_id)?;
+        let kind = match params.kind {
+            FoundParams::OnlyLeft => Found::Only(Side::Left),
+            FoundParams::OnlyRight => Found::Only(Side::Right),
+            FoundParams::Changed => Found::Changed,
+        };
+        let offset = params.offset;
+        Ok(async move {
+            let (rows, comparing, _) = compared.found()?;
+            let page =
+                on_disk(move || comparing.page(&rows, kind, offset, MAX_DIFFERENCES)).await?;
+            Ok(json!({ "rows": page }))
+        }
+        .boxed())
+    }
+
+    /// Makes a table like the other side, or writes the SQL that would.
+    fn sync(&self, params: SyncParams, run: bool) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let compared = self.compared(&params.compare_id)?;
+        let session = self.session(&params.session_id)?.session;
+        let wanted = params.wanted;
+        Ok(async move {
+            let (rows, comparing, counts) = compared.found()?;
+            let changes = comparing
+                .changes(&rows, &counts, session.clone(), &wanted)
+                .await?;
+            let mut reply = json!(changes);
+            if run {
+                let applied = session.apply(&wanted.path, &changes.list).await?;
+                reply["applied"] = json!(applied.count);
+                reply["error"] = json!(applied.error.map(|error| error.to_string()));
+            } else {
+                reply["sql"] = json!(match changes.list.is_empty() {
+                    true => String::new(),
+                    false => session.preview(&wanted.path, &changes.list).await?,
+                });
+            }
+            Ok(reply)
+        }
+        .boxed())
+    }
+
+    fn close_comparison(&self, params: &CompareIdParams) -> BoxFuture<'static, Reply> {
+        let compared = lock(&self.comparisons).remove(&params.compare_id);
+        async move {
+            if let Some(compared) = compared {
+                compared.cancel().await?;
+            }
+            Ok(Value::Null)
+        }
+        .boxed()
     }
 
     fn session(&self, id: &str) -> Result<OpenSession, RpcError> {
@@ -861,7 +1037,106 @@ impl Server {
     }
 }
 
+impl Compared {
+    async fn compare(&self, columns: [Vec<Column>; 2], pairs: Vec<Pair>) -> Result<Value, Error> {
+        let [left, right] = &self.queries;
+        let [left_columns, right_columns] = columns;
+        let source = |query: &Query, columns| Source {
+            driver: query.driver.clone(),
+            columns,
+        };
+        let sources = [source(left, left_columns), source(right, right_columns)];
+        let comparing = Arc::new(Comparing::new(sources, pairs)?);
+        let rows = Arc::new(on_disk(Comparison::new).await?);
+        self.rows.set(rows.clone()).ok();
+        tokio::try_join!(
+            left.compare(&comparing, &rows, Side::Left),
+            right.compare(&comparing, &rows, Side::Right),
+        )?;
+        if left.token.is_cancelled() || right.token.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let finding = comparing.clone();
+        let counts = on_disk(move || finding.find(&rows)).await?;
+        let reply = json!(counts);
+        self.found.set((comparing, counts)).ok();
+        Ok(reply)
+    }
+
+    fn found(&self) -> Result<(Arc<Comparison>, Arc<Comparing>, Counts), RpcError> {
+        match (self.rows.get(), self.found.get()) {
+            (Some(rows), Some((comparing, counts))) => {
+                Ok((rows.clone(), comparing.clone(), counts.clone()))
+            }
+            _ => Err(RpcError::app(
+                "unknownComparison",
+                "this comparison is not over",
+            )),
+        }
+    }
+
+    fn stop(&self) {
+        if let Some(rows) = self.rows.get() {
+            rows.stop();
+        }
+    }
+
+    async fn cancel(&self) -> Result<(), Error> {
+        self.stop();
+        if self.found.get().is_some() {
+            // Both queries are over.
+            return Ok(());
+        }
+        let ended = join_all(self.queries.iter().map(|query| query.cancel())).await;
+        ended.into_iter().collect()
+    }
+}
+
 impl Query {
+    /// Reads all the rows, for a comparison.
+    async fn compare(
+        &self,
+        comparing: &Arc<Comparing>,
+        rows: &Arc<Comparison>,
+        side: Side,
+    ) -> Result<(), Error> {
+        let mut run = self.run.lock().await;
+        let mut started = false;
+        loop {
+            let step = self.until_cancelled(run.step(MAX_ROWS)).await?;
+            if let Some(columns) = step.columns.filter(|columns| !columns.is_empty()) {
+                if started {
+                    return Err(Error::Unsupported(
+                        "This query has several results, and a comparison takes one. Select a single statement."
+                            .into(),
+                    ));
+                }
+                comparing.check(side, &columns)?;
+                started = true;
+            }
+            let count = step.batch.rows.len();
+            let first = self.exported.load(Ordering::Relaxed) as u64 + 1;
+            let (comparing, rows) = (comparing.clone(), rows.clone());
+            on_disk(move || {
+                let read = step.batch.rows.iter().map(|row| comparing.row(side, row));
+                rows.add(side, first, read.collect::<Result<Vec<Row>, _>>()?)
+            })
+            .await?;
+            self.exported.fetch_add(count, Ordering::Relaxed);
+            if step.done {
+                break;
+            }
+        }
+        // Its connection is not needed any more.
+        run.execution = None;
+        if started {
+            return Ok(());
+        }
+        Err(Error::Unsupported(
+            "There is nothing to compare: no rows came back.".into(),
+        ))
+    }
+
     async fn until_cancelled<T>(
         &self,
         work: impl Future<Output = Result<T, Error>>,

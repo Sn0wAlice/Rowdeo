@@ -65,14 +65,7 @@ impl Importer {
     }
 
     fn run(&mut self, sql: &str) {
-        let params = json!({ "sessionId": "1", "queryId": "r", "sql": sql });
-        self.sidecar.ok("query", params);
-        loop {
-            let batch = json!({ "queryId": "r", "maxRows": 1000 });
-            if self.sidecar.ok("fetch", batch)["done"] == true {
-                return;
-            }
-        }
+        self.sidecar.run(&json!("1"), sql);
     }
 
     /// The names of the tables that are there.

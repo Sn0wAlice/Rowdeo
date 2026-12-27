@@ -3,19 +3,16 @@ import * as vscode from "vscode";
 import type { Connections } from "./connections.ts";
 import { count } from "./export.ts";
 import { errorMessage, showError } from "./form.ts";
-import { driverIcon } from "./icons.ts";
 import type {
-  Batch,
   Column,
   Connection,
   FromImport,
   ImportSettings,
-  Node,
   Target,
   ToImport,
 } from "./messages.ts";
+import { pickTable, sampleTable, type Sample } from "./pick.ts";
 import { SidecarError, type Sidecar } from "./sidecar.ts";
-import { ICONS } from "./tree.ts";
 import { webviewHtml, webviewRoot } from "./webview.ts";
 
 const PROGRESS_MS = 500;
@@ -44,11 +41,6 @@ interface Source {
   /** The same file, read another way. */
   reopen?: (header: boolean) => Promise<Source>;
   close: () => Promise<unknown>;
-}
-
-interface Sample {
-  columns: Column[];
-  rows: (string | null)[][];
 }
 
 /** Where the rows go. */
@@ -138,52 +130,20 @@ export class Imports {
     };
   }
 
-  /** Walks down the tree of a connection, one list at a time. */
   async #pickTable(into: Destination): Promise<Source | undefined> {
     const title = "Import the rows of";
-    const picked = await vscode.window.showQuickPick(
-      this.#connections.list().map((connection) => ({
-        label: connection.name,
-        iconPath: driverIcon(this.#extensionUri, connection.driver),
-        connection,
-      })),
-      { title, placeHolder: "Choose a connection" },
-    );
+    const picked = await pickTable(this.#extensionUri, this.#sidecar, this.#connections, title);
     if (!picked) {
       return undefined;
     }
-    const { connection } = picked;
-    const sessionId = await this.#connections.session(connection.id);
-    const path: string[] = [];
-    for (;;) {
-      const nodes = this.#sidecar
-        .request<{ nodes: Node[] }>("introspect", { sessionId, path })
-        .then((answer) => answer.nodes);
-      const items = nodes.then((nodes) =>
-        nodes.map((node) => ({
-          label: node.name,
-          description: node.detail ?? "",
-          iconPath: new vscode.ThemeIcon(ICONS[node.kind]),
-          node,
-        })),
-      );
-      const placeHolder = path.length === 0 ? connection.name : path.join(" › ");
-      const next = await vscode.window.showQuickPick(items, { title, placeHolder });
-      if (!next) {
-        return undefined;
-      }
-      path.push(next.node.name);
-      if (next.node.kind !== "database" && next.node.kind !== "schema") {
-        break;
-      }
-    }
+    const { connection, path } = picked;
     const isItself = !into.create && path.join("\0") === into.path.join("\0");
     if (isItself && connection.id === into.connection.id) {
       throw new Error("Choose another table: this one would be copied into itself.");
     }
     return {
       name: path.at(-1) ?? "",
-      sessionId,
+      sessionId: await this.#connections.session(connection.id),
       product: connection.driver,
       tables: [{ path }],
       header: null,
@@ -231,7 +191,7 @@ export class Imports {
       if (!from) {
         throw new Error("There is nothing to import in this file.");
       }
-      sample = await this.#sample(source.sessionId, from.path, SAMPLE_ROWS);
+      sample = await sampleTable(this.#sidecar, source.sessionId, from.path, SAMPLE_ROWS);
       sample.columns = from.columns ?? sample.columns;
       let types: string[] = [];
       if (create) {
@@ -356,24 +316,10 @@ export class Imports {
   /** The columns of a table that can get values. */
   async #writable({ connection, path }: Destination): Promise<Column[]> {
     const sessionId = await this.#connections.session(connection.id);
-    const { columns } = await this.#sample(sessionId, path, 1);
+    const { columns } = await sampleTable(this.#sidecar, sessionId, path, 1);
     const target = await this.#sidecar.request<Target>("target", { sessionId, path });
     const left = new Set([...target.computed, target.rowid]);
     return columns.filter(({ name }) => !left.has(name));
-  }
-
-  async #sample(sessionId: string, path: string[], limit: number): Promise<Sample> {
-    const queryId = randomUUID();
-    const table = { path, filter: "", sort: null, limit, offset: 0 };
-    await this.#sidecar.request("table", { sessionId, queryId, table });
-    const sample: Sample = { columns: [], rows: [] };
-    for (let done = false; !done;) {
-      const batch = await this.#sidecar.request<Batch>("fetch", { queryId, maxRows: limit });
-      sample.columns = batch.columns ?? sample.columns;
-      sample.rows.push(...batch.rows);
-      ({ done } = batch);
-    }
-    return sample;
   }
 
   async #write(source: Source, path: string[], name: string, params: object): Promise<Written> {

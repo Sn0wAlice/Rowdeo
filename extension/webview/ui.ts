@@ -6,6 +6,7 @@ import down from "@vscode/codicons/src/icons/arrow-down.svg";
 import up from "@vscode/codicons/src/icons/arrow-up.svg";
 import chevron from "@vscode/codicons/src/icons/chevron-down.svg";
 import close from "@vscode/codicons/src/icons/close.svg";
+import compare from "@vscode/codicons/src/icons/git-compare.svg";
 import copy from "@vscode/codicons/src/icons/copy.svg";
 import undo from "@vscode/codicons/src/icons/discard.svg";
 import error from "@vscode/codicons/src/icons/error.svg";
@@ -34,6 +35,7 @@ const ICONS = {
   busy,
   chevron,
   close,
+  compare,
   copy,
   down,
   error,

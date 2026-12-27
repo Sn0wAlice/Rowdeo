@@ -19,6 +19,7 @@
 - [Copy rows](Copy-Rows)
 - [Export rows](Export-Rows)
 - [Import rows](Import-Rows)
+- [Compare tables](Compare-Tables)
 - [Shortcuts and settings](Shortcuts-and-Settings)
 
 **Databases**

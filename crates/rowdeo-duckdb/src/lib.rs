@@ -1,5 +1,6 @@
 //! DuckDB driver: its databases, and the data files it reads.
 
+pub mod compare;
 mod connection;
 pub mod data;
 mod edit;

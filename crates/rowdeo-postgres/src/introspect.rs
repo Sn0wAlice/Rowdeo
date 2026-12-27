@@ -129,14 +129,16 @@ pub async fn editing(
         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = $1 AND c.relname = $2 AND c.relkind IN ('r', 'p', 'f'))";
     let insert = client.query_one(sql, &[&schema, &relation]).await;
+    let insert = insert.map_err(error)?.get(0);
     Ok(Editing {
-        insert: insert.map_err(error)?.get(0),
+        insert,
         key,
         automatic: automatic
             .map_err(error)?
             .iter()
             .map(|row| row.get(0))
             .collect(),
+        all_or_nothing: insert,
     })
 }
 

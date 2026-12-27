@@ -1,5 +1,6 @@
 //! Process started by the VS Code extension: JSON-RPC 2.0 on stdio, logs on stderr only.
 
+mod compare;
 mod dates;
 mod drivers;
 mod excel;

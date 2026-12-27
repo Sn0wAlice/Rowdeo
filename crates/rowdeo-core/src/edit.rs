@@ -32,6 +32,8 @@ pub struct Editing {
     pub key: Vec<String>,
     /// Columns to leave out of a copied row: the server gives them a value.
     pub automatic: Vec<String>,
+    /// After an error, nothing of a list of changes stays.
+    pub all_or_nothing: bool,
 }
 
 /// What became of a list of changes, applied in order.

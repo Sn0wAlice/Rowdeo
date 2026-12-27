@@ -1,0 +1,156 @@
+@import "./base.css";
+@import "./review.css";
+
+body {
+  box-sizing: border-box;
+  padding: 32px 24px 48px;
+}
+form {
+  max-width: 760px;
+}
+h1 {
+  margin: 0 0 8px;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 26px;
+}
+form h2 {
+  margin: 0 0 8px;
+  font-size: inherit;
+  font-weight: 600;
+}
+dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 0 0 24px;
+}
+dt,
+.muted {
+  color: var(--muted);
+}
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.writes {
+  margin-left: 8px;
+  color: var(--muted);
+}
+.writes svg {
+  vertical-align: -3px;
+}
+[inert] {
+  opacity: 0.6;
+}
+.columns {
+  margin-bottom: 16px;
+}
+.hint {
+  margin: 8px 0 0;
+}
+.hint:empty,
+.sync p:empty {
+  display: none;
+}
+form .buttons {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+table {
+  border-collapse: collapse;
+}
+.columns table {
+  width: 100%;
+}
+th {
+  padding: 4px 12px 6px 0;
+  color: var(--muted);
+  font-weight: inherit;
+  text-align: left;
+  white-space: nowrap;
+}
+td {
+  padding: 4px 12px 4px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.columns td:nth-child(2) {
+  width: 50%;
+}
+
+.facts {
+  margin: 8px 0 16px;
+  color: var(--muted);
+}
+.facts b {
+  color: var(--vscode-foreground);
+}
+.sync {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-bottom: 24px;
+}
+.sync p {
+  flex: 1 1 100%;
+  margin: 0;
+}
+.direction {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: -6px;
+}
+.legend {
+  margin: 8px 0 0;
+}
+.scroller {
+  margin: 8px 0 12px;
+  overflow-x: auto;
+}
+.scroller td {
+  max-width: 320px;
+  font-family: var(--code);
+  font-size: 12px;
+  vertical-align: top;
+}
+.scroller td span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+  user-select: text;
+}
+.changed span {
+  width: fit-content;
+  max-width: 100%;
+  padding: 0 4px;
+  /* High contrast has borders, and no backgrounds. */
+  border: 1px solid transparent;
+}
+.changed .old {
+  border-color: var(--vscode-diffEditor-removedTextBorder, transparent);
+  background: var(--vscode-diffEditor-removedTextBackground);
+}
+.changed .new {
+  margin-top: 2px;
+  border-color: var(--vscode-diffEditor-insertedTextBorder, transparent);
+  background: var(--vscode-diffEditor-insertedTextBackground);
+}
+.null {
+  color: var(--muted);
+  font-style: italic;
+}
+.note {
+  padding: 12px 16px 0;
+}

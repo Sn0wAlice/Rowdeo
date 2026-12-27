@@ -191,7 +191,7 @@ impl Converter {
     }
 }
 
-fn convert(read: Kind, write: Kind, text: &str) -> String {
+pub fn convert(read: Kind, write: Kind, text: &str) -> String {
     let boolean = match text.to_ascii_lowercase().as_str() {
         "true" | "t" | "1" => Some(true),
         "false" | "f" | "0" => Some(false),

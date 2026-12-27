@@ -32,10 +32,19 @@ export class ResultsView implements vscode.WebviewViewProvider {
   #run: Run | undefined;
   /** Who waits for the rows of an export. */
   #taken: ((rows: string | null | undefined) => void) | undefined;
+  /** What gave the rows on screen. */
+  #last: { connection: Connection; sql: string } | undefined;
+  readonly #compare: (connection: Connection, sql: string) => Promise<void>;
   /** Id of the `Product` that the rows on screen come from. */
   #product = "";
 
-  constructor(extensionUri: vscode.Uri, sidecar: Sidecar, connections: Connections) {
+  constructor(
+    extensionUri: vscode.Uri,
+    sidecar: Sidecar,
+    connections: Connections,
+    compare: (connection: Connection, sql: string) => Promise<void>,
+  ) {
+    this.#compare = compare;
     this.#extensionUri = extensionUri;
     this.#sidecar = sidecar;
     this.#connections = connections;
@@ -54,6 +63,10 @@ export class ResultsView implements vscode.WebviewViewProvider {
         await vscode.commands.executeCommand("rowdeo.newQuery");
       } else if (message.type === "focus") {
         setFocus(this.#askSelection, message.focused);
+      } else if (message.type === "compare") {
+        if (this.#last) {
+          await this.#compare(this.#last.connection, this.#last.sql).catch(showError);
+        }
       } else if (message.type === "exportRows") {
         this.#taken?.(message.rows);
       } else if (message.type === "export") {
@@ -109,6 +122,7 @@ export class ResultsView implements vscode.WebviewViewProvider {
     }
     await this.#ready.promise;
     this.#product = connection.driver;
+    this.#last = { connection, sql };
     this.#post({
       type: "start",
       connection: connection.name,

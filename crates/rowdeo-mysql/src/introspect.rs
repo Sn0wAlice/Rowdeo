@@ -187,10 +187,8 @@ pub async fn engine(client: &mut Client, database: &str, table: &str) -> Result<
 
 /// Tables of StarRocks are left out. So are views, even those the server could write through.
 pub async fn editing(client: &mut Client, database: &str, table: &str) -> Result<Editing> {
-    if matches!(
-        engine(client, database, table).await?,
-        None | Some(Engine::StarRocks)
-    ) {
+    let engine = engine(client, database, table).await?;
+    if matches!(engine, None | Some(Engine::StarRocks)) {
         return Ok(Editing::default());
     }
     let key = primary_key(client, database, table).await?;
@@ -204,6 +202,7 @@ pub async fn editing(client: &mut Client, database: &str, table: &str) -> Result
         insert: true,
         key,
         automatic,
+        all_or_nothing: engine == Some(Engine::Transactional),
     })
 }
 

@@ -416,7 +416,7 @@ class Page {
 }
 
 /** Nothing would stop these queries from writing: only the user can tell. */
-async function confirmWrites(writing: { name: string; sql: string }[]): Promise<boolean> {
+export async function confirmWrites(writing: { name: string; sql: string }[]): Promise<boolean> {
   const names = [...new Set(writing.map(({ name }) => `"${name}"`))].join(", ");
   const [only] = writing;
   const queries =

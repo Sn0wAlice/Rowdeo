@@ -56,6 +56,7 @@ impl Table {
             insert: true,
             key: self.key,
             automatic: self.automatic,
+            all_or_nothing: true,
         }
     }
 }

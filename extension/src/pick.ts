@@ -1,0 +1,83 @@
+import { randomUUID } from "node:crypto";
+import * as vscode from "vscode";
+import type { Connections } from "./connections.ts";
+import { driverIcon } from "./icons.ts";
+import type { Batch, Column, Connection, Node } from "./messages.ts";
+import type { Sidecar } from "./sidecar.ts";
+import { ICONS } from "./tree.ts";
+
+export interface Sample {
+  columns: Column[];
+  rows: (string | null)[][];
+}
+
+export interface PickedTable {
+  connection: Connection;
+  path: string[];
+  kind: Node["kind"];
+}
+
+/** Walks down the tree of a connection, one list at a time. */
+export async function pickTable(
+  extensionUri: vscode.Uri,
+  sidecar: Sidecar,
+  connections: Connections,
+  title: string,
+): Promise<PickedTable | undefined> {
+  const picked = await vscode.window.showQuickPick(
+    connections.list().map((connection) => ({
+      label: connection.name,
+      iconPath: driverIcon(extensionUri, connection.driver),
+      connection,
+    })),
+    { title, placeHolder: "Choose a connection" },
+  );
+  if (!picked) {
+    return undefined;
+  }
+  const { connection } = picked;
+  const sessionId = await connections.session(connection.id);
+  const path: string[] = [];
+  for (;;) {
+    const nodes = sidecar
+      .request<{ nodes: Node[] }>("introspect", { sessionId, path })
+      .then((answer) => answer.nodes);
+    const items = nodes.then((nodes) =>
+      nodes.map((node) => ({
+        label: node.name,
+        description: node.detail ?? "",
+        iconPath: new vscode.ThemeIcon(ICONS[node.kind]),
+        node,
+      })),
+    );
+    const placeHolder = path.length === 0 ? connection.name : path.join(" › ");
+    const next = await vscode.window.showQuickPick(items, { title, placeHolder });
+    if (!next) {
+      return undefined;
+    }
+    path.push(next.node.name);
+    if (next.node.kind !== "database" && next.node.kind !== "schema") {
+      return { connection, path, kind: next.node.kind };
+    }
+  }
+}
+
+/** The first rows of a table. */
+export async function sampleTable(
+  sidecar: Sidecar,
+  sessionId: string,
+  path: string[],
+  limit: number,
+): Promise<Sample> {
+  const queryId = randomUUID();
+  const table = { path, filter: "", sort: null, limit, offset: 0 };
+  await sidecar.request("table", { sessionId, queryId, table });
+  const sample: Sample = { columns: [], rows: [] };
+  for (let done = false; !done;) {
+    const batch = await sidecar.request<Batch>("fetch", { queryId, maxRows: limit });
+    sample.columns = batch.columns ?? sample.columns;
+    sample.rows.push(...batch.rows);
+    ({ done } = batch);
+  }
+  return sample;
+}

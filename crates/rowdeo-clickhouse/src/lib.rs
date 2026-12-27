@@ -241,11 +241,12 @@ impl Session for ClickHouseSession {
     }
 
     async fn preview(&self, path: &[String], changes: &[Change]) -> Result<String> {
-        edit::preview(&*self.browse().await?, table_path(path)?, changes).await
+        let connection = self.browse().await?;
+        edit::preview(&self.connector, &connection, table_path(path)?, changes).await
     }
 
     async fn apply(&self, path: &[String], changes: &[Change]) -> Result<Applied> {
-        edit::apply(&self.connector.connect().await?, table_path(path)?, changes).await
+        edit::apply(&self.connector, table_path(path)?, changes).await
     }
 
     fn column_type(&self, shape: Shape) -> String {
