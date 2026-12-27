@@ -15,6 +15,10 @@ mod server;
 
 #[tokio::main]
 async fn main() {
+    // Leaves the terminal that VS Code may have been started from: the tools of PostgreSQL would
+    // ask for the password there, and never read the one that Rowdeo gives them.
+    #[cfg(unix)]
+    rustix::process::setsid().ok();
     let result = server::serve(tokio::io::stdin(), tokio::io::stdout(), drivers::all()).await;
     if let Err(error) = &result {
         eprintln!("rowdeo-sidecar: {error}");

@@ -18,7 +18,7 @@ use rowdeo_core::{
     Driver, Editing, Error, Execution, Exploration, ExploreQuery, Filters, Import, ImportPlan,
     ImportTable, Kind, Node, Product, Relation, Result, Search, Session, Shape, TableQuery, Target,
     async_trait,
-    backup::{Contents, Copied, Copying},
+    backup::{Contents, Copied, Copying, Place as Where},
     import::hexadecimal,
     lex::parameter_names,
     search::Holds,
@@ -315,12 +315,12 @@ impl Session for SqliteSession {
         Ok((Box::new(import), plan))
     }
 
-    async fn contents(&self) -> Result<Contents> {
+    async fn contents(&self, _: &Where) -> Result<Contents> {
         let (file, is_pocketbase) = (self.file()?, self.is_pocketbase);
         on_disk(move || backup::contents(&file, is_pocketbase)).await
     }
 
-    async fn backup(&self, to: &Path, copying: Arc<Copying>) -> Result<Copied> {
+    async fn backup(&self, _: &Where, to: &Path, copying: Arc<Copying>) -> Result<Copied> {
         let (file, to) = (self.file()?, to.to_owned());
         on_disk(move || backup::copy(&file, &to, &copying)).await
     }

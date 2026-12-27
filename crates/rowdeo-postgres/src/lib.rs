@@ -1,5 +1,6 @@
 //! PostgreSQL, and the databases that speak its protocol.
 
+mod backup;
 mod definition;
 mod edit;
 mod execution;
@@ -12,13 +13,17 @@ mod questdb;
 mod script;
 mod search;
 
-use std::{collections::HashMap, error::Error as _, sync::Arc, time::Duration};
+use std::{collections::HashMap, error::Error as _, path::Path, sync::Arc, time::Duration};
 
 use rowdeo_core::{
     ALL_ROWS, Applied, Cell, Change, ConnectConfig, Dialect, Driver, Editing, Error, Execution,
     Exploration, ExploreQuery, Filters, Import, ImportPlan, ImportTable, Kind, Node, Place,
     Product, READ_ONLY_REFUSAL, Relation, Result, Search, Session, Shape, Syntax, TableQuery,
-    Target, Tls, async_trait, explore::Scope, import::hexadecimal, lex::parameter_names,
+    Target, Tls, async_trait,
+    backup::{Contents, Copied, Copying, Place as Where},
+    explore::Scope,
+    import::hexadecimal,
+    lex::parameter_names,
     split_statements, tls_config,
 };
 use tokio::{sync::Mutex, task::JoinHandle, time::timeout};
@@ -152,6 +157,10 @@ impl PostgresSession {
         let connection = Arc::new(self.connector.connect(Some(database)).await?);
         browsing.insert(database.to_owned(), connection.clone());
         Ok(connection)
+    }
+
+    fn database<'a>(&'a self, place: &'a Where) -> &'a str {
+        place.database.as_deref().unwrap_or(&self.location[0])
     }
 
     /// For the changes of the table tab.
@@ -334,6 +343,47 @@ impl Session for PostgresSession {
         };
         let opened = listen::PostgresListening::open(&self.connector, database, channels).await?;
         Ok(Box::new(opened))
+    }
+
+    async fn contents(&self, place: &Where) -> Result<Contents> {
+        let connection = self.browse(self.database(place)).await?;
+        backup::contents(&self.connector, &connection.client, place.tools.as_deref()).await
+    }
+
+    async fn backup(&self, place: &Where, to: &Path, copying: Arc<Copying>) -> Result<Copied> {
+        let database = self.database(place);
+        let connection = self.browse(database).await?;
+        let tools = place.tools.as_deref();
+        backup::dump(
+            &self.connector,
+            &connection.client,
+            database,
+            tools,
+            to,
+            &copying,
+        )
+        .await
+    }
+
+    async fn archive(&self, place: &Where, file: &Path) -> Result<Contents> {
+        let connection = self.browse(&self.location[0]).await?;
+        let tools = place.tools.as_deref();
+        backup::archive(&self.connector, &connection.client, tools, file).await
+    }
+
+    async fn restore(&self, place: &Where, file: &Path, copying: Arc<Copying>) -> Result<Copied> {
+        let connection = self.connector.connect(None).await?;
+        let (tools, name) = (place.tools.as_deref(), place.database.as_deref());
+        let name = name.unwrap_or_default();
+        backup::restore(
+            &self.connector,
+            &connection.client,
+            tools,
+            file,
+            name,
+            &copying,
+        )
+        .await
     }
 
     fn column_type(&self, shape: Shape) -> String {

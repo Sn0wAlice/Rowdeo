@@ -1037,7 +1037,9 @@ fn lays_out_whole_scripts() {
 }
 
 async fn back_up(session: &dyn Session, to: &str) -> rowdeo_core::Result<Copied> {
-    session.backup(Path::new(to), Arc::default()).await
+    session
+        .backup(&Default::default(), Path::new(to), Arc::default())
+        .await
 }
 
 fn dump(file: &str) -> Vec<String> {
@@ -1082,7 +1084,7 @@ async fn backs_up_and_restores() {
     other.execute_batch(sql).unwrap();
 
     let session = folder.connect(true).await;
-    let contents = session.contents().await.unwrap();
+    let contents = session.contents(&Default::default()).await.unwrap();
     assert!(contents.holds[0].ends_with("tables, with their rows"));
     assert!(contents.holds.iter().any(|part| part.contains("trigger")));
     assert!(contents.bytes > 0);
@@ -1175,7 +1177,9 @@ async fn a_backup_that_stops_leaves_nothing() {
     let copying = Arc::new(Copying::default());
     copying.cancel().await.unwrap();
     let to = folder.path("copy.db");
-    let stopped = session.backup(Path::new(&to), copying).await;
+    let stopped = session
+        .backup(&Default::default(), Path::new(&to), copying)
+        .await;
     assert!(matches!(stopped, Err(Error::Cancelled)), "{stopped:?}");
     assert_eq!(folder.files(), ["test.db"]);
 }

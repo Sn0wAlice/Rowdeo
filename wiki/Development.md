@@ -22,6 +22,8 @@ Open the repository in VS Code and press F5. The debug window already has connec
 
 The other databases start one at a time, by their name in the `compose.yml` of `testdata/postgres` or `testdata/mysql`: some need several GB of memory. For example, `docker compose -f testdata/postgres/compose.yml up -d --wait timescaledb`.
 
+The backups of PostgreSQL need no tool on your computer: set `rowdeo.postgres.toolsFolder` to the full path of `testdata/postgres/tools`, whose scripts run those of the test image. `testdata/postgres/linux.sh 16 17 18` tests them on Linux with these versions, with TLS and settings that must be ignored.
+
 ## Check
 
 ```bash

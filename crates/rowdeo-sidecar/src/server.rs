@@ -19,7 +19,7 @@ use futures_util::{
 use rowdeo_core::{
     Batch, Canceller, Cell, Change, Column, ConnectConfig, Driver, Error, Execution, ExploreQuery,
     Session, TableQuery, Target, Transaction, Values, async_trait,
-    backup::Copying,
+    backup::{Copying, Place},
     filter, keep, layout,
     lex::{self, Control, Token},
     relations,
@@ -560,8 +560,20 @@ struct QueryIdParams {
 struct BackupParams {
     query_id: String,
     session_id: String,
-    /// Must not exist.
+    /// The new file, which must not exist, or the backup to restore.
     file: PathBuf,
+    #[serde(flatten)]
+    place: Place,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ContentsParams {
+    session_id: String,
+    /// A backup to restore on this server.
+    file: Option<PathBuf>,
+    #[serde(flatten)]
+    place: Place,
 }
 
 impl Server {
@@ -605,8 +617,9 @@ impl Server {
             "differences" => rpc::params(params).and_then(|p| self.differences(&p)),
             "reviewSync" => rpc::params(params).and_then(|p| self.sync(p, false)),
             "sync" => rpc::params(params).and_then(|p| self.sync(p, true)),
-            "contents" => rpc::params(params).and_then(|p| self.contents(&p)),
-            "backup" => rpc::params(params).and_then(|p| server.backup(p)),
+            "contents" => rpc::params(params).and_then(|p| self.contents(p)),
+            "backup" => rpc::params(params).and_then(|p| server.backup(p, false)),
+            "restore" => rpc::params(params).and_then(|p| server.backup(p, true)),
             "closeComparison" => rpc::params(params).map(|p| self.close_comparison(&p)),
             "progress" => rpc::params(params).and_then(|p| self.progress(&p)),
             "transaction" => rpc::params(params).and_then(|p| self.transaction(&p)),
@@ -1339,18 +1352,27 @@ impl Server {
     fn progress(&self, params: &QueryIdParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
         let query = self.running(&params.query_id)?;
         let rows = query.exported.load(Ordering::Relaxed);
-        let percent = query.copying.percent();
-        Ok(async move { Ok(json!({ "rows": rows, "percent": percent })) }.boxed())
+        let (percent, bytes) = (query.copying.percent(), query.copying.bytes());
+        Ok(async move { Ok(json!({ "rows": rows, "percent": percent, "bytes": bytes })) }.boxed())
     }
 
-    fn contents(&self, params: &SessionParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+    fn contents(&self, params: ContentsParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
         let session = self.session(&params.session_id)?.session;
-        Ok(async move { Ok(json!(session.contents().await?)) }.boxed())
+        Ok(async move {
+            let contents = match params.file {
+                Some(file) => session.archive(&params.place, &file).await?,
+                None => session.contents(&params.place).await?,
+            };
+            Ok(json!(contents))
+        }
+        .boxed())
     }
 
+    /// The other way when it restores on a server.
     fn backup(
         self: Arc<Self>,
         params: BackupParams,
+        restores: bool,
     ) -> Result<BoxFuture<'static, Reply>, RpcError> {
         let OpenSession {
             driver, session, ..
@@ -1361,7 +1383,11 @@ impl Server {
         Ok(async move {
             // Held to the end: who cancels waits until the unfinished file is removed.
             let run = query.run.lock().await;
-            let copied = session.backup(&params.file, query.copying.clone()).await;
+            let (place, file, copying) = (&params.place, &params.file, query.copying.clone());
+            let copied = match restores {
+                true => session.restore(place, file, copying).await,
+                false => session.backup(place, file, copying).await,
+            };
             drop(run);
             lock(&self.queries).remove(&params.query_id);
             Ok(json!(copied?))
@@ -2589,7 +2615,7 @@ mod tests {
         // The first rows are written, and the server works on the next ones.
         loop {
             let progress = client.ok("progress", json!({ "queryId": "q" })).await;
-            if progress == json!({ "rows": 7, "percent": 0 }) {
+            if progress == json!({ "rows": 7, "percent": 0, "bytes": 0 }) {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(5)).await;

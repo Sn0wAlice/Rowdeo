@@ -513,12 +513,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     command("newQuery", (element?: Element) =>
       newQuery(element?.type === "connection" ? element.connection : undefined),
     ),
-    onConnection("backUp", (connection) => {
-      backUp(services, connection);
+    command("backUp", (element?: Element) => {
+      if (element?.type === "connection" || element?.type === "node") {
+        backUp(services, element.connection, element.type === "node" ? element.path[0] : undefined);
+      }
       return undefined;
     }),
     command("restore", (element?: Element) =>
-      restore(services, element?.type === "connection" ? element.connection.driver : undefined),
+      restore(services, element?.type === "connection" ? element.connection : undefined),
     ),
     onConnection("testConnection", testConnection),
     onConnection("deleteConnection", deleteConnection),

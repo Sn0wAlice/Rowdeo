@@ -7,17 +7,23 @@ const vscode = acquireVsCodeApi();
 document.body.innerHTML = `
 <main>
   <h1></h1>
-  <p class="file muted"></p>
+  <p class="place muted"></p>
   <div class="review" hidden>
     <p class="plan"></p>
     <section>
       <h2>What it holds</h2>
       <ul class="holds"></ul>
     </section>
+    <details hidden>
+      <summary></summary>
+      <div class="entries" tabindex="0"></div>
+    </details>
     <section>
       <h2 class="without"></h2>
       <ul class="leaves"></ul>
     </section>
+    <p class="tool muted" hidden></p>
+    <div class="warning" hidden></div>
   </div>
   <div class="buttons">
     <button type="button" class="run" hidden></button>
@@ -31,6 +37,10 @@ document.body.innerHTML = `
 const status = find("[role=status]");
 const run = find<HTMLButtonElement>(".run");
 const PLANS = {
+  serverBackup:
+    "Rowdeo has pg_dump write the whole database, as it is at one moment, into a new file. The database itself is only read. If this fails or you cancel it, no file is left.",
+  serverRestore:
+    "Rowdeo creates a new database, and has pg_restore fill it. If this fails or you cancel it, Rowdeo removes the new database.",
   backup:
     "Rowdeo copies the whole database into a new file, which opens like the first one. The database itself is only read. If the copy fails or you cancel it, no file is left.",
   restore:
@@ -38,7 +48,8 @@ const PLANS = {
 };
 
 let mode: "backup" | "restore" | undefined;
-let path = "";
+let onServer = false;
+let place = "";
 let reviewed = false;
 let state: "reading" | "ready" | "asking" | "copying" | "done" = "reading";
 let added = false;
@@ -49,6 +60,16 @@ function size(bytes: number): string {
   const at = Math.min(Math.floor(Math.log10(Math.max(bytes, 1)) / 3), units.length - 1);
   const value = (bytes / 1000 ** at).toLocaleString("en-US", { maximumFractionDigits: 1 });
   return `${value} ${units[at] ?? ""}`;
+}
+
+function progress(percent: number, bytes: number): string {
+  if (percent >= 100) {
+    return "Checking the new file…";
+  }
+  if (!onServer) {
+    return `Copying… ${String(percent)}%`;
+  }
+  return mode === "restore" ? "Restoring…" : `Copying… ${size(bytes)} written`;
 }
 
 function list(selector: string, texts: string[]): void {
@@ -65,8 +86,9 @@ function show(): void {
   run.disabled = state === "asking";
   run.textContent = !reviewed ? "Try Again" : mode === "backup" ? "Back Up…" : "Restore…";
   find(".stop").hidden = state !== "copying";
-  find(".reveal").hidden = state !== "done";
-  find(".add").hidden = state !== "done" || mode !== "restore" || added;
+  const intoServer = onServer && mode === "restore";
+  find(".reveal").hidden = state !== "done" || intoServer;
+  find(".add").hidden = state !== "done" || mode !== "restore" || intoServer || added;
 }
 
 function read(): void {
@@ -98,20 +120,32 @@ find(".stop").addEventListener("click", () => {
 window.addEventListener("message", ({ data }: MessageEvent<ToBackup>) => {
   switch (data.type) {
     case "job":
-      ({ mode, file: path } = data);
+      ({ mode, onServer, place } = data);
       find("h1").textContent = mode === "backup" ? `Back Up ${data.name}` : "Restore a Backup";
-      find(".file").textContent = path;
-      find(".plan").textContent = PLANS[mode];
+      find(".place").textContent = place;
+      find(".plan").textContent =
+        PLANS[onServer ? (mode === "backup" ? "serverBackup" : "serverRestore") : mode];
       find(".without").textContent =
-        mode === "backup" ? "What it leaves out" : "What no backup of this type holds";
+        mode === "backup"
+          ? "What it leaves out"
+          : onServer
+            ? "What will not be restored"
+            : "What no backup of this type holds";
       return;
     case "review": {
       state = "ready";
       reviewed = true;
-      const { holds, leavesOut, bytes } = data.contents;
-      find(".file").textContent = `${path} · ${size(bytes)}`;
+      const { holds, leavesOut, bytes, tool, entries, warning } = data.contents;
+      find(".place").textContent = `${place} · ${size(bytes)}`;
       list(".holds", holds.length > 0 ? holds : ["Nothing: it is empty"]);
       list(".leaves", leavesOut);
+      find("details").hidden = entries.length === 0;
+      find("summary").textContent =
+        `Everything in the file (${entries.length.toLocaleString("en-US")})`;
+      find(".entries").textContent = entries.join("\n");
+      find(".tool").hidden = tool === null;
+      find(".tool").textContent = `With ${tool ?? ""}`;
+      showMessage(find(".warning"), "warning", warning ?? "");
       find(".review").hidden = false;
       showMessage(status, "ok", "");
       break;
@@ -121,20 +155,22 @@ window.addEventListener("message", ({ data }: MessageEvent<ToBackup>) => {
       break;
     case "progress":
       state = "copying";
-      showMessage(
-        status,
-        "busy",
-        data.percent < 100 ? `Copying… ${String(data.percent)}%` : "Checking the new file…",
-      );
+      showMessage(status, "busy", progress(data.percent, data.bytes));
       break;
     case "done": {
       state = "done";
-      const { file, copied } = data;
+      const { to, copied } = data;
       const what = mode === "backup" ? "Backed up" : "Restored";
       const holds = copied.holds.join("; ") || "nothing: it is empty";
-      const done = `${what} to ${file} (${size(copied.bytes)})`;
+      const done = `${what} to ${to} (${size(copied.bytes)})`;
+      const where = onServer && mode === "restore" ? "database" : "file";
       if (copied.damage === null) {
-        showMessage(status, "ok", `${done}\nRead in the new file: ${holds}.`);
+        const notes = copied.notes === null ? "" : `\nThe tool also said:\n${copied.notes}`;
+        showMessage(
+          status,
+          notes === "" ? "ok" : "warning",
+          `${done}\nRead in the new ${where}: ${holds}.${notes}`,
+        );
       } else {
         showMessage(
           status,
@@ -154,7 +190,13 @@ window.addEventListener("message", ({ data }: MessageEvent<ToBackup>) => {
       break;
     case "cancelled":
       state = "ready";
-      showMessage(status, "warning", "Cancelled: no file was written.");
+      showMessage(
+        status,
+        "warning",
+        onServer && mode === "restore"
+          ? "Cancelled: the new database was removed."
+          : "Cancelled: no file was written.",
+      );
       break;
     case "refused":
       state = state === "done" ? "done" : "ready";

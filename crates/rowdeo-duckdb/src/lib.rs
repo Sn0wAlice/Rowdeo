@@ -22,7 +22,7 @@ use rowdeo_core::{
     Driver, Editing, Error, Execution, Exploration, ExploreQuery, Filters, Import, ImportPlan,
     ImportTable, Kind, Node, Place, Product, Relation, Result, Search, Session, Shape, Syntax,
     TableQuery, Target, async_trait,
-    backup::{Contents, Copied, Copying},
+    backup::{Contents, Copied, Copying, Place as Where},
     lex::parameter_names,
     search::Holds,
     split_statements,
@@ -345,12 +345,12 @@ impl Session for DuckDbSession {
         Ok((Box::new(import), plan))
     }
 
-    async fn contents(&self) -> Result<Contents> {
+    async fn contents(&self, _: &Where) -> Result<Contents> {
         let source = self.database()?;
         on_disk(move || backup::contents(&source)).await
     }
 
-    async fn backup(&self, to: &Path, copying: Arc<Copying>) -> Result<Copied> {
+    async fn backup(&self, _: &Where, to: &Path, copying: Arc<Copying>) -> Result<Copied> {
         let (source, to) = (self.database()?, to.to_owned());
         on_disk(move || backup::copy(&source, &to, &copying)).await
     }

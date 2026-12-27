@@ -766,7 +766,9 @@ fn lays_out_whole_scripts() {
 }
 
 async fn back_up(session: &dyn Session, to: &str) -> rowdeo_core::Result<Copied> {
-    session.backup(Path::new(to), Arc::default()).await
+    session
+        .backup(&Default::default(), Path::new(to), Arc::default())
+        .await
 }
 
 #[tokio::test]
@@ -806,7 +808,10 @@ async fn backs_up_and_restores() {
         names,
         ["other name.duckdb", "test.duckdb", "test.duckdb.wal"]
     );
-    assert_eq!(copied.holds, session.contents().await.unwrap().holds);
+    assert_eq!(
+        copied.holds,
+        session.contents(&Default::default()).await.unwrap().holds
+    );
     for part in ["1 macro", "2 sequences", "2 types"] {
         assert!(
             copied.holds.contains(&part.to_owned()),
@@ -856,7 +861,9 @@ async fn backs_up_alone() {
     drop(open);
     let copying = Arc::new(Copying::default());
     copying.cancel().await.unwrap();
-    let stopped = session.backup(Path::new(&to), copying).await;
+    let stopped = session
+        .backup(&Default::default(), Path::new(&to), copying)
+        .await;
     assert!(matches!(stopped, Err(Error::Cancelled)), "{stopped:?}");
     assert_eq!(folder.files(), ["test.duckdb"]);
     back_up(&*session, &to).await.unwrap();

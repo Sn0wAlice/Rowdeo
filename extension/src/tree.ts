@@ -110,7 +110,9 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
       item.contextValue = [
         `connection:${connected ? "on" : "off"}`,
         ...(search ? ["search"] : []),
-        ...(backup ? ["backup"] : []),
+        ...(backup && connection.file ? ["backup"] : []),
+        // Into a new file, or a new database of the server.
+        ...(backup && (connection.file || !connection.readOnly) ? ["restore"] : []),
         ...(connected && !connection.readOnly && newTable === "connection" ? ["newTable"] : []),
       ].join(":");
       const { label, reason } = this.#connections.mode(connection);
@@ -123,7 +125,7 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
     }
     const { node } = element;
     const item = new vscode.TreeItem(node.name, node.kind === "column" ? None : Collapsed);
-    const { explore, search, import: canImport, listen, newTable } = element.can;
+    const { explore, search, import: canImport, listen, backup, newTable } = element.can;
     const writable = !element.connection.readOnly;
     // The menu shows what each word allows.
     item.contextValue = [
@@ -131,6 +133,7 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
       ...(explore && node.kind in GROUPS ? ["explore"] : []),
       ...(search && (node.kind === "database" || node.kind === "schema") ? ["search"] : []),
       ...(listen && node.kind === "database" ? ["listen"] : []),
+      ...(backup && !element.connection.file && node.kind === "database" ? ["backup"] : []),
       ...(canImport && writable && node.kind === "table" ? ["import"] : []),
       ...(newTable === node.kind && writable ? ["newTable"] : []),
     ].join(":");

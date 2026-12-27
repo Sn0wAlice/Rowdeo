@@ -578,7 +578,7 @@
         },
         {
           "command": "rowdeo.restore",
-          "when": "view == rowdeo.connections && viewItem =~ /:backup\\b/",
+          "when": "view == rowdeo.connections && viewItem =~ /:restore\\b/",
           "group": "2_export@6"
         },
         {
@@ -942,6 +942,12 @@
           "default": true,
           "scope": "application",
           "markdownDescription": "Keep the queries you run in the **History** view, on this computer only. Turning it off keeps no new run; those already kept stay until you run **Rowdeo: Clear History**."
+        },
+        "rowdeo.postgres.toolsFolder": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Full path of the folder that holds `pg_dump` and `pg_restore`, to back up and restore PostgreSQL. Leave it empty to look in the usual places. A project cannot change it."
         }
       }
     }

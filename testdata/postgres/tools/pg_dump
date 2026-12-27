@@ -1,0 +1,26 @@
+#!/bin/sh
+# The real tool, from the image of the test server: nothing to install. `pg_restore` links here.
+PATH=/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin
+export PATH
+# Rowdeo clears the environment, but Docker needs the home of the user.
+home=${HOME:-/nowhere}
+HOME=$(eval echo "~$(id -un)")
+export HOME
+server=rowdeo-postgres-postgres-1
+name=$(basename "$0")
+[ "$1" = --version ] && exec docker run --rm --entrypoint "$name" postgres:17-alpine --version
+
+for last; do :; done
+first=yes
+for argument; do
+  [ $first ] && set -- && first=
+  # The same server, as seen from its own network.
+  set -- "$@" "$(printf %s "$argument" | sed "s/port='55432'/port='5432'/")"
+done
+set -- --entrypoint "$name" postgres:17-alpine "$@"
+[ -d "$home" ] && set -- -v "$home:$home" "$@"
+[ -f "$last" ] && set -- -v "$last:$last:ro" "$@"
+# Not by its loopback: the server trusts it, and would not ask for the password.
+address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $server)
+exec docker run --rm -i --network "container:$server" --user "$(id -u)" \
+  -e LC_ALL=C -e "HOME=$home" -e "PGHOSTADDR=$address" "$@"
