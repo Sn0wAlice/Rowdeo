@@ -47,6 +47,8 @@ import { TableTabs } from "./table.ts";
 import { welcomeView } from "./welcome.ts";
 import { Transactions } from "./transactions.ts";
 import { ConnectionTree, ICONS, type Element } from "./tree.ts";
+import { askFilter, askLayout, goToObject } from "./navigate.ts";
+import { Shapes } from "./shaping.ts";
 
 /** True in `npm run build:dev` only; the code it guards is left out of the published bundle. */
 declare const DEV: boolean;
@@ -77,7 +79,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   if (DEV) {
     await saveTestConnections(connections, vscode.Uri.joinPath(extensionUri, "..", "testdata"));
   }
-  const tree = new ConnectionTree(extensionUri, started, connections);
+  const shapes = new Shapes(context.globalState);
+  const tree = new ConnectionTree(extensionUri, started, connections, shapes);
   const tables = new TableTabs(
     extensionUri,
     started,
@@ -761,6 +764,27 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     onTable("renameTable", "rename"),
     onTable("emptyTable", "empty"),
     onTable("dropTable", "drop"),
+    // VS Code gives the selected element to a button at the top: this one looks everywhere.
+    command("goToObject", () => goToObject(services)),
+    command("goToObjectIn", (element?: Element) =>
+      element?.type === "node" || element?.type === "connection"
+        ? goToObject(services, element)
+        : undefined,
+    ),
+    onConnection("treeLayout", async (connection) => {
+      if (await askLayout(shapes, connection)) {
+        tree.refresh();
+      }
+    }),
+    onConnection("filterTree", async (connection) => {
+      if (await askFilter(shapes, connection)) {
+        tree.refresh();
+      }
+    }),
+    onConnection("clearTreeFilter", async (connection) => {
+      await shapes.set(connection.id, { filter: "" });
+      tree.refresh();
+    }),
     command("refresh", (element?: Element) => {
       tree.refresh(element);
       return undefined;

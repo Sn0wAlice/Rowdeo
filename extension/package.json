@@ -238,6 +238,34 @@
         "icon": "$(search)"
       },
       {
+        "command": "rowdeo.goToObject",
+        "title": "Go to Table or Routine…",
+        "category": "Rowdeo",
+        "icon": "$(go-to-search)"
+      },
+      {
+        "command": "rowdeo.goToObjectIn",
+        "title": "Go to Table or Routine…",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.treeLayout",
+        "title": "Choose Layout…",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.filterTree",
+        "title": "Filter Tables…",
+        "category": "Rowdeo",
+        "icon": "$(filter)"
+      },
+      {
+        "command": "rowdeo.clearTreeFilter",
+        "title": "Clear Filter",
+        "category": "Rowdeo",
+        "icon": "$(clear-all)"
+      },
+      {
         "command": "rowdeo.stopSearch",
         "title": "Stop Search",
         "category": "Rowdeo",
@@ -574,14 +602,19 @@
           "group": "navigation@1"
         },
         {
-          "command": "rowdeo.searchDatabase",
+          "command": "rowdeo.goToObject",
           "when": "view == rowdeo.connections",
           "group": "navigation@2"
         },
         {
-          "command": "rowdeo.refresh",
+          "command": "rowdeo.searchDatabase",
           "when": "view == rowdeo.connections",
           "group": "navigation@3"
+        },
+        {
+          "command": "rowdeo.refresh",
+          "when": "view == rowdeo.connections",
+          "group": "navigation@4"
         },
         {
           "command": "rowdeo.stopSearch",
@@ -784,6 +817,31 @@
           "command": "rowdeo.refresh",
           "when": "view == rowdeo.connections && viewItem =~ /^(connection:on|database|schema|table|view|materializedView)\\b/",
           "group": "4_refresh@1"
+        },
+        {
+          "command": "rowdeo.goToObjectIn",
+          "when": "view == rowdeo.connections && viewItem =~ /^(connection:|database\\b|schema\\b)/",
+          "group": "4_refresh@2"
+        },
+        {
+          "command": "rowdeo.filterTree",
+          "when": "view == rowdeo.connections && viewItem =~ /^connection:/",
+          "group": "4_refresh@3"
+        },
+        {
+          "command": "rowdeo.filterTree",
+          "when": "view == rowdeo.connections && viewItem =~ /^connection:.*:filtered\\b/",
+          "group": "inline@2"
+        },
+        {
+          "command": "rowdeo.clearTreeFilter",
+          "when": "view == rowdeo.connections && viewItem =~ /^connection:.*:filtered\\b/",
+          "group": "4_refresh@4"
+        },
+        {
+          "command": "rowdeo.treeLayout",
+          "when": "view == rowdeo.connections && viewItem =~ /^connection:/",
+          "group": "4_refresh@5"
         },
         {
           "command": "rowdeo.cancelQuery",
@@ -1005,6 +1063,26 @@
         {
           "command": "rowdeo.searchDatabase",
           "when": "!rowdeo.empty"
+        },
+        {
+          "command": "rowdeo.goToObject",
+          "when": "!rowdeo.empty"
+        },
+        {
+          "command": "rowdeo.goToObjectIn",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.treeLayout",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.filterTree",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.clearTreeFilter",
+          "when": "false"
         },
         {
           "command": "rowdeo.stopSearch",

@@ -38,6 +38,8 @@ The server may write the statements that it gets in its own logs. What Rowdeo se
 | MariaDB | The hash of `mysql_native_password`, made by Rowdeo | The hash |
 | MySQL, SQL Server, ClickHouse, MongoDB | The password | Neither: they hide it |
 
+Before version 10, PostgreSQL does not know these verifiers: Rowdeo refuses to set a password there, rather than send it as it is.
+
 With a verifier or a hash, the server cannot check that the password is strong. MariaDB refuses it when `strict_password_validation` is on with a plugin that checks passwords.
 
 Where the server gets the password itself, use [TLS](Connections): the review warns when the connection is not encrypted.

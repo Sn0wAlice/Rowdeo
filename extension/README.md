@@ -71,6 +71,8 @@ Right-click a table in the tree to [change its columns, keys and indexes](https:
 
 [See what the server does](https://github.com/Sn0wAlice/Rowdeo/wiki/Activity): sessions, locks, figures and replication, and stop what holds up the others.
 
+[Find your way in a big database](https://github.com/Sn0wAlice/Rowdeo/wiki/Browse-Tables#go-to-a-table): go to a table by its name, filter the tree, and group its tables by type or by prefix.
+
 [See who can do what](https://github.com/Sn0wAlice/Rowdeo/wiki/Users-and-Roles): users, roles and rights, and change them after you read the SQL.
 
 ## Query, then draw the result
