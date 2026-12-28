@@ -7,8 +7,6 @@ Rowdeo needs VS Code 1.116 or later. Search for **Rowdeo** in the Extensions vie
 - [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=Sn0walice.rowdeo), for VS Code.
 - [Open VSX](https://open-vsx.org/extension/Sn0walice/rowdeo), for editors that use it, such as VSCodium.
 
-Rowdeo is in beta, so it only has pre-release versions for now.
-
 There is a package for Windows and Linux, on x64 and arm64, and for Macs with Apple silicon. Linux needs glibc 2.35 or newer, such as Ubuntu 22.04. Alpine is not supported yet.
 
 ### Build it yourself
@@ -40,8 +38,8 @@ Open the connection in the tree, then a database, and click a table. Its rows op
 
 ## Run a query
 
-1. Open a `.sql` file, or choose **New Query** on the connection.
+1. Open a `.sql` file, or choose **New Query** on a connection, a database or a table.
 2. Press `Cmd+Alt+Enter` on macOS, `Ctrl+Alt+Enter` elsewhere.
-3. The first time, Rowdeo asks which connection the file runs on. The status bar shows it, and a click there changes it.
+3. The first time, Rowdeo asks which connection the file runs on, and in which database when the server has none by default. The status bar shows both, and a click there [changes them](Run-Queries#which-connection-and-database).
 
 The rows appear in the **Rowdeo Results** panel. [Run queries](Run-Queries) has the rest.

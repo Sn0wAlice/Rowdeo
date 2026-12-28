@@ -36,7 +36,7 @@ The server may write the statements that it gets in its own logs. What Rowdeo se
 | --- | --- | --- |
 | PostgreSQL | A SCRAM verifier made by Rowdeo | The verifier |
 | MariaDB | The hash of `mysql_native_password`, made by Rowdeo | The hash |
-| MySQL, SQL Server, ClickHouse, MongoDB | The password | Neither: they hide it |
+| MySQL, SQL Server, ClickHouse, MongoDB, Percona | The password | Neither: they hide it |
 
 Before version 10, PostgreSQL does not know these verifiers: Rowdeo refuses to set a password there, rather than send it as it is.
 
@@ -54,7 +54,7 @@ After you change the password of the account that a connection uses, edit that c
 | MySQL, MariaDB | Users and roles | A table, a database, the server | `SELECT` on the tables of `mysql` |
 | SQL Server | Logins, and the users and roles of this database | A table, a schema, this database, the server | Nothing, but it only sees some |
 | ClickHouse | Users and roles | A table, a database, the server | `SELECT` on `system.users`, `system.roles`, `system.role_grants` and `system.grants` |
-| MongoDB | Users and roles | Nothing: rights only come from roles | The role `userAdminAnyDatabase` |
+| MongoDB, Percona | Users and roles | Nothing: rights only come from roles | The role `userAdminAnyDatabase` |
 
 - **PostgreSQL**: a user is a role that can log in. Except for databases, the rights are those of the database of the connection. What a role owns is not listed.
 - **MySQL and MariaDB**: a user is a name and the host it connects from, so `ada @ %` and `ada @ localhost` are two users.

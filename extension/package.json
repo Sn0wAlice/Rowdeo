@@ -1,8 +1,8 @@
 {
   "name": "rowdeo",
   "displayName": "Rowdeo",
-  "description": "Rope in your data. Browse and query PostgreSQL, MySQL, MariaDB, ClickHouse, SQLite and more without leaving VS Code. Read-only by default.",
-  "version": "0.1.0",
+  "description": "Rope in your data. Browse, query, edit and chart PostgreSQL, MySQL, SQL Server, MongoDB, ClickHouse, SQLite, DuckDB and more without leaving VS Code. Read-only by default.",
+  "version": "1.0.0",
   "publisher": "Sn0walice",
   "license": "MIT",
   "repository": {
@@ -15,7 +15,6 @@
     "color": "#C8102E",
     "theme": "dark"
   },
-  "preview": true,
   "categories": [
     "Other"
   ],
@@ -238,6 +237,11 @@
         "icon": "$(search)"
       },
       {
+        "command": "rowdeo.searchDatabaseIn",
+        "title": "Search Database…",
+        "category": "Rowdeo"
+      },
+      {
         "command": "rowdeo.goToObject",
         "title": "Go to Table or Routine…",
         "category": "Rowdeo",
@@ -389,6 +393,11 @@
         "title": "Refresh",
         "category": "Rowdeo",
         "icon": "$(refresh)"
+      },
+      {
+        "command": "rowdeo.refreshIn",
+        "title": "Refresh",
+        "category": "Rowdeo"
       },
       {
         "command": "rowdeo.copy",
@@ -664,7 +673,7 @@
           "group": "1_query@2"
         },
         {
-          "command": "rowdeo.searchDatabase",
+          "command": "rowdeo.searchDatabaseIn",
           "when": "view == rowdeo.connections && viewItem =~ /:search\\b/",
           "group": "1_query@2"
         },
@@ -814,7 +823,7 @@
           "group": "3_change@3"
         },
         {
-          "command": "rowdeo.refresh",
+          "command": "rowdeo.refreshIn",
           "when": "view == rowdeo.connections && viewItem =~ /^(connection:on|database|schema|table|view|materializedView)\\b/",
           "group": "4_refresh@1"
         },
@@ -1070,6 +1079,14 @@
         },
         {
           "command": "rowdeo.goToObjectIn",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.searchDatabaseIn",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.refreshIn",
           "when": "false"
         },
         {

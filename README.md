@@ -42,8 +42,7 @@
   <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/DuckDB"><img src="extension/media/drivers/arrow.svg" height="28" alt="Arrow" title="Arrow"></a>
 </p>
 
-> [!NOTE]
-> **Rowdeo is in beta.** Install it from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=Sn0walice.rowdeo), or from [Open VSX](https://open-vsx.org/extension/Sn0walice/rowdeo) in editors such as VSCodium. It runs on Windows, Linux and Macs with Apple silicon. On an Intel Mac, [build it from source](https://github.com/Sn0wAlice/Rowdeo/wiki/Getting-Started#build-it-yourself).
+**Install it** from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=Sn0walice.rowdeo), or from [Open VSX](https://open-vsx.org/extension/Sn0walice/rowdeo) in editors such as VSCodium. Rowdeo runs on Windows, Linux and Macs with Apple silicon. On an Intel Mac, [build it from source](https://github.com/Sn0wAlice/Rowdeo/wiki/Getting-Started#build-it-yourself).
 
 ## How it works
 
@@ -115,7 +114,15 @@ SELECT created_at FROM orders
 
 ![The orders table as a dashboard, with a chart for each column](wiki/images/explore.webp)
 
-**Queries and charts.** Run a `.sql` file or a selection, with your own tables suggested as you type. Then draw the result, cross it in a [pivot table](https://github.com/Sn0wAlice/Rowdeo/wiki/Pivot-Tables), or [export it](https://github.com/Sn0wAlice/Rowdeo/wiki/Export-Rows) to Excel, Parquet, CSV or JSON.
+**Queries and charts.** Run a `.sql` file or a selection, with your own tables suggested as you type. Then draw the result, cross it in a [pivot table](https://github.com/Sn0wAlice/Rowdeo/wiki/Pivot-Tables), or [export it](https://github.com/Sn0wAlice/Rowdeo/wiki/Export-Rows) to Excel, Parquet, CSV or JSON. Each file remembers its connection and its database. No SQL at hand? [Build the query](https://github.com/Sn0wAlice/Rowdeo/wiki/Build-Queries) with the mouse. Too slow? [Read its plan](https://github.com/Sn0wAlice/Rowdeo/wiki/Execution-Plans).
+
+**Structure.** See a schema [as a diagram](https://github.com/Sn0wAlice/Rowdeo/wiki/Diagrams), [change tables](https://github.com/Sn0wAlice/Rowdeo/wiki/Edit-Structure) in a form, [check the indexes](https://github.com/Sn0wAlice/Rowdeo/wiki/Check-Indexes), and [compare test with production](https://github.com/Sn0wAlice/Rowdeo/wiki/Compare-Structures).
+
+**Servers.** See [what runs and who blocks whom](https://github.com/Sn0wAlice/Rowdeo/wiki/Activity), and [who can do what](https://github.com/Sn0wAlice/Rowdeo/wiki/Users-and-Roles).
+
+**Data on the move.** [Import](https://github.com/Sn0wAlice/Rowdeo/wiki/Import-Rows), [compare](https://github.com/Sn0wAlice/Rowdeo/wiki/Compare-Tables), [join](https://github.com/Sn0wAlice/Rowdeo/wiki/Join-or-Stack) and [back up](https://github.com/Sn0wAlice/Rowdeo/wiki/Backups), even between different databases.
+
+What is new is in the [changelog](extension/CHANGELOG.md).
 
 ## Work on it
 

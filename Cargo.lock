@@ -1978,7 +1978,7 @@ dependencies = [
 
 [[package]]
 name = "rowdeo-clickhouse"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "chrono",
  "futures-util",
@@ -1993,7 +1993,7 @@ dependencies = [
 
 [[package]]
 name = "rowdeo-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
@@ -2012,7 +2012,7 @@ dependencies = [
 
 [[package]]
 name = "rowdeo-duckdb"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "arrow-avro",
  "arrow-ipc",
@@ -2030,7 +2030,7 @@ dependencies = [
 
 [[package]]
 name = "rowdeo-mongodb"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -2049,7 +2049,7 @@ dependencies = [
 
 [[package]]
 name = "rowdeo-mysql"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "aws-lc-rs",
  "rcgen",
@@ -2064,7 +2064,7 @@ dependencies = [
 
 [[package]]
 name = "rowdeo-postgres"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "bytes",
  "futures-util",
@@ -2083,7 +2083,7 @@ dependencies = [
 
 [[package]]
 name = "rowdeo-sidecar"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2108,7 +2108,7 @@ dependencies = [
 
 [[package]]
 name = "rowdeo-sqlite"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "base64 0.23.1",
  "http-body-util",
@@ -2126,7 +2126,7 @@ dependencies = [
 
 [[package]]
 name = "rowdeo-sqlserver"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "encoding_rs",
  "rowdeo-core",
@@ -2138,7 +2138,7 @@ dependencies = [
 
 [[package]]
 name = "rowdeo-testkit"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rowdeo-core",
  "tempfile",

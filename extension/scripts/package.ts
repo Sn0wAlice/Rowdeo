@@ -1,5 +1,5 @@
 // Packages the extension with the binary of this platform, or of the processor that
-// `CARGO_BUILD_TARGET` asks for. Arguments go to vsce (`--pre-release`).
+// `CARGO_BUILD_TARGET` asks for. Arguments go to vsce.
 
 import { execFileSync } from "node:child_process";
 import { cpSync, rmSync } from "node:fs";

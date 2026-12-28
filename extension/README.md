@@ -8,7 +8,7 @@ PostgreSQL, MySQL, MariaDB, SQL Server, ClickHouse, MongoDB, SQLite, DuckDB and 
 
 ![Several databases in the side bar, with the columns of a table, and its rows on the right](https://raw.githubusercontent.com/Sn0wAlice/Rowdeo/main/wiki/images/table.webp)
 
-> Rowdeo is in beta. It runs on Windows, Linux and Macs with Apple silicon. On an Intel Mac, [build it from source](https://github.com/Sn0wAlice/Rowdeo/wiki/Getting-Started#build-it-yourself).
+Rowdeo runs on Windows, Linux and Macs with Apple silicon. On an Intel Mac, [build it from source](https://github.com/Sn0wAlice/Rowdeo/wiki/Getting-Started#build-it-yourself).
 
 ## Get started
 
@@ -81,6 +81,7 @@ Run a whole `.sql` file or just the selection. Tables, columns, keywords and enu
 
 ![A query, and its result as a bar chart](https://raw.githubusercontent.com/Sn0wAlice/Rowdeo/main/wiki/images/chart.webp)
 
+- **Each file knows where it runs.** It keeps its [connection and its database](https://github.com/Sn0wAlice/Rowdeo/wiki/Run-Queries#which-connection-and-database), shown in the status bar. No `USE` to write.
 - **Big results are fine.** Rows load in batches, and no number is rounded on the way.
 - **Cancel for real.** Stopping a query stops it on the server too.
 - **Find it again.** [History and library](https://github.com/Sn0wAlice/Rowdeo/wiki/History-and-Library) keep what you ran and the queries you save, on your computer only.

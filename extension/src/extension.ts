@@ -808,7 +808,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         return undefined;
       },
     ),
-    command("searchDatabase", (element?: Element) => {
+    // VS Code gives the selected element to the buttons at the top of a view. These look everywhere.
+    command("searchDatabase", () => searches.open()),
+    command("searchDatabaseIn", (element?: Element) => {
       if (element?.type === "connection") {
         return searches.open({ connection: element.connection, path: [] });
       }
@@ -872,7 +874,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       await shapes.set(connection.id, { filter: "" });
       tree.refresh();
     }),
-    command("refresh", (element?: Element) => {
+    command("refresh", () => {
+      tree.refresh();
+      return undefined;
+    }),
+    command("refreshIn", (element?: Element) => {
       tree.refresh(element);
       return undefined;
     }),

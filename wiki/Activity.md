@@ -33,7 +33,7 @@ They come from what the server counts by itself. Rowdeo turns nothing on: when t
 | MariaDB | `performance_schema`, which is off by default and takes a restart | Since the server started |
 | SQL Server | The Query Store of each database, on by default in those made since 2022 | About the last 24 hours |
 | ClickHouse | `system.query_log` | The last 24 hours |
-| MongoDB | The profiler of each database, off by default. It only keeps the slow operations, and only the last ones | The last 24 hours at most |
+| MongoDB, Percona | The profiler of each database, off by default. It only keeps the slow operations, and only the last ones | The last 24 hours at most |
 
 - The same statement with other values counts as one. PostgreSQL, MySQL, MariaDB and ClickHouse hide most values. SQL Server and MongoDB show one of the statements as it was sent, with its values.
 - MySQL and MariaDB can leave out the statements that a program prepares, above all when it closes them after each run.
@@ -69,7 +69,7 @@ A statement can still end, and another one start, in the few milliseconds before
 | MariaDB | A statement or a session | For rows, not for whole tables | The privileges `PROCESS` and `SLAVE MONITOR` |
 | SQL Server | A session | Yes | `VIEW SERVER PERFORMANCE STATE`, or `VIEW SERVER STATE` before 2022 |
 | ClickHouse | A query | It does not say | `SELECT` on the tables of `system` |
-| MongoDB | An operation | It does not say | The role `clusterMonitor` |
+| MongoDB, Percona | An operation | It does not say | The role `clusterMonitor` |
 
 To stop the work of someone else, the account needs one more right, such as `pg_signal_backend` in PostgreSQL, `CONNECTION_ADMIN` in MySQL, `ALTER ANY CONNECTION` in SQL Server or `killop` in MongoDB. Without it, the server refuses and Rowdeo shows its answer.
 

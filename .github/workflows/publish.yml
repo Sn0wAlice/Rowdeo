@@ -65,7 +65,7 @@ jobs:
           # Starting a failed build again is then faster.
           cache-on-failure: true
       - run: npm ci
-      - run: npm run package -- --pre-release
+      - run: npm run package
         env:
           # Windows runners may not have NASM.
           AWS_LC_SYS_PREBUILT_NASM: 1

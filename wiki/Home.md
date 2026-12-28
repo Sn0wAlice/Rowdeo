@@ -2,11 +2,11 @@
 
 # Rowdeo
 
-**Rope in your data.** Browse, query and edit databases without leaving VS Code.
+**Rope in your data.** Browse, query, edit and chart your databases without leaving VS Code.
 
 Connections are read-only unless you say otherwise, and the database server enforces it. There is no telemetry: Rowdeo talks to your databases and to nothing else.
 
-Rowdeo is in beta. [Install it](Getting-Started#install) from the VS Code Marketplace or Open VSX.
+[Install it](Getting-Started#install) from the VS Code Marketplace or Open VSX.
 
 ## Use it
 
@@ -23,7 +23,7 @@ Rowdeo is in beta. [Install it](Getting-Started#install) from the VS Code Market
 | [Edit rows](Edit-Rows) | Change, add and delete rows, and review the SQL before it runs. |
 | [The row panel](Row-Panel) | One row as a form or as JSON, its shapes on a map, and one value for several rows. |
 | [Display formats](Display-Formats) | Show a column as amounts, percentages, links, indented JSON and more. |
-| [Run queries](Run-Queries) | SQL files, several statements, big results, cancelling. |
+| [Run queries](Run-Queries) | SQL files, the connection and database of each one, suggestions, transactions, parameters, big results. |
 | [Build a query](Build-Queries) | Join tables, pick columns and conditions, and see the SQL as you go. |
 | [Execution plans](Execution-Plans) | How the server runs a statement, and which step weighs the most. |
 | [History and library](History-and-Library) | Find what you ran, keep your queries in folders and your tables at hand. |
