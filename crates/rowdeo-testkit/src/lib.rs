@@ -12,6 +12,7 @@ use rowdeo_core::{
     design::{self, Drafted, Field, Order, Part, PartKind, Sorted, Work},
     explore::{Measure, Scope},
     filter::{self, Test},
+    indexes::{self, Finding, Fix, Why},
     layout::{self, layout},
     list,
     plan::{self, Reads},
@@ -1576,6 +1577,88 @@ pub fn lay_out(driver: &dyn Driver, script: &str) -> String {
     let laid = apply(script);
     assert_eq!(apply(&laid), laid, "the second time");
     laid
+}
+
+/// Makes tables, whose names hold `$`, and checks what a read-only session says of their indexes, as
+/// `index: repeats other`, `index: unused` or `table (columns): needs index`. Then does what is
+/// proposed, which must leave nothing to say, and be what the form of the table writes.
+pub async fn check_indexes(
+    driver: &dyn Driver,
+    product: &str,
+    [writer, reader]: [&dyn Session; 2],
+    parent: &[&str],
+    [create, drop]: [&[&str]; 2],
+    expected: &[&str],
+) {
+    let editor = find(driver, product).capabilities.editor.as_ref().unwrap();
+    let id = format!("ix{}", std::process::id());
+    let parent: Vec<String> = parent.iter().map(|&name| name.into()).collect();
+    let mut execution = writer.open().await.unwrap();
+    for sql in create {
+        let sql = sql.replace('$', &id);
+        let done = run(&mut execution, &sql).await;
+        done.unwrap_or_else(|error| panic!("{error}: {sql}"));
+    }
+    let find = async || {
+        let checked = indexes::check(reader.indexes(&parent).await.unwrap());
+        let is_own = |finding: &Finding| finding.path.last().unwrap().contains(&id);
+        let findings = checked.findings.into_iter().filter(is_own);
+        findings.collect::<Vec<_>>()
+    };
+    let findings = find().await;
+    let says = findings.iter().map(|finding| {
+        let Finding { path, name, .. } = finding;
+        let columns = finding.columns.join(", ");
+        let says = match &finding.why {
+            Why::Repeats { other, .. } => format!("{name}: repeats {other}"),
+            Why::Unused => format!("{name}: unused"),
+            Why::Key { index } => format!("{} ({columns}): needs {index}", path.last().unwrap()),
+        };
+        says.replace(&id, "$")
+    });
+    assert_eq!(says.collect::<Vec<_>>(), expected);
+    for Finding {
+        why,
+        path,
+        name,
+        columns,
+        ..
+    } in findings
+    {
+        let mut wanted = order(writer, &path).await.unwrap();
+        let parts = &mut wanted.draft.parts;
+        let fix = if let Why::Key { index } = why {
+            let sorted = columns.iter().map(|name| Sorted {
+                name: name.clone(),
+                descending: false,
+            });
+            let now = Part {
+                method: editor.methods.first().copied().unwrap_or_default().into(),
+                name: index.clone(),
+                columns: sorted.collect(),
+                ..Part::new(PartKind::Index)
+            };
+            parts.push(Drafted { was: None, now });
+            Fix::Add {
+                name: index,
+                columns,
+            }
+        } else {
+            parts.retain(|part| part.now.name != name);
+            Fix::Drop { name }
+        };
+        let shown = indexes::plan(reader, Some(editor), &path, fix)
+            .await
+            .unwrap();
+        let (work, done) = reshape(driver, product, writer, &wanted).await.unwrap();
+        assert_eq!(shown.statements, work.statements);
+        assert!(done.error.is_none(), "{:?}: {work:#?}", done.error);
+    }
+    assert_eq!(find().await, []);
+    assert!(editor.alter.contains(&PartKind::Index));
+    for sql in drop {
+        run(&mut execution, &sql.replace('$', &id)).await.unwrap();
+    }
 }
 
 /// How the plan of a statement says that it reads its only table.

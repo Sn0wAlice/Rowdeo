@@ -59,7 +59,7 @@ impl Table {
     }
 }
 
-fn text(cell: &Cell) -> String {
+pub fn text(cell: &Cell) -> String {
     cell.clone().unwrap_or_default()
 }
 

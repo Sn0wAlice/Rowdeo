@@ -10,6 +10,7 @@ mod design;
 mod edit;
 mod explore;
 mod import;
+mod indexes;
 mod introspect;
 mod plan;
 mod reader;
@@ -55,6 +56,7 @@ const DATABASE: Capabilities = Capabilities {
     new_table: Some(Container::Schema),
     transactions: true,
     actions: action::ACTIONS,
+    indexes: true,
     editor: design::EDITOR,
 };
 
@@ -66,6 +68,7 @@ const DATA: Capabilities = Capabilities {
     new_table: None,
     transactions: false,
     actions: Actions::NONE,
+    indexes: false,
     editor: None,
     ..DATABASE
 };
@@ -335,6 +338,13 @@ impl Session for DuckDbSession {
 
     async fn relations(&self, path: &[String]) -> Result<Vec<Relation>> {
         introspect::links(&self.connect()?, path).await
+    }
+
+    async fn indexes(&self, path: &[String]) -> Result<rowdeo_core::indexes::Catalog> {
+        let [schema] = path else {
+            return Err(Error::Unsupported("this holds no table".into()));
+        };
+        indexes::read(&self.connect()?, schema).await
     }
 
     async fn definition(&self, path: &[String]) -> Result<Option<String>> {

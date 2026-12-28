@@ -986,6 +986,27 @@ async fn renames_empties_and_drops() {
     rowdeo_testkit::check_actions(&ClickHouseDriver, "clickhouse", site).await;
 }
 
+/// Only one of the same kind on the same expression does the same.
+#[tokio::test]
+async fn checks_the_indexes() {
+    let (session, reader) = (connect(false).await, connect(true).await);
+    rowdeo_testkit::check_indexes(
+        &ClickHouseDriver,
+        "clickhouse",
+        [&*session, &*reader],
+        &["demo"],
+        [&[
+            "CREATE TABLE demo.child_$ (id Int32, a Int32, b Int32, INDEX a1 a TYPE minmax GRANULARITY 1, INDEX a2 a TYPE minmax GRANULARITY 1, INDEX a3 a TYPE minmax GRANULARITY 4, INDEX a4 a TYPE set(100) GRANULARITY 1, INDEX ab (a, b) TYPE minmax GRANULARITY 1) ENGINE = MergeTree ORDER BY id",
+        ], &[
+            "DROP TABLE demo.child_$",
+        ]],
+        &[
+            "a2: repeats a1",
+        ],
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn changes_and_makes_tables() {
     let site = rowdeo_testkit::Site {

@@ -23,7 +23,7 @@ use rowdeo_core::{
     backup::{Copying, Place},
     compose, design, filter,
     import::is_bytes,
-    keep, layout,
+    indexes, keep, layout,
     lex::{self, Control, Token},
     list, plan, relations, script,
 };
@@ -281,6 +281,15 @@ struct SessionParams {
 struct IntrospectParams {
     session_id: String,
     path: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FixParams {
+    session_id: String,
+    /// Of the table.
+    path: Vec<String>,
+    fix: indexes::Fix,
 }
 
 #[derive(Deserialize)]
@@ -707,6 +716,8 @@ impl Server {
             "reviewAction" => rpc::params(params).and_then(|p| self.review_action(p)),
             "act" => rpc::params(params).and_then(|p| self.act(p)),
             "design" => rpc::params(params).and_then(|p| self.design(p)),
+            "indexes" => rpc::params(params).and_then(|p| self.indexes(p)),
+            "fixIndex" => rpc::params(params).and_then(|p| self.fix_index(p)),
             "reviewDesign" => rpc::params(params).and_then(|p| self.review_design(p)),
             "reshape" => rpc::params(params).and_then(|p| self.reshape(p)),
             "remember" => rpc::params(params).and_then(|p| self.remember(&p)),
@@ -1142,6 +1153,33 @@ impl Server {
             return Err(Error::Unsupported(format!("Rowdeo cannot do this on {name}.")).into());
         }
         Ok(open.session)
+    }
+
+    /// What the indexes of the tables next to each other say of themselves.
+    fn indexes(&self, params: IntrospectParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let session = self.checking(&params.session_id)?.session;
+        Ok(async move { Ok(json!(indexes::check(session.indexes(&params.path).await?))) }.boxed())
+    }
+
+    /// The statements for one finding, to read. Also on a read-only connection: only the form of the
+    /// table runs them.
+    fn fix_index(&self, params: FixParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let open = self.checking(&params.session_id)?;
+        Ok(async move {
+            let editor = open.product.capabilities.editor.as_ref();
+            let work = indexes::plan(&*open.session, editor, &params.path, params.fix).await?;
+            Ok(json!(work))
+        }
+        .boxed())
+    }
+
+    fn checking(&self, session: &str) -> Result<OpenSession, RpcError> {
+        let open = self.session(session)?;
+        if !open.product.capabilities.indexes {
+            let name = open.product.name;
+            return Err(Error::Unsupported(format!("Rowdeo cannot do this on {name}.")).into());
+        }
+        Ok(open)
     }
 
     /// The table that the form shows.
@@ -2573,6 +2611,7 @@ mod tests {
                             drop: &[NodeKind::Table],
                             ..Actions::NONE
                         },
+                        indexes: false,
                         editor: None,
                     },
                 }]

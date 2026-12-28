@@ -57,6 +57,8 @@ pub enum Catalog<'a> {
     /// How a collection was made.
     Options(&'a str),
     Indexes(&'a str),
+    /// How often the server used them.
+    Uses(&'a str),
 }
 
 /// A result that the server sends in several times.
@@ -125,6 +127,9 @@ impl Client {
                 doc! { "listCollections": 1, "filter": { "name": { "$eq": name } } }
             }
             Catalog::Indexes(name) => doc! { "listIndexes": name },
+            Catalog::Uses(name) => {
+                doc! { "aggregate": name, "pipeline": [{ "$indexStats": {} }], "cursor": {} }
+            }
         };
         let (mut cursor, mut all) = opened(self.ask(database, command).await?)?;
         while cursor.id != 0 {

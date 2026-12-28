@@ -10,6 +10,7 @@ import {
   outcome,
   promise,
   withColumn,
+  withFix,
   withPart,
 } from "../webview/designing.ts";
 
@@ -128,4 +129,18 @@ test("says exactly what stayed after an error", () => {
   // Nobody knows: no promise is made.
   assert.equal(outcome({ ...failed, applied: 0, lost: true }, ran, true, ""), "No.");
   assert.match(promise(3, false), /^Not all or nothing: the 3 statements/);
+});
+
+test("a form can begin with a change to its indexes", () => {
+  const index = part({ name: "x", columns: on("id") });
+  const design = { columns: [column("id")], parts: [index] };
+  const form = formOf(design, path);
+  const without = withFix(form, { type: "drop", name: "x" }, editor);
+  assert.deepEqual(without && draftOf(without, design).parts, []);
+  assert.equal(withFix(form, { type: "drop", name: "y" }, editor), undefined);
+  const more = withFix(form, { type: "add", name: "z", columns: ["id"] }, editor);
+  assert.deepEqual(more && draftOf(more, design).parts[1], {
+    was: null,
+    ...part({ name: "z", method: "btree", columns: on("id") }),
+  });
 });

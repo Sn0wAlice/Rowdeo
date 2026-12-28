@@ -5,6 +5,7 @@ import type {
   DesignColumn,
   DesignDraft,
   DesignPart,
+  IndexFix,
   PartKind,
   Reshaped,
   TableEditor,
@@ -121,6 +122,25 @@ export function withPart(form: Form, kind: PartKind, { methods }: TableEditor): 
     others: isForeign ? [""] : [],
   };
   return { ...form, parts: [...form.parts, added], next: form.next + 1 };
+}
+
+/** The form without an index, or with a new one. Undefined when it is not there any more. */
+export function withFix(form: Form, fix: IndexFix, editor: TableEditor): Form | undefined {
+  if (fix.type === "drop") {
+    const isIt = ({ part }: FormPart): boolean => part.kind === "index" && part.name === fix.name;
+    const parts = form.parts.filter((own) => !isIt(own));
+    return parts.length < form.parts.length ? { ...form, parts } : undefined;
+  }
+  const next = withPart(form, "index", editor);
+  const added = next.parts.at(-1);
+  if (added) {
+    added.part.name = fix.name;
+    added.columns = fix.columns.map((name) => ({
+      ref: form.columns.find(({ field }) => field.name === name)?.key ?? name,
+      descending: false,
+    }));
+  }
+  return next;
 }
 
 /** The kinds that can be added now: a table has one primary key, a collection one rule. */

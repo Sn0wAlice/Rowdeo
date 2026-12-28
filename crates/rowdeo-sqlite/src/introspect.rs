@@ -62,7 +62,7 @@ impl Table {
     }
 }
 
-fn text(value: &Value) -> String {
+pub fn text(value: &Value) -> String {
     value::text(value).unwrap_or_default()
 }
 

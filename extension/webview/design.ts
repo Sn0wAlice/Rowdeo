@@ -13,6 +13,7 @@ import {
   promise,
   type Ref,
   withColumn,
+  withFix,
   withPart,
 } from "./designing.ts";
 import { find, icon, showMessage } from "./ui.ts";
@@ -580,13 +581,16 @@ addColumn.addEventListener("click", () => {
     changeForm(withColumn(form, opened.editor), `name-${String(form.next)}`);
   }
 });
-formElement.addEventListener("submit", (event) => {
-  event.preventDefault();
+function review(): void {
   if (opened) {
     wait("Writing the statements…");
     const draft = draftOf(form, opened.design);
     vscode.postMessage({ type: "review", name: nameInput.value, draft });
   }
+}
+formElement.addEventListener("submit", (event) => {
+  event.preventDefault();
+  review();
 });
 reloadButton.addEventListener("click", () => {
   wait("Reading…");
@@ -632,6 +636,15 @@ window.addEventListener("message", ({ data }: MessageEvent<ToDesign>) => {
     if (data.message) {
       showMessage(result, data.message.failed ? "error" : "ok", data.message.text);
       openButton.hidden = data.message.failed;
+    }
+    if (data.start) {
+      const changed = withFix(form, data.start, data.editor);
+      if (changed) {
+        changeForm(changed);
+        review();
+        return;
+      }
+      showMessage(result, "error", `“${data.start.name}” is not an index of this table any more.`);
     }
   } else if (data.type === "review") {
     showReview(data);

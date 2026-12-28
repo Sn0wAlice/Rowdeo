@@ -6,6 +6,7 @@ mod edit;
 mod execution;
 mod explore;
 mod import;
+mod indexes;
 mod introspect;
 mod plan;
 mod script;
@@ -73,6 +74,7 @@ const PRODUCTS: &[Product] = &[Product {
         new_table: Some(Container::Database),
         transactions: false,
         actions: action::ACTIONS,
+        indexes: true,
         editor: design::EDITOR,
     },
 }];
@@ -269,6 +271,13 @@ impl Session for ClickHouseSession {
 
     async fn relations(&self, path: &[String]) -> Result<Vec<Relation>> {
         introspect::relations(&self.browse().await?.client, path).await
+    }
+
+    async fn indexes(&self, path: &[String]) -> Result<rowdeo_core::indexes::Catalog> {
+        let [database] = path else {
+            return Err(Error::Unsupported("this holds no table".into()));
+        };
+        indexes::read(&self.browse().await?.client, database).await
     }
 
     async fn definition(&self, path: &[String]) -> Result<Option<String>> {
