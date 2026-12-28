@@ -24,9 +24,9 @@ use client::Client;
 use execution::SqlServerExecution;
 use rowdeo_core::{
     ALL_ROWS, Action, Address, Applied, Capabilities, Cell, Change, Changes, ConnectConfig,
-    Container, Design, Dialect, Driver, Editing, Error, Execution, Exploration, ExploreQuery,
-    Filters, Kind, Node, NodeKind, Place, Planned, Product, Relation, Replacement, Result, Routine,
-    Routines, Search, Session, Syntax, TableQuery, Target, Work,
+    Container, Databases, Design, Dialect, Driver, Editing, Error, Execution, Exploration,
+    ExploreQuery, Filters, Kind, Node, NodeKind, Place, Planned, Product, Relation, Replacement,
+    Result, Routine, Routines, Search, Session, Syntax, TableQuery, Target, Work,
     access::{Account, Accounts, Change as AccessChange, Rights, Who},
     activity::End,
     async_trait,
@@ -66,6 +66,7 @@ const PRODUCTS: &[Product] = &[Product {
     ),
     capabilities: Capabilities {
         foreign_keys: true,
+        databases: Some(Databases::Together),
         explain: false,
         measure: false,
         planning_runs: false,

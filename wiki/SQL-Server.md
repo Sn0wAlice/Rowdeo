@@ -21,7 +21,7 @@ With **None**, only the sign-in is encrypted, without checking who answers. Quer
 
 SQL Server has no read-only sessions. Rowdeo asks it to open each statement as a read-only cursor, and the server refuses anything else than reading: writes, whether direct, in a procedure or in dynamic SQL, `COMMIT` and changes of settings.
 
-The price is that a read-only connection runs one `SELECT` at a time, or a procedure made of a single `SELECT`. For `DECLARE`, `USE`, temporary tables, `FOR XML`, `FOR JSON` and longer procedures, use a read-write connection.
+The price is that a read-only connection runs one `SELECT` at a time, or a procedure made of a single `SELECT`. To query another database, [choose it for the file](Run-Queries#which-connection-and-database). For `DECLARE`, `USE`, temporary tables, `FOR XML`, `FOR JSON` and longer procedures, use a read-write connection.
 
 This protects your data, not the whole server. **A `SELECT` can call a function that acts outside of it**, through a linked server, an extended procedure or .NET code, if your account may use one. Use an account with few rights on a server that matters.
 

@@ -14,9 +14,9 @@ Other databases that speak the protocol of MongoDB, such as FerretDB, are not su
 Paste the address you were given, `mongodb://…` or `mongodb+srv://…`, in **Host**: it fills in the other fields. The address leaves the field at once, and its password goes to the **Password** field, then to the secret storage of your system. Pasting an address never turns encryption off.
 
 - **Host** is one server, or several with commas: `a.example.com,b.example.com:27018`. Those without a port use the one of the **Port** field.
-- **Database** is what `db` stands for in your queries. Left empty, it is `test`, as in the MongoDB shell.
+- **Database** is what `db` stands for in your queries, unless [a file chooses another one](Run-Queries#which-connection-and-database). Left empty, it is `test`, as in the MongoDB shell.
 - **User** can stay empty on a server without accounts.
-- **Database of the account** is `authSource` in an address. Left empty, Rowdeo looks for the account in `admin`, then in the database of the connection.
+- **Database of the account** is `authSource` in an address. Left empty, Rowdeo looks for the account in `admin`, then in the database that it opens. Fill it in if your account is declared anywhere else than in `admin`: files can then use other databases.
 
 ### Options of an address
 

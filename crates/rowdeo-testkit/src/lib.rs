@@ -4,9 +4,9 @@
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use rowdeo_core::{
-    Action, Address, Applied, Cell, Change, Column, ConnectConfig, Driver, Error, Execution,
-    Exploration, ExploreQuery, NodeKind, Plan, Planned, Product, READ_ONLY_REFUSAL, Relation,
-    Result, Routine, Secret, Session, Sort, TableQuery, Transaction, Values,
+    Action, Address, Applied, Cell, Change, Column, ConnectConfig, Databases, Driver, Error,
+    Execution, Exploration, ExploreQuery, NodeKind, Plan, Planned, Product, READ_ONLY_REFUSAL,
+    Relation, Result, Routine, Secret, Session, Sort, TableQuery, Transaction, Values,
     access::{self, Account, AccountKind, Change as AccessChange, HIDDEN, Rights, Who},
     action::{self, Review},
     activity::{self, End, Running, Seen, State},
@@ -178,6 +178,64 @@ pub async fn check(sample: Sample<'_>) {
         transactions(session.as_ref(), &path, &sample).await;
     }
     copy(*driver, session.as_ref(), &path, &columns).await;
+    if let Some(databases) = product.capabilities.databases {
+        another_database(&sample, product, databases, &path).await;
+    }
+}
+
+/// A session opens in any database of the tree, and all its queries run there.
+async fn another_database(
+    sample: &Sample<'_>,
+    product: &Product,
+    databases: Databases,
+    path: &[String],
+) {
+    let open = async |name: &str, read_only| {
+        let config = ConnectConfig {
+            database: Some(name.into()),
+            read_only,
+            ..sample.config.clone()
+        };
+        connect(sample.driver, product.id, config).await
+    };
+    let home = connect(sample.driver, product.id, sample.config.clone()).await;
+    let nodes = home.unwrap().introspect(&[]).await.unwrap();
+    assert!(nodes.iter().all(|node| node.kind == NodeKind::Database));
+    let other = nodes.iter().find(|node| node.name != path[0]);
+    // The tree of SQL Server leaves out its own databases, and the test data only has one.
+    let other = other.map_or("master", |node| &node.name);
+
+    let session = open(other, false).await.unwrap();
+    assert_eq!(session.location()[0], other);
+    let quoted: Vec<_> = path.iter().map(|name| sample.driver.quote(name)).collect();
+    let alone = format!("SELECT * FROM {}", quoted.last().unwrap());
+    let whole = format!("SELECT * FROM {}", quoted.join("."));
+    // Each execution has a connection of its own.
+    for (sql, works) in [(alone, false), (whole, databases == Databases::Together)] {
+        let mut execution = session.open().await.unwrap();
+        let ran = run(&mut execution, &sql).await;
+        assert_eq!(ran.is_ok(), works, "{sql} from {other}: {ran:?}");
+    }
+    if product.read_only {
+        let session = open(other, true).await.unwrap();
+        assert_eq!(session.location()[0], other);
+        let mut execution = session.open().await.unwrap();
+        let written = "CREATE VIEW rowdeo_refused AS SELECT 1 AS one";
+        let refused = run(&mut execution, written).await.unwrap_err().to_string();
+        assert!(refused.starts_with(READ_ONLY_REFUSAL), "{refused}");
+    }
+    // Refused when it opens, or by the first statement (D1 opens without asking).
+    let missing = match open("Rowdeo nowhere/é", false).await {
+        Ok(session) => match session.open().await {
+            Ok(mut execution) => run(&mut execution, "SELECT 1").await.err(),
+            Err(error) => Some(error),
+        },
+        Err(error) => Some(error),
+    };
+    assert!(
+        matches!(missing, Some(Error::Server { .. } | Error::Unsupported(_))),
+        "a database that is not there: {missing:?}"
+    );
 }
 
 fn contract() -> Vec<Vec<Cell>> {

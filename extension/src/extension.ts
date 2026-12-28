@@ -6,7 +6,7 @@ import { Builder } from "./builder.ts";
 import { Combinations } from "./combine.ts";
 import { Completion } from "./completion.ts";
 import { TableActions } from "./actions.ts";
-import { at } from "./account.ts";
+import { at, isPlaced, keptId, savedPart } from "./account.ts";
 import { addressOf, Connections } from "./connections.ts";
 import { chooseButtons } from "./gridTools.ts";
 import { askGrid } from "./copy.ts";
@@ -33,7 +33,7 @@ import { Agreements } from "./linked.ts";
 import { LibraryView, type LibraryItem } from "./libraryView.ts";
 import type { Action, Connection } from "./messages.ts";
 import { openLive } from "./live.ts";
-import { chooseDatabase } from "./pick.ts";
+import { askPlace, chooseDatabase, databasesOf, isGone } from "./pick.ts";
 import { Plans } from "./plan.ts";
 import { ResultsView } from "./results.ts";
 import { Routines } from "./routines.ts";
@@ -119,7 +119,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   status.name = "Rowdeo Connection";
   status.command = "rowdeo.selectConnection";
 
-  // Which connection each query file runs on.
+  // Which connection each query file runs on, and in which of its databases.
   const fileKey = (uri: vscode.Uri): string => `connection:${uri.toString()}`;
   const connectionOf = (uri: vscode.Uri): Connection | undefined =>
     connections.get(connectionBehind(uri) ?? workspaceState.get(fileKey(uri), ""));
@@ -180,10 +180,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const writable = connection?.readOnly === false;
     const { label, reason } = connection ? connections.mode(connection) : {};
     const mode = writable || reason ? ` (${label ?? ""})` : "";
-    status.text = connection
-      ? `$(${writable ? "unlock" : "server"}) ${connection.name}${mode}`
-      : "$(server) Select a connection";
-    const use = "Rowdeo: connection this file runs on";
+    if (connection) {
+      const saved = connections.get(savedPart(connection.id)) ?? connection;
+      const database = connections.databaseOf(connection);
+      const place = database === null ? ", no database" : database ? ` / ${database}` : "";
+      status.text = `$(${writable ? "unlock" : "server"}) ${saved.name}${place}${mode}`;
+    } else {
+      status.text = "$(server) Select a connection";
+    }
+    const use = "Rowdeo: connection and database this file runs on. Click to change them";
     status.tooltip = reason ? `${use}\n\n${reason}` : use;
     status.backgroundColor = writable
       ? new vscode.ThemeColor("statusBarItem.warningBackground")
@@ -196,37 +201,109 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     void vscode.commands.executeCommand("setContext", "rowdeo.empty", empty);
   };
 
+  const runOn = async (uri: vscode.Uri, connection: Connection): Promise<void> => {
+    if (connection.id !== connectionOf(uri)?.id) {
+      routines.forget(uri);
+    }
+    await workspaceState.update(fileKey(uri), keptId(connection));
+    const { textDocuments } = vscode.workspace;
+    const document = textDocuments.find((open) => open.uri.toString() === uri.toString());
+    if (document) {
+      await speak(document, await started.language(connection.driver));
+    }
+    showStatus();
+    openFor(connection);
+  };
+
+  interface Place extends vscode.QuickPickItem {
+    choose?: () => Promise<Connection | undefined>;
+  }
+  const { Separator } = vscode.QuickPickItemKind;
+
+  /** The databases of the connection of a file. */
+  const placesOf = async (current: Connection, saved: Connection): Promise<Place[]> => {
+    const own = connections.databaseOf(current);
+    return (await databasesOf(started, connections, saved)).map((database) => ({
+      label: database,
+      description: database === own ? "This file" : "",
+      iconPath: new vscode.ThemeIcon(ICONS.database),
+      choose: () => Promise.resolve(at(saved, [database])),
+    }));
+  };
+
+  /** One list for both: the databases of the connection of the file, then the other connections. */
   const selectConnection = async (uri: vscode.Uri): Promise<Connection | undefined> => {
     const list = connections.list();
     if (list.length === 0) {
       openConnectionForm(extensionUri, connections);
       return undefined;
     }
-    const picked = await vscode.window.showQuickPick(
-      list.map((connection) => ({
-        label: connection.name,
-        iconPath: driverIcon(extensionUri, connection.driver),
-        description: `${connection.readOnly ? "" : "$(unlock) "}${connections.mode(connection).label}`,
-        detail: addressOf(connection),
-        connection,
-      })),
-      { title: "Run this file on", placeHolder: "Choose a connection" },
-    );
-    const connection = picked && (await chooseDatabase(started, connections, picked.connection));
+    const title = "Run this file on";
+    const others: Place[] = list.map((connection) => ({
+      label: connection.name,
+      iconPath: driverIcon(extensionUri, connection.driver),
+      description: `${connection.readOnly ? "" : "$(unlock) "}${connections.mode(connection).label}`,
+      detail: addressOf(connection),
+      choose: () => chooseDatabase(started, connections, connection),
+    }));
+    const current = connectionOf(uri);
+    const saved = current && connections.get(savedPart(current.id));
+    let items: Place[] | Promise<Place[]> = others;
+    if (current && saved && (await connections.databases(saved))) {
+      const under = (places: Place[]): Place[] => [
+        { label: `Databases of ${saved.name}`, kind: Separator },
+        ...places,
+        { label: "Connections", kind: Separator },
+        ...others,
+      ];
+      const failed = (error: unknown): Place[] => {
+        showError(error);
+        return others;
+      };
+      // Its server may not answer, and the user may be here to leave it: connecting is a choice.
+      const later: Place = {
+        label: "Choose a Database…",
+        iconPath: new vscode.ThemeIcon(ICONS.database),
+        choose: async () => {
+          const places = placesOf(current, saved);
+          const options = { title, placeHolder: "Choose a database" };
+          return (await vscode.window.showQuickPick(places, options))?.choose?.();
+        },
+      };
+      items = connections.isConnected(saved.id)
+        ? placesOf(current, saved).then(under, failed)
+        : under([later]);
+    }
+    const placeHolder =
+      items === others ? "Choose a connection" : "Choose a database, or another connection";
+    const picked = await vscode.window.showQuickPick(items, { title, placeHolder });
+    const connection = await picked?.choose?.();
     if (connection) {
-      if (connection.id !== connectionOf(uri)?.id) {
-        routines.forget(uri);
-      }
-      await workspaceState.update(fileKey(uri), connection.id);
-      const { textDocuments } = vscode.workspace;
-      const document = textDocuments.find((open) => open.uri.toString() === uri.toString());
-      if (document) {
-        await speak(document, await started.language(connection.driver));
-      }
-      showStatus();
-      openFor(connection);
+      await runOn(uri, connection);
     }
     return connection;
+  };
+
+  /** Where a file runs now. What the user answers is kept for the file. */
+  const placeOf = async (uri: vscode.Uri): Promise<Connection | undefined> => {
+    const connection = connectionOf(uri) ?? (await selectConnection(uri));
+    const place = connection && (await askPlace(started, connections, connection));
+    if (place && place.id !== connection.id) {
+      await runOn(uri, place);
+    }
+    return place;
+  };
+
+  /** After a run failed: the database may have been dropped or renamed meanwhile. */
+  const tellGone = async (connection: Connection): Promise<void> => {
+    if (await isGone(started, connections, connection)) {
+      const choose = "Choose Another";
+      const message = `The database “${connection.database ?? ""}” is not there any more.`;
+      const answer = await vscode.window.showWarningMessage(message, choose);
+      if (answer === choose) {
+        await vscode.commands.executeCommand("rowdeo.selectConnection");
+      }
+    }
   };
 
   /** The selection of the query file, or all of it, and where it runs. `keep`: only to save it. */
@@ -242,7 +319,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
     const part = selection.isEmpty ? undefined : selection;
     const sql = document.getText(part);
-    const connection = connectionOf(document.uri) ?? (await selectConnection(document.uri));
+    const connection = keep
+      ? (connectionOf(document.uri) ?? (await selectConnection(document.uri)))
+      : await placeOf(document.uri);
     return (
       connection && [connection, { sql, uri: document.uri, linesBefore: part?.start.line ?? 0 }]
     );
@@ -252,7 +331,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const newQuery = async (connection?: Connection, content = ""): Promise<vscode.TextDocument> => {
     const language = connection ? await started.language(connection.driver) : "sql";
     const document = await openQuery(language, content);
-    await workspaceState.update(fileKey(document.uri), connection?.id);
+    await workspaceState.update(fileKey(document.uri), connection && keptId(connection));
     await vscode.window.showTextDocument(document);
     showStatus();
     if (connection) {
@@ -287,7 +366,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   /** As from the editor: what asks before a run still asks. */
   const runKept = async (id: string, connection: string, sql: string): Promise<void> => {
     const uri = await openKept(id, connection, sql);
-    const on = connectionOf(uri) ?? (await selectConnection(uri));
+    const on = await placeOf(uri);
     if (on) {
       await results.run(on, { sql, uri, linesBefore: 0 });
     }
@@ -308,7 +387,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     connections,
     transactions,
     (connection, sql) => comparisons.start({ connection, sql, name: "Query result" }),
-    (connection, sql) => ran.started(connection, sql),
+    (connection, sql) => {
+      const over = ran.started(connection, sql);
+      return (ended) => {
+        over(ended);
+        if (ended.end === "failed" && isPlaced(connection)) {
+          tellGone(connection).catch(showError);
+        }
+      };
+    },
   );
 
   const plans = new Plans(services, transactions);
@@ -667,7 +754,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       const query = await queryToRun(true);
       if (query) {
         const [connection, { sql, uri }] = query;
-        await saved.saveQuery(connection.id, connection.driver, sql, await openedFrom(uri));
+        await saved.saveQuery(keptId(connection), connection.driver, sql, await openedFrom(uri));
       }
     }),
     command("saveDraft", async () => {
@@ -750,7 +837,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     command("generateScript", async (element?: Element) => {
       const sql = element?.type === "node" ? await actions.script(element) : undefined;
       return element?.type === "node" && sql !== undefined
-        ? newQuery(at(element.connection, element.path), sql)
+        ? newQuery(await connections.at(element.connection, element.path), sql)
         : undefined;
     }),
     command("showDiagram", diagram),
@@ -795,7 +882,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }),
     command("newQuery", async (element?: Element) => {
       if (element?.type === "node") {
-        return newQuery(at(element.connection, element.path));
+        return newQuery(await connections.at(element.connection, element.path));
       }
       if (element?.type !== "connection") {
         return newQuery();

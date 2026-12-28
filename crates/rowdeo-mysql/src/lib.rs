@@ -25,10 +25,10 @@ use std::{path::Path, sync::Arc, time::Duration};
 use client::{Client, Protocol};
 use rowdeo_core::{
     Action, Actions, Address, Applied, Capabilities, Cell, Change, Changes, ConnectConfig,
-    Container, Design, Dialect, Driver, Editing, Error, Execution, Exploration, ExploreQuery,
-    Filters, Import, ImportPlan, ImportTable, Kind, Node, NodeKind, Place, Planned, Product,
-    READ_ONLY_REFUSAL, Relation, Replacement, Result, Routine, Routines, Search, Session, Shape,
-    Syntax, TableQuery, Target, Tls, Way, Work,
+    Container, Databases, Design, Dialect, Driver, Editing, Error, Execution, Exploration,
+    ExploreQuery, Filters, Import, ImportPlan, ImportTable, Kind, Node, NodeKind, Place, Planned,
+    Product, READ_ONLY_REFUSAL, Relation, Replacement, Result, Routine, Routines, Search, Session,
+    Shape, Syntax, TableQuery, Target, Tls, Way, Work,
     access::{Account, Accounts, Change as AccessChange, Rights, Who},
     activity::End,
     async_trait,
@@ -65,6 +65,7 @@ const MYSQL: Product = Product {
     hint: None,
     capabilities: Capabilities {
         foreign_keys: true,
+        databases: Some(Databases::Together),
         explain: true,
         measure: true,
         planning_runs: true,
@@ -121,6 +122,7 @@ const PRODUCTS: &[Product] = &[
         hint: None,
         capabilities: Capabilities {
             foreign_keys: true,
+            databases: Some(Databases::Together),
             explain: true,
             // Not tried: the server of the tests cannot run it.
             measure: false,
@@ -155,6 +157,7 @@ const PRODUCTS: &[Product] = &[
         hint: None,
         capabilities: Capabilities {
             foreign_keys: false,
+            databases: None,
             explain: false,
             measure: false,
             planning_runs: false,
@@ -198,6 +201,7 @@ const DORIS: Product = Product {
     hint: None,
     capabilities: Capabilities {
         foreign_keys: false,
+        databases: None,
         explain: false,
         measure: false,
         planning_runs: false,

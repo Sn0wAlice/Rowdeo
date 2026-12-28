@@ -4,15 +4,30 @@
 
 On MongoDB, queries are [written as in its shell](MongoDB#queries). It has its own suggestions and definitions. Formatting and parameters are for SQL only.
 
-## Which connection
+## Which connection and database
 
-Each file remembers its connection in the workspace. The status bar shows it; click there to choose another one. The file then takes the language of that connection, SQL or MongoDB.
+Each file remembers its connection and its database in the workspace, so there is no `USE` to write at the top. The status bar shows both, as `Shop server / orders`; click there to change either one. The file then takes the language of that connection, SQL or MongoDB.
+
+**New Query**, on a database, a schema or a table of the Connections view, opens a file that already runs there. On the connection itself, the file runs in the **Database** of the connection, if it has one.
+
+When no database is chosen and the server has none by default, Rowdeo asks before it runs. **Run Without a Database** is for that one time: `SHOW DATABASES`, `CREATE DATABASE`, or tables whose names you write in full. If the database of a file was dropped or renamed, Rowdeo says so and asks for another one.
+
+| Database | Can a file choose its database? | Can its queries read the others? |
+|---|---|---|
+| MySQL, MariaDB, TiDB, ClickHouse | Yes | Yes, as `other.customers` |
+| SQL Server | Yes | Yes, as `other.dbo.customers` |
+| MongoDB, Percona | Yes: it is what `db` stands for | Yes, with `db.getSiblingDB("other")` |
+| PostgreSQL | Yes | No |
+| Cloudflare D1 | Yes, and it must | No |
+| The others | Not checked yet: queries run in the database of the connection | |
+
+Rowdeo opens one session for each database that you use, with the protection of the connection: a read-only connection is read-only in all of them. They close when you disconnect.
 
 ## Suggestions
 
 While you type, Rowdeo suggests what the database of the file holds:
 
-- tables, views and schemas after `FROM`, `JOIN`, `UPDATE` or `INTO`;
+- tables, views and schemas after `FROM`, `JOIN`, `UPDATE` or `INTO`, and the other databases where [a query can read them](#which-connection-and-database);
 - columns of the tables the statement names, or of one of them after its name or alias and a dot;
 - the values of an enum after `=` or inside `IN (...)`, on PostgreSQL, MySQL, MariaDB, TiDB and ClickHouse: type a quote to see them;
 - the common keywords and functions of SQL, not those of one database only.
@@ -27,7 +42,7 @@ Typing never opens a connection. Choosing one for the file does, and so does run
 
 Only spaces and line breaks change. The case, the quotes, the texts and the comments stay as you wrote them, and Rowdeo reads the result again before it touches the file: if anything but the spacing differs, the statement stays as it was.
 
-- The file needs [its connection](#which-connection), since databases do not read SQL alike. It can be closed.
+- The file needs [its connection](#which-connection-and-database), since databases do not read SQL alike. It can be closed.
 - Procedures, functions, triggers, `GRANT`, `COPY` and the scripts of SQL Server with variables are left alone. So is a statement with a missing quote or parenthesis.
 - On MySQL, MariaDB, SQLite and their cousins, a column without a name is called like its expression, spaces included. In such a column, spaces do not change: `a+1` stays `a+1`.
 
@@ -62,6 +77,7 @@ The results then open on **Script**: one line per statement, with its line in th
 A run has a server connection of its own:
 
 - a `SET`, a temporary table or a `BEGIN` holds for the statements that follow in the same run, not for the next run;
+- so does a `USE`: the next run starts again in the [database of the file](#which-connection-and-database), which the status bar shows;
 - without a transaction, the statements before a failure have already taken effect;
 - a transaction left open when the run ends is rolled back. To keep one open from run to run, [turn auto-commit off](#transactions).
 
@@ -71,11 +87,12 @@ One run at a time: starting another asks whether to cancel the first.
 
 By default, each statement is saved as soon as it runs. To decide yourself, click **Auto-commit** in the status bar: it becomes **Manual commit**. The choice is kept for the connection, for all its files.
 
-The next query then opens a transaction, and the status bar shows **Transaction open**, whatever file you look at. The queries that follow run in the same transaction. **Commit** saves everything, **Roll Back** undoes everything.
+The next query then opens a transaction, and the status bar shows **Transaction open**, whatever file you look at. The queries that follow in the same database run in the same transaction. Files that run in another database have a transaction of their own. **Commit** saves everything, **Roll Back** undoes everything.
 
 - A `SELECT` opens a transaction too. What a transaction read or changed can stay locked for the others until it ends: do not leave one open for nothing.
 - Only the SQL files of this connection, and their exports, see what is not saved yet. Table tabs, comparisons and suggestions do not, and the edits of a table tab are still saved when you click **Apply**.
 - Cancelling a query rolls back its whole transaction. Rowdeo asks first when earlier runs are in it.
+- A `USE` holds until the transaction ends, though the status bar still shows the database of the file.
 - `COMMIT` and `ROLLBACK` in your SQL work. A `BEGIN` while a transaction is open is refused, since MySQL would commit the first one.
 - On MySQL, MariaDB and TiDB, statements like `CREATE`, `ALTER` or `DROP` commit what came before them. Rowdeo tells you when a statement ended the transaction.
 - On PostgreSQL and DuckDB, an error can leave a transaction that only accepts a rollback. The status bar says **Transaction failed**, and **Commit** goes away.

@@ -42,6 +42,7 @@ use source::{Format, Source};
 
 const DATABASE: Capabilities = Capabilities {
     foreign_keys: true,
+    databases: None,
     explain: true,
     measure: true,
     planning_runs: false,
@@ -71,6 +72,7 @@ const DATABASE: Capabilities = Capabilities {
 
 const DATA: Capabilities = Capabilities {
     foreign_keys: false,
+    databases: None,
     import: false,
     backup: false,
     restore: false,

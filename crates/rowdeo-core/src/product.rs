@@ -46,6 +46,9 @@ pub enum Address {
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {
     pub foreign_keys: bool,
+    /// The first level of the tree is the databases of a server, and `ConnectConfig::database` opens
+    /// a session in any of them. `None` when there is only one, or when this was not tried.
+    pub databases: Option<Databases>,
     /// `Session::explain` works without running the statement.
     pub explain: bool,
     /// It also works with `measure`.
@@ -95,6 +98,16 @@ pub struct Capabilities {
     /// What holds the procedures and functions that `Session::routines` reads. `None` when it does
     /// not work.
     pub routines: Option<Routines>,
+}
+
+/// What a query can name from the database it runs in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Databases {
+    /// Only what is in that database.
+    Apart,
+    /// The tables of the others too, by their full name.
+    Together,
 }
 
 impl Product {

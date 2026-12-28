@@ -45,7 +45,8 @@ const TREE: Record<string, Node[]> = {
 const catalog: Catalog = {
   syntax: POSTGRES,
   location: ["app", "public"],
-  children: (path) => Promise.resolve(TREE[path.join("/")] ?? []),
+  // No query leads out of the database.
+  children: (path) => Promise.resolve((path.length > 0 && TREE[path.join("/")]) || []),
 };
 
 /** `|` is the cursor. Returns the text after each suggestion is accepted, keywords left out. */
@@ -239,4 +240,28 @@ test("goes nowhere from what it does not know", async () => {
   ]) {
     assert.equal(await defined(sql), undefined, sql);
   }
+});
+
+test("tables of the other databases, where a query can name them", async () => {
+  const server: Catalog = {
+    ...catalog,
+    syntax: SQL_SERVER,
+    children: (path) => {
+      const other: Record<string, Node[]> = {
+        other: [node("schema", "dbo")],
+        "other/dbo": [node("table", "Notes 1")],
+        "other/dbo/Notes 1": [node("column", "body", "text")],
+      };
+      return Promise.resolve(other[path.join("/")] ?? TREE[path.join("/")] ?? []);
+    },
+  };
+  const own = ["users", "[Active Users]", "[order]", "[public].", "shop."];
+  assert.deepEqual(await inserted("SELECT * FROM |", server), [...own, "other."]);
+  assert.deepEqual(await inserted("SELECT * FROM other.|", server), ["dbo."]);
+  assert.deepEqual(await inserted("SELECT * FROM other.dbo.|", server), ["[Notes 1]"]);
+  assert.deepEqual(await inserted("SELECT n.| FROM other.dbo.[Notes 1] n", server), ["body"]);
+  assert.deepEqual(await inserted("SELECT * FROM app.shop.|", server), ["orders"]);
+  assert.deepEqual(await define("SELECT * FROM other.dbo.[Notes 1]", 26, server), {
+    path: ["other", "dbo", "Notes 1"],
+  });
 });
