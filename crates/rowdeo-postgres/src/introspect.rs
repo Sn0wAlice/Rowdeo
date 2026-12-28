@@ -1,7 +1,8 @@
 //! Catalog queries behind the tree view: database > schema > tables and views > columns.
 
 use rowdeo_core::{
-    Editing, Node, NodeKind, Relation, Result,
+    Editing, Error, Node, NodeKind, Relation, Result,
+    diagram::{self, Field, Overview},
     relations::{self, ForeignKey, Identifier},
     size_text,
 };
@@ -9,7 +10,7 @@ use tokio_postgres::{Client, Row, types::ToSql};
 
 use crate::{
     error,
-    products::{Flavor, PRIMARY_KEY},
+    products::{Flavor, OVERVIEW, PRIMARY_KEY},
 };
 
 /// `sql` returns the name, the detail and the `relkind` (empty when `kind` is known), then
@@ -143,6 +144,50 @@ pub async fn editing(
     })
 }
 
+/// The declared links of a schema: from its tables, and to them.
+async fn keys(
+    client: &Client,
+    flavor: &Flavor,
+    database: &str,
+    schema: &str,
+) -> Result<Vec<ForeignKey>> {
+    let Some(sql) = flavor.foreign_keys else {
+        return Ok(vec![]);
+    };
+    // The name of the key, then the schema, the table and the column on each side.
+    let rows = client.query(sql, &[&schema]).await.map_err(error)?;
+    Ok(relations::foreign_keys(rows.iter().map(|row| {
+        let table = |i| vec![database.to_owned(), row.get(i), row.get(i + 1)];
+        let key = ForeignKey {
+            from: table(1),
+            columns: vec![row.get(3)],
+            to: table(4),
+            others: vec![row.get(6)],
+        };
+        (row.get(0), key)
+    })))
+}
+
+pub async fn overview(client: &Client, flavor: &Flavor, path: &[String]) -> Result<Overview> {
+    let [database, schema] = path else {
+        return Err(Error::Unsupported("this is not a schema".into()));
+    };
+    let rows = client.query(OVERVIEW, &[&schema]).await.map_err(error)?;
+    let rows = rows.iter().map(|row| {
+        let field = Field {
+            name: row.get(1),
+            type_name: row.get(2),
+            key: row.get(3),
+        };
+        (row.get(0), field)
+    });
+    Ok(Overview {
+        tables: diagram::tables(path, rows),
+        keys: keys(client, flavor, database, schema).await?,
+        ..Overview::default()
+    })
+}
+
 /// The links of the table at `path`: database, schema and name.
 pub async fn relations(
     client: &Client,
@@ -150,21 +195,7 @@ pub async fn relations(
     path: &[String; 3],
 ) -> Result<Vec<Relation>> {
     let [database, schema, relation] = path;
-    let mut keys = vec![];
-    if let Some(sql) = flavor.foreign_keys {
-        // The name of the key, then the schema, the table and the column on each side.
-        let rows = client.query(sql, &[&schema]).await.map_err(error)?;
-        keys = relations::foreign_keys(rows.iter().map(|row| {
-            let table = |i| vec![database.clone(), row.get(i), row.get(i + 1)];
-            let key = ForeignKey {
-                from: table(1),
-                columns: vec![row.get(3)],
-                to: table(4),
-                others: vec![row.get(6)],
-            };
-            (row.get(0), key)
-        }));
-    }
+    let keys = keys(client, flavor, database, schema).await?;
     let params: &[&(dyn ToSql + Sync)] = &[&schema, &relation];
     let rows = client.query(flavor.identifiers, params).await;
     let rows = rows.map_err(error)?;

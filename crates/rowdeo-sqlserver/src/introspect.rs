@@ -2,6 +2,7 @@
 
 use rowdeo_core::{
     Cell, Editing, Error, Node, NodeKind, Relation, Result,
+    diagram::{self, Field as Drawn, Overview},
     relations::{self, ForeignKey, Identifier},
     size_text,
 };
@@ -222,37 +223,84 @@ pub async fn primary_key(client: &mut Client, path: Path<'_>) -> Result<Vec<Stri
     Ok(rows.into_iter().flatten().flatten().collect())
 }
 
-/// The links of the table at `path`.
-pub async fn relations(client: &mut Client, path: &[String]) -> Result<Vec<Relation>> {
-    let table = Path::of(path)?;
-    let database = quote(table.database);
+/// The declared links of a schema: from its tables, and to them.
+async fn keys(client: &mut Client, database: &str, schema: &str) -> Result<Vec<ForeignKey>> {
+    let quoted = quote(database);
     let sql = format!(
         "SELECT f.name, s.name, t.name, c.name, rs.name, rt.name, rc.name
-        FROM {database}.sys.foreign_key_columns k
-        JOIN {database}.sys.objects f ON f.object_id = k.constraint_object_id
-        JOIN {database}.sys.objects t ON t.object_id = k.parent_object_id
-        JOIN {database}.sys.schemas s ON s.schema_id = t.schema_id
-        JOIN {database}.sys.columns c
+        FROM {quoted}.sys.foreign_key_columns k
+        JOIN {quoted}.sys.objects f ON f.object_id = k.constraint_object_id
+        JOIN {quoted}.sys.objects t ON t.object_id = k.parent_object_id
+        JOIN {quoted}.sys.schemas s ON s.schema_id = t.schema_id
+        JOIN {quoted}.sys.columns c
             ON c.object_id = k.parent_object_id AND c.column_id = k.parent_column_id
-        JOIN {database}.sys.objects rt ON rt.object_id = k.referenced_object_id
-        JOIN {database}.sys.schemas rs ON rs.schema_id = rt.schema_id
-        JOIN {database}.sys.columns rc
+        JOIN {quoted}.sys.objects rt ON rt.object_id = k.referenced_object_id
+        JOIN {quoted}.sys.schemas rs ON rs.schema_id = rt.schema_id
+        JOIN {quoted}.sys.columns rc
             ON rc.object_id = k.referenced_object_id AND rc.column_id = k.referenced_column_id
         WHERE s.name = @p1 OR rs.name = @p1
         ORDER BY s.name, t.name, f.name, k.constraint_column_id"
     );
-    let rows = client.run(&sql, &[Some(table.schema.into())]).await?;
-    let keys = relations::foreign_keys(rows.into_iter().map(|mut row| {
+    let rows = client.run(&sql, &[Some(schema.into())]).await?;
+    Ok(relations::foreign_keys(rows.into_iter().map(|mut row| {
         let mut next = |i: usize| text(&mut row[i]);
         let name = next(0);
         let key = ForeignKey {
-            from: vec![table.database.into(), next(1), next(2)],
+            from: vec![database.into(), next(1), next(2)],
             columns: vec![next(3)],
-            to: vec![table.database.into(), next(4), next(5)],
+            to: vec![database.into(), next(4), next(5)],
             others: vec![next(6)],
         };
         (name, key)
-    }));
+    })))
+}
+
+pub async fn overview(client: &mut Client, path: &[String]) -> Result<Overview> {
+    let [database, schema] = path else {
+        return Err(Error::Unsupported("this is not a schema".into()));
+    };
+    let quoted = quote(database);
+    let sql = format!(
+        "SELECT o.name, c.name, IIF(b.name IS NOT NULL
+                AND (t.is_user_defined = 1 OR t.name = 'sysname'), b.name, t.name),
+            c.max_length, c.precision, c.scale, IIF(k.column_id IS NULL, 0, 1)
+        FROM {quoted}.sys.columns c
+        JOIN {quoted}.sys.objects o ON o.object_id = c.object_id
+        JOIN {quoted}.sys.schemas s ON s.schema_id = o.schema_id
+        JOIN {quoted}.sys.types t ON t.user_type_id = c.user_type_id
+        LEFT JOIN {quoted}.sys.types b ON b.user_type_id = c.system_type_id
+        LEFT JOIN {quoted}.sys.indexes i ON i.object_id = o.object_id AND i.is_primary_key = 1
+        LEFT JOIN {quoted}.sys.index_columns k ON k.object_id = o.object_id
+            AND k.index_id = i.index_id AND k.column_id = c.column_id AND k.key_ordinal > 0
+        WHERE s.name = @p1 AND o.type = 'U' AND o.is_ms_shipped = 0 AND c.is_hidden = 0
+        ORDER BY o.name, c.column_id"
+    );
+    let rows = client.run(&sql, &[Some(schema.clone())]).await?;
+    let rows = rows.into_iter().map(|mut row| {
+        let number = |index: usize| {
+            let cell = row[index].as_ref();
+            cell.and_then(|text| text.parse().ok()).unwrap_or(0)
+        };
+        let base = row[2].clone().unwrap_or_default();
+        let field = Drawn {
+            type_name: type_name(&base, number(3), number(4), number(5)),
+            key: yes(&row[6]),
+            name: text(&mut row[1]),
+        };
+        (text(&mut row[0]), field)
+    });
+    Ok(Overview {
+        tables: diagram::tables(path, rows),
+        keys: keys(client, database, schema).await?,
+        ..Overview::default()
+    })
+}
+
+/// The links of the table at `path`.
+pub async fn relations(client: &mut Client, path: &[String]) -> Result<Vec<Relation>> {
+    let table = Path::of(path)?;
+    let database = quote(table.database);
+    let keys = keys(client, table.database, table.schema).await?;
     let sql = format!(
         "SELECT o.name, c.name, COALESCE(b.name, t.name)
         FROM {database}.sys.columns c

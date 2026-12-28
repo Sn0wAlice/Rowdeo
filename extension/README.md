@@ -51,6 +51,7 @@ Opening a file never queries anything: you decide when it runs. The file holds n
 In the table itself:
 
 - [Filter](https://github.com/Sn0wAlice/Rowdeo/wiki/Filters) a column by value or by period, write your own `WHERE`, and save the filters you use often.
+- [See the tables of a schema as a diagram](https://github.com/Sn0wAlice/Rowdeo/wiki/Diagrams), with their columns and links, and export it as a PDF, an image or a web page.
 - [Follow a row](https://github.com/Sn0wAlice/Rowdeo/wiki/Follow-Relations) to the ones it is linked to, in both directions. Links that no foreign key declares are guessed from the names, and shown as guesses.
 - [Open a row](https://github.com/Sn0wAlice/Rowdeo/wiki/Row-Panel) on the side, as a form or as JSON.
 - [Format](https://github.com/Sn0wAlice/Rowdeo/wiki/Display-Formats) a column as amounts, percentages, links or indented JSON. Only the display changes.

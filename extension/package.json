@@ -73,7 +73,7 @@
     "package": "node scripts/package.ts",
     "build:dev": "cargo build -p rowdeo-sidecar && npm run build:webview && npm run build:extension -- --define:DEV=true --sourcemap",
     "build:extension": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node22 --external:vscode --outfile=dist/extension.js",
-    "build:webview": "esbuild webview/form.ts webview/form.css webview/grid.ts webview/grid.css webview/table.ts webview/table.css webview/document.ts webview/document.css webview/import.ts webview/import.css webview/compare.ts webview/compare.css webview/combine.ts webview/combine.css webview/builder.ts webview/builder.css webview/design.ts webview/design.css webview/backup.ts webview/backup.css webview/plan.ts webview/plan.css webview/live.ts webview/live.css webview/welcome.ts webview/welcome.css --bundle --loader:.svg=text --format=iife --target=chrome140 --minify --outdir=dist/webview"
+    "build:webview": "esbuild webview/form.ts webview/form.css webview/grid.ts webview/grid.css webview/table.ts webview/table.css webview/document.ts webview/document.css webview/import.ts webview/import.css webview/compare.ts webview/compare.css webview/combine.ts webview/combine.css webview/builder.ts webview/builder.css webview/design.ts webview/design.css webview/diagram.ts webview/diagram.css webview/backup.ts webview/backup.css webview/plan.ts webview/plan.css webview/live.ts webview/live.css webview/welcome.ts webview/welcome.css --bundle --loader:.svg=text --format=iife --target=chrome140 --minify --outdir=dist/webview"
   },
   "devDependencies": {
     "@types/node": "22.20.8",
@@ -261,6 +261,11 @@
       {
         "command": "rowdeo.generateScript",
         "title": "Generate Script…",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.showDiagram",
+        "title": "Show Diagram",
         "category": "Rowdeo"
       },
       {
@@ -576,6 +581,11 @@
           "command": "rowdeo.searchDatabase",
           "when": "view == rowdeo.connections && viewItem =~ /:search\\b/",
           "group": "1_query@2"
+        },
+        {
+          "command": "rowdeo.showDiagram",
+          "when": "view == rowdeo.connections && viewItem =~ /:diagram\\b/",
+          "group": "1_query@4"
         },
         {
           "command": "rowdeo.testConnection",
@@ -971,6 +981,10 @@
         },
         {
           "command": "rowdeo.generateScript",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.showDiagram",
           "when": "false"
         },
         {

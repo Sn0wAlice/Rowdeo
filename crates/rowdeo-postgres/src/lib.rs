@@ -24,6 +24,7 @@ use rowdeo_core::{
     Kind, Node, NodeKind, Place, Planned, Product, READ_ONLY_REFUSAL, Relation, Result, Search,
     Session, Shape, Syntax, TableQuery, Target, Tls, Way, Work, async_trait,
     backup::{Contents, Copied, Copying, Place as Where},
+    diagram::Overview,
     explore::Scope,
     import::hexadecimal,
     lex::parameter_names,
@@ -293,6 +294,12 @@ impl Session for PostgresSession {
         let path = table_path(path)?;
         let browsing = self.browse(&path[0]).await?;
         introspect::relations(&browsing.client, &self.connector.flavor, path).await
+    }
+
+    async fn overview(&self, path: &[String]) -> Result<Overview> {
+        let database = path.first().map_or("", |name| name);
+        let browsing = self.browse(database).await?;
+        introspect::overview(&browsing.client, &self.connector.flavor, path).await
     }
 
     async fn definition(&self, path: &[String]) -> Result<Option<String>> {

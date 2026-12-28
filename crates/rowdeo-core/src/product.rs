@@ -77,6 +77,8 @@ pub struct Capabilities {
     /// What the form of `Session::design` offers, on a read-write connection. A new table goes where
     /// `new_table` says.
     pub editor: Option<Editor>,
+    /// What holds the tables that `Session::overview` reads. `None` when it does not work.
+    pub diagram: Option<Container>,
 }
 
 impl Product {

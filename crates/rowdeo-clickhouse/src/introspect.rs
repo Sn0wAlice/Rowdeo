@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use nativeclick::{Client, QueryOptions, Value};
 use rowdeo_core::{
-    Node, NodeKind, Relation, Result,
+    Error, Node, NodeKind, Relation, Result,
+    diagram::{self, Field, Overview},
     relations::{self, Identifier},
     size_text,
 };
@@ -140,6 +141,33 @@ pub async fn relations(client: &Client, path: &[String]) -> Result<Vec<Relation>
     });
     let identifiers: Vec<_> = identifiers.collect();
     Ok(relations::relations(path, &[], &identifiers))
+}
+
+pub async fn overview(client: &Client, path: &[String]) -> Result<Overview> {
+    let [database] = path else {
+        return Err(Error::Unsupported("this is not a database".into()));
+    };
+    let client = client.with_options(QueryOptions::new().param_string("database", database));
+    let sql = r"SELECT table, concat(name, '\0', type, '\0', toString(is_in_primary_key))
+        FROM system.columns
+        WHERE database = {database:String} AND table IN (SELECT name FROM system.tables
+            WHERE database = {database:String} AND engine NOT LIKE '%View'
+                AND NOT is_temporary AND NOT startsWith(name, '.inner'))
+        ORDER BY table, position";
+    let rows = text_pairs(&client, sql).await?.into_iter();
+    let rows = rows.filter_map(|(table, column)| {
+        let mut parts = column.split('\0').map(str::to_owned);
+        let field = Field {
+            name: parts.next()?,
+            type_name: parts.next()?,
+            key: parts.next()? == "1",
+        };
+        Some((table, field))
+    });
+    Ok(Overview {
+        tables: diagram::tables(path, rows),
+        ..Overview::default()
+    })
 }
 
 /// What the server knows of a table without reading it.

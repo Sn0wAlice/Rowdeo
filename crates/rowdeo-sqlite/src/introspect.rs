@@ -2,6 +2,7 @@
 
 use rowdeo_core::{
     Editing, Error, Node, NodeKind, Relation, Result,
+    diagram::{self, Field, Overview},
     relations::{self, ForeignKey, Identifier},
 };
 use rusqlite::types::Value;
@@ -194,8 +195,7 @@ pub async fn table(connection: &mut dyn Connection, relation: &str) -> Result<Ta
     })
 }
 
-/// The links of a table.
-pub async fn relations(connection: &mut dyn Connection, table: &str) -> Result<Vec<Relation>> {
+async fn keys(connection: &mut dyn Connection) -> Result<Vec<ForeignKey>> {
     // A key may name a table that is not there, leave out the columns when they are the primary
     // key, and write the names in another case than the table.
     let sql = r#"SELECT f.id, s.name, f."from", t.name, c.name
@@ -218,7 +218,34 @@ pub async fn relations(connection: &mut dyn Connection, table: &str) -> Result<V
     }));
     // SQLite accepts a key to columns that do not exist.
     keys.retain(|key| key.others.iter().all(|column| !column.is_empty()));
+    Ok(keys)
+}
 
+pub async fn overview(connection: &mut dyn Connection) -> Result<Overview> {
+    let sql = r"SELECT t.name, c.name, c.type, c.pk > 0
+        FROM pragma_table_list t JOIN pragma_table_xinfo(t.name) c
+        WHERE t.schema = 'main' AND t.type IN ('table', 'virtual')
+            AND t.name NOT LIKE 'sqlite\_%' ESCAPE '\' AND c.hidden <> 1
+        ORDER BY t.name, c.cid";
+    let rows = connection.query(sql, vec![]).await?;
+    let rows = rows.iter().map(|row| {
+        let field = Field {
+            name: text(&row[1]),
+            type_name: text(&row[2]),
+            key: row[3] == Value::Integer(1),
+        };
+        (text(&row[0]), field)
+    });
+    Ok(Overview {
+        tables: diagram::tables(&[], rows),
+        keys: keys(connection).await?,
+        ..Overview::default()
+    })
+}
+
+/// The links of a table.
+pub async fn relations(connection: &mut dyn Connection, table: &str) -> Result<Vec<Relation>> {
+    let keys = keys(connection).await?;
     let sql = r"SELECT t.name, c.name, c.type
         FROM pragma_table_list t JOIN pragma_table_xinfo(t.name) c
         WHERE t.schema = 'main' AND (t.type = 'table' OR t.name = ?1)

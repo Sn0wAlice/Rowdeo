@@ -28,6 +28,7 @@ use rowdeo_core::{
     async_trait,
     backup::{Contents, Copied, Copying, Place as Where},
     design::carry_out,
+    diagram::Overview,
     finish,
     lex::parameter_names,
     search::Holds,
@@ -56,6 +57,7 @@ const DATABASE: Capabilities = Capabilities {
     transactions: true,
     actions: action::ACTIONS,
     editor: design::EDITOR,
+    diagram: Some(Container::Schema),
 };
 
 const DATA: Capabilities = Capabilities {
@@ -67,6 +69,7 @@ const DATA: Capabilities = Capabilities {
     transactions: false,
     actions: Actions::NONE,
     editor: None,
+    diagram: None,
     ..DATABASE
 };
 
@@ -335,6 +338,10 @@ impl Session for DuckDbSession {
 
     async fn relations(&self, path: &[String]) -> Result<Vec<Relation>> {
         introspect::links(&self.connect()?, path).await
+    }
+
+    async fn overview(&self, path: &[String]) -> Result<Overview> {
+        introspect::overview(&self.connect()?, path).await
     }
 
     async fn definition(&self, path: &[String]) -> Result<Option<String>> {

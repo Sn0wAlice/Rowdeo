@@ -22,6 +22,7 @@ use rowdeo_core::{
     ExploreQuery, Filters, Import, ImportPlan, ImportTable, Kind, Node, NodeKind, Planned, Product,
     Relation, Result, Search, Session, Shape, TableQuery, Target, Way, Work, async_trait,
     backup::{Contents, Copied, Copying, Place as Where},
+    diagram::Overview,
     import::hexadecimal,
     lex::parameter_names,
     search::Holds,
@@ -50,6 +51,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     transactions: true,
     actions: action::ACTIONS,
     editor: design::EDITOR,
+    diagram: Some(Container::Connection),
 };
 
 const POCKETBASE: &str = "pocketbase";
@@ -78,6 +80,7 @@ const PRODUCTS: &[Product] = &[
             new_table: None,
             actions: Actions::NONE,
             editor: None,
+            diagram: None,
             ..CAPABILITIES
         },
     },
@@ -268,6 +271,10 @@ impl Session for SqliteSession {
     async fn relations(&self, path: &[String]) -> Result<Vec<Relation>> {
         let mut connection = self.connector.connect().await?;
         introspect::relations(&mut *connection, table_name(path)?).await
+    }
+
+    async fn overview(&self, _path: &[String]) -> Result<Overview> {
+        introspect::overview(&mut *self.connector.connect().await?).await
     }
 
     async fn definition(&self, path: &[String]) -> Result<Option<String>> {

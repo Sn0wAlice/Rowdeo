@@ -27,6 +27,7 @@ use rowdeo_core::{
     Way, Work, async_trait,
     backup::{Contents, Copied, Copying, Place as Where},
     design::with_doubt,
+    diagram::Overview,
     import::hexadecimal,
     lex::{parameter_names, verb},
     tls_config,
@@ -76,6 +77,7 @@ const MYSQL: Product = Product {
         transactions: true,
         actions: action::ACTIONS,
         editor: design::EDITOR,
+        diagram: Some(Container::Database),
     },
 };
 
@@ -123,6 +125,7 @@ const PRODUCTS: &[Product] = &[
             transactions: true,
             actions: Actions::NONE,
             editor: None,
+            diagram: None,
         },
     },
     // Accepts `transaction_read_only`, and ignores it.
@@ -153,6 +156,7 @@ const PRODUCTS: &[Product] = &[
             transactions: false,
             actions: Actions::NONE,
             editor: None,
+            diagram: None,
         },
     },
     DORIS,
@@ -190,6 +194,7 @@ const DORIS: Product = Product {
         transactions: false,
         actions: Actions::NONE,
         editor: None,
+        diagram: None,
     },
 };
 
@@ -379,6 +384,10 @@ impl Session for MysqlSession {
             return Ok(vec![]);
         }
         introspect::relations(&mut *self.browse().await?, self.foreign_keys, path).await
+    }
+
+    async fn overview(&self, path: &[String]) -> Result<Overview> {
+        introspect::overview(&mut *self.browse().await?, path).await
     }
 
     async fn definition(&self, path: &[String]) -> Result<Option<String>> {

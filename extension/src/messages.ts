@@ -37,6 +37,8 @@ export interface Product {
     actions: Record<Action["type"], Node["kind"][]>;
     /** What the form of a table offers, or null when Rowdeo cannot change the tables. */
     editor: TableEditor | null;
+    /** What holds the tables that `diagram` reads. */
+    diagram: "connection" | "database" | "schema" | null;
   };
   syntax: Syntax;
   /** The DNS records that list the servers of a host. Null when a connection has only one. */
@@ -917,6 +919,57 @@ export type ToPlan =
   | { type: "cancelled" };
 
 export type FromPlan = { type: "ready" } | { type: "cancel" } | { type: "measure" };
+
+/** The tables of a schema and their links (`Diagram` in rowdeo-core). */
+export interface Diagram {
+  tables: DiagramTable[];
+  links: DiagramLink[];
+  /** Nothing declares the columns: they are those of the first documents. */
+  sampled: boolean;
+  /** Tables whose columns could not be read. */
+  unread: string[];
+}
+
+export interface DiagramTable {
+  path: string[];
+  columns: DiagramField[];
+  /** In another schema: only the columns of its links are here. */
+  outside: boolean;
+}
+
+export interface DiagramField {
+  name: string;
+  typeName: string;
+  /** In the primary key. */
+  key: boolean;
+}
+
+/** `from` and `to` are places in the tables. */
+export interface DiagramLink {
+  from: number;
+  columns: string[];
+  to: number;
+  others: string[];
+  guessed: boolean;
+}
+
+export type DiagramFormat = "pdf" | "png" | "page";
+
+export type ToDiagram =
+  | { type: "reading" }
+  | { type: "diagram"; title: string; connection: string; language: Language; diagram: Diagram }
+  | { type: "failed"; message: string }
+  /** The file is chosen: only its content is missing. */
+  | { type: "draw"; format: DiagramFormat };
+
+export type FromDiagram =
+  | { type: "ready" }
+  | { type: "refresh" }
+  | { type: "openTable"; path: string[] }
+  | { type: "export" }
+  /** `reduced`: the size of a picture that had to be smaller, from 0 to 1. */
+  | { type: "drawn"; content: Uint8Array; reduced: number | null }
+  | { type: "undrawn"; message: string };
 
 /** What can be done to a whole table or view (`Action` in rowdeo-core). */
 export type Action = { type: "rename"; name: string } | { type: "empty" } | { type: "drop" };

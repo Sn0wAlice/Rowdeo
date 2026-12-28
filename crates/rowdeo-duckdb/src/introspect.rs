@@ -2,6 +2,7 @@
 
 use rowdeo_core::{
     Cell, Editing, Error, Node, NodeKind, Relation, Result,
+    diagram::{self, Field, Overview},
     layout::layout,
     relations::{self as links, ForeignKey, Identifier},
     size_text,
@@ -216,13 +217,8 @@ pub async fn definition(
     Ok((!statements.is_empty()).then(|| statements.join("\n")))
 }
 
-/// The links of the table at `path`. A key never leaves its schema.
-pub async fn links(connection: &Connection, path: &[String]) -> Result<Vec<Relation>> {
-    let (schema, table) = match path {
-        [name] => ("main", name),
-        [schema, name] => (&**schema, name),
-        _ => return Err(Error::Unsupported("this is not a table".into())),
-    };
+/// The declared links between the tables of a schema, which `parent` names.
+async fn keys(connection: &Connection, schema: &str, parent: &[String]) -> Result<Vec<ForeignKey>> {
     let sql = "SELECT constraint_index::VARCHAR, table_name, constraint_column_names[i],
             referenced_table, referenced_column_names[i]
         FROM (SELECT *, unnest(range(1, len(constraint_column_names) + 1)) AS i
@@ -231,8 +227,8 @@ pub async fn links(connection: &Connection, path: &[String]) -> Result<Vec<Relat
                 AND constraint_type = 'FOREIGN KEY')
         ORDER BY table_name, constraint_index, i";
     let rows = connection.query(sql, vec![Some(schema.into())]).await?;
-    let next_to_it = |table: &Cell| [&path[..path.len() - 1], &[text(table)]].concat();
-    let keys = links::foreign_keys(rows.iter().map(|row| {
+    let next_to_it = |table: &Cell| [parent, &[text(table)]].concat();
+    Ok(links::foreign_keys(rows.iter().map(|row| {
         let key = ForeignKey {
             from: next_to_it(&row[1]),
             columns: vec![text(&row[2])],
@@ -240,7 +236,45 @@ pub async fn links(connection: &Connection, path: &[String]) -> Result<Vec<Relat
             others: vec![text(&row[4])],
         };
         (text(&row[0]), key)
-    }));
+    })))
+}
+
+pub async fn overview(connection: &Connection, path: &[String]) -> Result<Overview> {
+    let [schema] = path else {
+        return Err(Error::Unsupported("this is not a schema".into()));
+    };
+    let sql = "SELECT c.table_name, c.column_name, c.data_type,
+            COALESCE(list_contains(k.constraint_column_names, c.column_name), false)::VARCHAR
+        FROM duckdb_columns() c
+        JOIN duckdb_tables() t ON t.table_oid = c.table_oid AND t.database_oid = c.database_oid
+        LEFT JOIN duckdb_constraints() k ON k.table_oid = c.table_oid
+            AND k.database_oid = c.database_oid AND k.constraint_type = 'PRIMARY KEY'
+        WHERE c.database_name = current_database() AND c.schema_name = $1 AND NOT t.internal
+        ORDER BY c.table_name, c.column_index";
+    let rows = connection.query(sql, vec![Some(schema.clone())]).await?;
+    let rows = rows.iter().map(|row| {
+        let field = Field {
+            name: text(&row[1]),
+            type_name: text(&row[2]),
+            key: is(&row[3]),
+        };
+        (text(&row[0]), field)
+    });
+    Ok(Overview {
+        tables: diagram::tables(path, rows),
+        keys: keys(connection, schema, path).await?,
+        ..Overview::default()
+    })
+}
+
+/// The links of the table at `path`. A key never leaves its schema.
+pub async fn links(connection: &Connection, path: &[String]) -> Result<Vec<Relation>> {
+    let (schema, table) = match path {
+        [name] => ("main", name),
+        [schema, name] => (&**schema, name),
+        _ => return Err(Error::Unsupported("this is not a table".into())),
+    };
+    let keys = keys(connection, schema, &path[..path.len() - 1]).await?;
     // Views are left out, except the ones that stand for the tables of a data file.
     let sql = "SELECT table_name, column_name, data_type FROM duckdb_columns()
         WHERE database_name = current_database() AND schema_name = $1
