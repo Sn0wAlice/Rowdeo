@@ -29,6 +29,7 @@
 - [Compare two structures](Compare-Structures)
 - [Actions on tables](Table-Actions)
 - [Procedures and functions](Procedures-and-Functions)
+- [Migrations](Migrations)
 - [Compare tables](Compare-Tables)
 - [Join or stack](Join-or-Stack)
 - [Back up and restore](Backups)

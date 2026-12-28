@@ -1314,6 +1314,22 @@ async fn renames_empties_and_drops() {
     rowdeo_testkit::check_actions(&SqlServerDriver, "sqlserver", site).await;
 }
 
+#[tokio::test]
+async fn reads_the_migrations() {
+    let _changing = CHANGING.lock().await;
+    let (session, reader) = (connect(false).await, connect(true).await);
+    rowdeo_testkit::check_migrations(
+        &SqlServerDriver,
+        "sqlserver",
+        [&*session, &*reader],
+        &["demo", "scratch"],
+        "scratch.",
+        ["nvarchar(200)", "int", "BIT"],
+        "",
+    )
+    .await;
+}
+
 /// Nothing was read yet: all that can be is unused.
 #[tokio::test]
 async fn checks_the_indexes() {

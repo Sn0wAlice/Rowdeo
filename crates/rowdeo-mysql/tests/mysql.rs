@@ -1455,6 +1455,20 @@ async fn renames_empties_and_drops(server: Server) {
     rowdeo_testkit::check_actions(&MysqlDriver, server.product, site).await;
 }
 
+async fn reads_the_migrations(server: Server) {
+    let (session, reader) = (server.connect(false).await, server.connect(true).await);
+    rowdeo_testkit::check_migrations(
+        &MysqlDriver,
+        server.product,
+        [&*session, &*reader],
+        &["scratch"],
+        "scratch.",
+        ["varchar(200)", "int", "boolean"],
+        "",
+    )
+    .await;
+}
+
 /// The foreign key has its own index, which the server needs.
 async fn checks_the_indexes(server: Server) {
     let (session, reader) = (server.connect(false).await, server.connect(true).await);
@@ -1690,6 +1704,7 @@ macro_rules! server {
 server! { mysql, 55500, heavy: any(),
     explains_statements()
     a_plan_says_how_a_table_is_read()
+    reads_the_migrations()
     checks_the_indexes()
     compares_two_databases()
     values_are_never_part_of_the_sql()
@@ -1732,6 +1747,7 @@ server! { mysql, 55500, heavy: any(),
 server! { mariadb, 55501, heavy: any(),
     explains_statements()
     a_plan_says_how_a_table_is_read()
+    reads_the_migrations()
     checks_the_indexes()
     compares_two_databases()
     values_are_never_part_of_the_sql()

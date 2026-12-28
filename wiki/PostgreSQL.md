@@ -46,4 +46,5 @@ Right click a database to [back it up](Backups#postgresql) with `pg_dump`, and a
 
 - `COPY ... FROM STDIN` and `COPY ... TO STDOUT` do not work.
 - Functions written with `BEGIN ATOMIC` are cut at their first `;`. Those written between `$$` are fine, and so is [editing one from the tree](Procedures-and-Functions).
+- `CALL` with [parameters](Run-Queries) may be refused behind a connection pooler such as PgBouncer, when it shares connections between transactions. Nothing runs then: start a transaction first, or connect to the server itself.
 - Booleans are shown as the server sends them: `t` and `f`.

@@ -7,7 +7,9 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+aws-lc-rs = { version = "1", default-features = false }
 base64 = "0.23.1"
+crc32fast = "1"
 rustls.workspace = true
 rustls-native-certs.workspace = true
 rustls-platform-verifier.workspace = true

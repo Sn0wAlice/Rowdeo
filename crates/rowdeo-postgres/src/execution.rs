@@ -1,4 +1,8 @@
-use std::{pin::Pin, sync::Arc};
+use std::{
+    hash::{BuildHasher, RandomState},
+    pin::Pin,
+    sync::Arc,
+};
 
 use futures_util::StreamExt;
 use rowdeo_core::{
@@ -26,6 +30,8 @@ pub struct PostgresExecution {
     written: Option<u64>,
     /// Those that it returns, all as texts.
     returned: Option<Pin<Box<RowStream>>>,
+    /// The settings that hold the values of a `CALL`, to empty after it.
+    lent: Vec<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -44,6 +50,7 @@ impl PostgresExecution {
             cursor: None,
             written: None,
             returned: None,
+            lent: vec![],
         }
     }
 
@@ -85,9 +92,52 @@ impl PostgresExecution {
         (self.cursor, self.written) = (None, None);
     }
 
+    /// Leaves no value of a `CALL` in the session, which a pooler may lend to others.
+    async fn empty_settings(&mut self) {
+        for name in std::mem::take(&mut self.lent) {
+            // When it fails, the connection is lost or its transaction failed.
+            let _ = self
+                .run(&format!("SELECT set_config('{name}', '', false)"))
+                .await;
+        }
+    }
+
+    /// Gives what a procedure returns. That has no cursor, and no query can hold a CALL: the
+    /// values are bound to settings, which the statement then reads.
+    async fn call(&mut self, statement: &str, given: &Values, values: &[Text]) -> Result<()> {
+        // In a transaction, they go away with it. Outside, the procedure may commit, so nothing
+        // can hold both, and a pooler may send the CALL to another connection: with a name that
+        // nobody else has, it is refused there, and never reads the value of somebody else.
+        let local = self.inside().await.map_err(error)?;
+        let run = RandomState::new().hash_one(0);
+        let name = |n: usize| format!("rowdeo.v{run:016x}_{n}");
+        for (index, Text(value)) in values.iter().enumerate() {
+            let Some(value) = value else { continue };
+            let name = name(index + 1);
+            if !local {
+                self.lent.push(name.clone());
+            }
+            let client = &self.connection.client;
+            client
+                .query("SELECT set_config($1, $2, $3)", &[&name, value, &local])
+                .await
+                .map_err(error)?;
+        }
+        let (sql, _) = bind(statement, DIALECT, given, false, |n| {
+            match values[n - 1].0 {
+                None => "NULL".into(),
+                Some(_) => format!("current_setting('{}')", name(n)),
+            }
+        })?;
+        let rows = self.connection.client.simple_query_raw(&sql).await;
+        self.rows = Some(Box::pin(rows.map_err(|error| error_in(error, &sql))?));
+        Ok(())
+    }
+
     /// After the last row, or the last statement.
     async fn end(&mut self) -> Result<()> {
         self.rows = None;
+        self.empty_settings().await;
         if let Some(cursor) = self.cursor.take() {
             self.run("CLOSE rowdeo_values").await?;
             if cursor.own && !self.connector.read_only {
@@ -178,25 +228,12 @@ impl Execution for PostgresExecution {
             self.written = Some(written.map_err(|error| error_in(error, &sql))?);
             return Ok(columns);
         }
-        // What a procedure gives back has no cursor either, and no query can hold a CALL. The
-        // values are bound to settings of this connection, which the statement then reads.
         if verb(statement, DIALECT) == "CALL" {
-            let mut nulls = vec![];
-            for (index, Text(value)) in values.iter().enumerate() {
-                nulls.push(value.is_none());
-                let set = format!("SELECT set_config('rowdeo.v{}', $1, false)", index + 1);
-                client
-                    .query(&set, &[&value.as_deref().unwrap_or_default()])
-                    .await
-                    .map_err(error)?;
+            let called = self.call(statement, given, &values).await;
+            if called.is_err() {
+                self.empty_settings().await;
             }
-            let (sql, _) = bind(statement, DIALECT, given, false, |n| match nulls[n - 1] {
-                true => "NULL".into(),
-                false => format!("current_setting('rowdeo.v{n}')"),
-            })?;
-            let rows = client.simple_query_raw(&sql).await;
-            self.rows = Some(Box::pin(rows.map_err(|error| error_in(error, &sql))?));
-            return Ok(columns);
+            return called.map(|()| columns);
         }
         // Texts already, and nothing takes its rows from it.
         if tokens(statement, DIALECT)
@@ -267,7 +304,15 @@ impl Execution for PostgresExecution {
         // Of the last FETCH.
         let mut fetched = 0;
         while !batch.is_full(max_rows) {
-            match rows.next().await.transpose().map_err(error)? {
+            let message = match rows.next().await.transpose() {
+                Ok(message) => message,
+                Err(failed) => {
+                    self.rows = None;
+                    self.empty_settings().await;
+                    return Err(error(failed));
+                }
+            };
+            match message {
                 Some(SimpleQueryMessage::Row(row)) => {
                     let cells = (0..row.len()).map(|i| Ok(row.try_get(i)?.map(str::to_owned)));
                     batch.push(cells.collect::<Result<_, _>>().map_err(error)?);

@@ -16,6 +16,7 @@ pub mod keep;
 pub mod layout;
 pub mod lex;
 pub mod list;
+pub mod migrations;
 mod place;
 pub mod plan;
 mod product;

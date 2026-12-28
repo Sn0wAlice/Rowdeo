@@ -78,6 +78,7 @@ const fn product(id: &'static str, name: &'static str) -> Product {
             transactions: false,
             actions: action::ACTIONS,
             indexes: true,
+            migrations: false,
             structure: true,
             editor: design::EDITOR,
             diagram: Some(Container::Database),

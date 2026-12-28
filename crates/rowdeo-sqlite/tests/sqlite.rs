@@ -1264,6 +1264,23 @@ async fn renames_empties_and_drops() {
     rowdeo_testkit::check_actions(&SqliteDriver, "sqlite", site).await;
 }
 
+#[tokio::test]
+async fn reads_the_migrations() {
+    let folder = Folder::new();
+    let session = folder.connect(false).await;
+    let reader = folder.connect(true).await;
+    rowdeo_testkit::check_migrations(
+        &SqliteDriver,
+        "sqlite",
+        [&*session, &*reader],
+        &[],
+        "",
+        ["text", "int", "boolean"],
+        "",
+    )
+    .await;
+}
+
 /// The number of a row needs no index.
 #[tokio::test]
 async fn checks_the_indexes() {
