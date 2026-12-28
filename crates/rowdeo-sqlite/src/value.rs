@@ -139,16 +139,29 @@ pub fn typed(typed: &Cell, affinity: Affinity, before: Option<&Value>) -> Result
 
 /// What a statement takes for its `:name`. A column turns a text into its own type, but nothing does
 /// in `count(*) > :n`: there, no number is above a text. So a number that reads back as it was
-/// typed is one.
-pub fn bound(statement: &str, values: &Values) -> Result<(String, Vec<Value>)> {
-    let (sql, cells) = bind(statement, DIALECT, values, false, |n| format!("?{n}"))?;
-    let values = cells.into_iter().map(|cell| match cell {
+/// typed is one. `place` is what stands for the nth value in the statement.
+pub fn bound(
+    statement: &str,
+    values: &Values,
+    place: fn(usize, &Value) -> String,
+) -> Result<(String, Vec<Value>)> {
+    let (_, cells) = bind(statement, DIALECT, values, false, |n| format!("?{n}"))?;
+    let typed = cells.into_iter().map(|cell| match cell {
         None => Value::Null,
         Some(typed) => number(&typed)
             .filter(|number| text(number).as_deref() == Some(&*typed))
             .unwrap_or(Value::Text(typed)),
     });
-    Ok((sql, values.collect()))
+    let bound: Vec<_> = typed.collect();
+    let (sql, _) = bind(statement, DIALECT, values, false, |n| {
+        place(n, &bound[n - 1])
+    })?;
+    Ok((sql, bound))
+}
+
+/// For the protocols that carry the type of each value.
+pub fn numbered(n: usize, _: &Value) -> String {
+    format!("?{n}")
 }
 
 /// A column may turn a value into another: `007` into 7, or a long integer into a rounded real.
@@ -211,7 +224,7 @@ mod tests {
         let typed = ["5", "1.5", "007", "1.50", "x"];
         let values = typed.map(|text| (format!("p{text}").replace('.', "_"), Some(text.into())));
         let sql = "select :p5, :p1_5, :p007, :p1_50, :px, :p5";
-        let (sql, values) = bound(sql, &values.into()).unwrap();
+        let (sql, values) = bound(sql, &values.into(), numbered).unwrap();
         assert_eq!(sql, "select ?1, ?2, ?3, ?4, ?5, ?1");
         let text = |text: &str| Value::Text(text.into());
         let numbers = [Value::Integer(5), Value::Real(1.5)];

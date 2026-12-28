@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { agreeToRead } from "./billed.ts";
 import type { Connections } from "./connections.ts";
 import { driverIcon } from "./icons.ts";
 import type { Connection } from "./messages.ts";
@@ -95,7 +96,7 @@ export class SearchView implements vscode.TreeDataProvider<Item>, vscode.Disposa
       throw new Error(`The search does not work with ${product?.name ?? "this database"} yet`);
     }
     const asked = await this.#ask([connection.name, ...path].join(" › "));
-    if (asked) {
+    if (asked && (!asked.values || (await agreeToRead(connection, "every table")))) {
       await this.#run(where, { ...asked, path });
     }
   }

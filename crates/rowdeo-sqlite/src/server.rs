@@ -10,10 +10,10 @@ use std::{
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{
-    Request, StatusCode,
+    Method, Request, StatusCode,
     body::{Bytes, Incoming},
     client::conn::http1::{self, SendRequest},
-    header::{AUTHORIZATION, HOST, HeaderValue},
+    header::{AUTHORIZATION, CONTENT_TYPE, HOST, HeaderValue, USER_AGENT},
 };
 use hyper_util::rt::TokioIo;
 use rowdeo_core::{
@@ -78,14 +78,14 @@ impl Server {
         })
     }
 
-    pub async fn connect(&self) -> Result<ServerConnection> {
+    /// Where requests go, and a second handle to close it at any time.
+    pub async fn dial(&self) -> Result<(Sender, Arc<Socket>)> {
         let stream = TcpStream::connect((&*self.host, self.port)).await;
         let stream = stream.and_then(|stream| {
             stream.set_nodelay(true)?;
             stream.into_std()
         });
         let stream = stream.map_err(connection_error)?;
-        // A second handle, to close it at any time.
         let socket = stream.try_clone().map_err(connection_error)?;
         let stream = TcpStream::from_std(stream).map_err(connection_error)?;
         let sender = match &self.tls {
@@ -97,9 +97,33 @@ impl Server {
             }
             None => open(stream).await?,
         };
+        Ok((sender, Arc::new(socket)))
+    }
+
+    /// With the token, if there is one.
+    pub fn request(
+        &self,
+        method: Method,
+        path: &str,
+        body: String,
+    ) -> Result<Request<Full<Bytes>>> {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(HOST, &self.host_header)
+            .header(USER_AGENT, "Rowdeo")
+            .header(CONTENT_TYPE, "application/json");
+        if let Some(authorization) = &self.authorization {
+            request = request.header(AUTHORIZATION, authorization);
+        }
+        request.body(Full::from(body)).map_err(connection_error)
+    }
+
+    pub async fn connect(&self) -> Result<ServerConnection> {
+        let (sender, socket) = self.dial().await?;
         Ok(ServerConnection {
             sender: Some(sender),
-            socket: Arc::new(socket),
+            socket,
             host: self.host_header.clone(),
             authorization: self.authorization.clone(),
             baton: None,
@@ -109,9 +133,11 @@ impl Server {
     }
 }
 
+pub type Sender = SendRequest<Full<Bytes>>;
+
 async fn open(
     stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
-) -> Result<SendRequest<Full<Bytes>>> {
+) -> Result<Sender> {
     let (sender, connection) = http1::handshake(TokioIo::new(stream))
         .await
         .map_err(connection_error)?;
@@ -120,7 +146,7 @@ async fn open(
     Ok(sender)
 }
 
-fn connection_error(error: impl std::error::Error) -> Error {
+pub fn connection_error(error: impl std::error::Error) -> Error {
     let mut message = format!("error talking to the server: {error}");
     let mut source = error.source();
     while let Some(cause) = source {
@@ -134,7 +160,7 @@ fn connection_error(error: impl std::error::Error) -> Error {
 /// It has 128 of them for everyone, and forgets one after 10 seconds: `drop` gives it back at once.
 pub struct ServerConnection {
     /// `None` once dropped.
-    sender: Option<SendRequest<Full<Bytes>>>,
+    sender: Option<Sender>,
     socket: Arc<Socket>,
     host: HeaderValue,
     authorization: Option<HeaderValue>,
@@ -432,7 +458,7 @@ impl Execution for ServerConnection {
     }
 
     async fn start_with(&mut self, statement: &str, values: &Values) -> Result<Vec<Column>> {
-        let (sql, values) = value::bound(statement, values)?;
+        let (sql, values) = value::bound(statement, values, value::numbered)?;
         self.run(&sql, values).await
     }
 

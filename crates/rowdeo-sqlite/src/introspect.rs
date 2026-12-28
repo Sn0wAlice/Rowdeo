@@ -33,6 +33,9 @@ pub struct Column {
     pub affinity: Affinity,
 }
 
+/// The names of the number of a row. Without quotes, unlike those of columns.
+const NUMBER: [&str; 3] = ["rowid", "_rowid_", "oid"];
+
 impl Table {
     /// SQL for one of its columns. The row number loses its meaning between quotes.
     pub fn column(&self, name: &str) -> String {
@@ -40,6 +43,14 @@ impl Table {
             Some(rowid) if rowid == name => rowid.to_owned(),
             _ => quote(name),
         }
+    }
+
+    /// The name of the number that each row has, if they have one.
+    pub fn number(&self) -> Option<&'static str> {
+        let [only] = &*self.order else {
+            return None;
+        };
+        NUMBER.into_iter().find(|name| name == only)
     }
 
     pub fn affinity(&self, name: &str) -> Affinity {
@@ -168,7 +179,7 @@ pub async fn table(connection: &mut dyn Connection, relation: &str) -> Result<Ta
     } else if is_table {
         // A column of the table may have taken the name.
         let free = |name: &&str| !columns.iter().any(|c| c.name.eq_ignore_ascii_case(name));
-        let number = ["rowid", "_rowid_", "oid"].into_iter().find(free);
+        let number = NUMBER.into_iter().find(free);
         order.extend(number.map(str::to_owned));
         if key.is_empty() {
             rowid = number;
@@ -197,14 +208,16 @@ pub async fn table(connection: &mut dyn Connection, relation: &str) -> Result<Ta
 /// The links of a table.
 pub async fn relations(connection: &mut dyn Connection, table: &str) -> Result<Vec<Relation>> {
     // A key may name a table that is not there, leave out the columns when they are the primary
-    // key, and write the names in another case than the table.
+    // key, and write the names in another case than the table. Cloudflare D1 keeps tables that
+    // start with _cf_ for itself, and fails when one is described.
     let sql = r#"SELECT f.id, s.name, f."from", t.name, c.name
         FROM pragma_table_list s
         JOIN pragma_foreign_key_list(s.name) f
         JOIN pragma_table_list t ON t.schema = 'main' AND t.name = f."table" COLLATE NOCASE
+            AND t.name NOT LIKE '\_cf\_%' ESCAPE '\'
         LEFT JOIN pragma_table_xinfo(t.name) c ON CASE WHEN f."to" IS NULL
             THEN c.pk = f.seq + 1 ELSE c.name = f."to" COLLATE NOCASE END
-        WHERE s.schema = 'main' AND s.type = 'table'
+        WHERE s.schema = 'main' AND s.type = 'table' AND s.name NOT LIKE '\_cf\_%' ESCAPE '\'
         ORDER BY s.name, f.id, f.seq"#;
     let rows = connection.query(sql, vec![]).await?;
     let mut keys = relations::foreign_keys(rows.iter().map(|row| {
@@ -222,7 +235,7 @@ pub async fn relations(connection: &mut dyn Connection, table: &str) -> Result<V
     let sql = r"SELECT t.name, c.name, c.type
         FROM pragma_table_list t JOIN pragma_table_xinfo(t.name) c
         WHERE t.schema = 'main' AND (t.type = 'table' OR t.name = ?1)
-            AND t.name NOT LIKE 'sqlite\_%' ESCAPE '\'
+            AND t.name NOT LIKE 'sqlite\_%' ESCAPE '\' AND t.name NOT LIKE '\_cf\_%' ESCAPE '\'
             AND c.hidden <> 1 AND lower(c.name) LIKE '%id'
         ORDER BY t.name, c.cid";
     let rows = connection

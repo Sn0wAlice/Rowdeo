@@ -71,7 +71,7 @@ Only touch the containers of your own project.
 |---|---|---|
 | `postgres` | PostgreSQL, TimescaleDB, YugabyteDB, CockroachDB, Greenplum, QuestDB, RisingWave, H2 | 55400-55499 |
 | `mysql` | MySQL, MariaDB, TiDB, SingleStore, Doris, StarRocks | 55500-55599 |
-| `sqlite` | SQLite, libSQL, PocketBase | 55600-55699 |
+| `sqlite` | SQLite, libSQL, PocketBase, Cloudflare D1 | 55600-55699 |
 | `sqlserver` | SQL Server | 55700-55799 |
 | `duckdb` | DuckDB, DuckLake, Iceberg, CSV, Excel, Parquet, Avro, Arrow | 55800-55899 |
 | `oracle` | Oracle | 55900-55999 |

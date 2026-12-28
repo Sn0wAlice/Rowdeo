@@ -6,6 +6,7 @@ import { Builder } from "./builder.ts";
 import { Combinations } from "./combine.ts";
 import { Completion } from "./completion.ts";
 import { TableActions } from "./actions.ts";
+import { at } from "./account.ts";
 import { addressOf, Connections } from "./connections.ts";
 import { chooseButtons } from "./gridTools.ts";
 import { askGrid } from "./copy.ts";
@@ -26,6 +27,7 @@ import { Agreements } from "./linked.ts";
 import { LibraryView, type LibraryItem } from "./libraryView.ts";
 import type { Action, Connection } from "./messages.ts";
 import { openLive } from "./live.ts";
+import { chooseDatabase } from "./pick.ts";
 import { Plans } from "./plan.ts";
 import { ResultsView } from "./results.ts";
 import { ByTable } from "./byTable.ts";
@@ -184,17 +186,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       })),
       { title: "Run this file on", placeHolder: "Choose a connection" },
     );
-    if (picked) {
-      await workspaceState.update(fileKey(uri), picked.connection.id);
+    const connection = picked && (await chooseDatabase(started, connections, picked.connection));
+    if (connection) {
+      await workspaceState.update(fileKey(uri), connection.id);
       const { textDocuments } = vscode.workspace;
       const document = textDocuments.find((open) => open.uri.toString() === uri.toString());
       if (document) {
-        await speak(document, await started.language(picked.connection.driver));
+        await speak(document, await started.language(connection.driver));
       }
       showStatus();
-      openFor(picked.connection);
+      openFor(connection);
     }
-    return picked?.connection;
+    return connection;
   };
 
   /** The selection of the query file, or all of it, and where it runs. */
@@ -598,7 +601,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     command("generateScript", async (element?: Element) => {
       const sql = element?.type === "node" ? await actions.script(element) : undefined;
       return element?.type === "node" && sql !== undefined
-        ? newQuery(element.connection, sql)
+        ? newQuery(at(element.connection, element.path), sql)
         : undefined;
     }),
     command("newTable", (element?: Element) => design(element, true)),
@@ -614,9 +617,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       openConnectionForm(extensionUri, connections, connection);
       return undefined;
     }),
-    command("newQuery", (element?: Element) =>
-      newQuery(element?.type === "connection" ? element.connection : undefined),
-    ),
+    command("newQuery", async (element?: Element) => {
+      if (element?.type === "node") {
+        return newQuery(at(element.connection, element.path));
+      }
+      if (element?.type !== "connection") {
+        return newQuery();
+      }
+      const connection = await chooseDatabase(started, connections, element.connection);
+      return connection && newQuery(connection);
+    }),
     command("backUp", (element?: Element) => {
       if (element?.type === "connection" || element?.type === "node") {
         backUp(services, element.connection, element.type === "node" ? element.path[0] : undefined);

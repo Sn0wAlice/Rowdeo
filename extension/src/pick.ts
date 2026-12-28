@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
+import { at, isAccount } from "./account.ts";
 import type { Connections } from "./connections.ts";
 import { driverIcon } from "./icons.ts";
 import type { Batch, Column, Connection, Node } from "./messages.ts";
@@ -66,6 +67,30 @@ export async function pickTable(
       return { connection, path, kind: next.node.kind };
     }
   }
+}
+
+/** Where SQL runs: for an account, in the database that the user chooses. */
+export async function chooseDatabase(
+  sidecar: Sidecar,
+  connections: Connections,
+  connection: Connection,
+): Promise<Connection | undefined> {
+  if (!isAccount(connection) || connection.database !== undefined) {
+    return connection;
+  }
+  const sessionId = await connections.session(connection.id);
+  const { nodes } = await sidecar.request<{ nodes: Node[] }>("introspect", { sessionId, path: [] });
+  const names = nodes.map(({ name }) => name);
+  if (names.length === 0) {
+    throw new Error(`${connection.name} has no database yet.`);
+  }
+  const title = `Run on ${connection.name}`;
+  const placeHolder = "Choose a database";
+  const name =
+    names.length === 1
+      ? names[0]
+      : await vscode.window.showQuickPick(names, { title, placeHolder });
+  return name === undefined ? undefined : at(connection, [name]);
 }
 
 /** The first rows of a table. */

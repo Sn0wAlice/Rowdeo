@@ -9,7 +9,7 @@ Logos from [Simple Icons](https://simpleicons.org) (CC0), except:
 - Greenplum: [its own repository](https://github.com/greenplum-db/gpdb-archive) (Apache-2.0),
   without the name;
 - Apache Parquet, Avro and Arrow: there too, under Apache-2.0;
-- CSV and Excel: drawn for Rowdeo;
+- CSV, Excel and D1: drawn for Rowdeo, and D1 is not the logo of Cloudflare;
 - StarRocks: [its own repository](https://github.com/StarRocks/starrocks)
   (`docs/docusaurus/static/img/logo.svg`, Apache-2.0).
 

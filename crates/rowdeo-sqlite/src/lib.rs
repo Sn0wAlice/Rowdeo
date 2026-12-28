@@ -1,7 +1,8 @@
-//! SQLite driver: files, and the libSQL server.
+//! SQLite driver: files, the libSQL server and Cloudflare D1.
 
 mod action;
 mod backup;
+mod d1;
 mod design;
 mod edit;
 mod explore;
@@ -17,7 +18,7 @@ mod value;
 use std::{path::Path, sync::Arc, time::Duration};
 
 use rowdeo_core::{
-    ALL_ROWS, Action, Actions, Address, Applied, Capabilities, Cell, Change, Changes,
+    ALL_ROWS, Action, Actions, Address, Applied, Capabilities, Cell, Change, Changes, Column,
     ConnectConfig, Container, Design, Dialect, Driver, Editing, Error, Execution, Exploration,
     ExploreQuery, Filters, Import, ImportPlan, ImportTable, Kind, Node, NodeKind, Planned, Product,
     Relation, Result, Search, Session, Shape, TableQuery, Target, Way, Work, async_trait,
@@ -53,6 +54,7 @@ const CAPABILITIES: Capabilities = Capabilities {
 };
 
 const POCKETBASE: &str = "pocketbase";
+const D1: &str = "d1";
 
 const PRODUCTS: &[Product] = &[
     Product {
@@ -100,6 +102,27 @@ const PRODUCTS: &[Product] = &[
             ..CAPABILITIES
         },
     },
+    Product {
+        id: D1,
+        name: "Cloudflare D1",
+        address: Address::Account,
+        // Checked on each database: Cloudflare refuses the writes of a token that may only read.
+        read_only: true,
+        hint: Some(
+            "A token for one account, with \"D1 Read\", or \"D1 Edit\" to write. Rowdeo finds the databases.",
+        ),
+        capabilities: Capabilities {
+            new_table: Some(Container::Database),
+            // It takes 100 values at most.
+            lists: false,
+            // It refuses BEGIN.
+            transactions: false,
+            editor: None,
+            backup: false,
+            restore: false,
+            ..CAPABILITIES
+        },
+    },
 ];
 
 pub struct SqliteDriver;
@@ -135,6 +158,19 @@ impl Driver for SqliteDriver {
         product: &'static Product,
         config: ConnectConfig,
     ) -> Result<Arc<dyn Session>> {
+        if product.id == D1 {
+            let id = config.user.clone();
+            let server = d1::cloudflare(config.password.clone());
+            return connect_d1(
+                server,
+                &id,
+                d1::API,
+                None,
+                config.read_only,
+                config.database,
+            )
+            .await;
+        }
         let read_only = config.read_only;
         let connector = match &config.file {
             Some(file) => Connector::File(file::File::new(file, read_only)?),
@@ -164,6 +200,37 @@ impl Driver for SqliteDriver {
     }
 }
 
+/// The account that `id` names, or the only one of the token. Public for the tests, which have a
+/// server of their own: a connection never goes elsewhere than to `d1::cloudflare`.
+#[doc(hidden)]
+pub async fn connect_d1(
+    server: ConnectConfig,
+    id: &str,
+    api: &str,
+    root: Option<&str>,
+    read_only: bool,
+    database: Option<String>,
+) -> Result<Arc<dyn Session>> {
+    let account = d1::Account::open(server, id, api, root, read_only, database).await?;
+    let account = Arc::new(account);
+    let names = account.names();
+    if let Some(first) = names.first().filter(|_| read_only) {
+        // Says at once that the token may write, rather than when a database opens.
+        let database = account.default();
+        account
+            .connect(Some(database.as_ref().unwrap_or(first)))
+            .await?;
+    }
+    let count = names.len();
+    let plural = if count == 1 { "" } else { "s" };
+    Ok(Arc::new(SqliteSession {
+        version: format!("Cloudflare D1 ({count} database{plural})"),
+        is_pocketbase: false,
+        connector: Connector::Account(account),
+        read_only,
+    }))
+}
+
 fn no_answer() -> Error {
     Error::Connection("the server did not answer in time".into())
 }
@@ -179,11 +246,22 @@ trait Connection: Execution {
     async fn wait_for_locks(&mut self, _time: Duration) -> Result<()> {
         Ok(())
     }
+
+    /// Each row that a statement reads is counted, and may be paid.
+    fn is_billed(&self) -> bool {
+        false
+    }
+
+    /// The next statements have these columns: a protocol that rounds numbers can then ask for
+    /// each value in a way that keeps it. With `pages`, they read a whole table.
+    fn expect(&mut self, _columns: Vec<Column>, _pages: Option<d1::Pages>) {}
 }
 
 enum Connector {
     File(file::File),
     Server(server::Server),
+    /// Its databases are the first level of the tree.
+    Account(Arc<d1::Account>),
 }
 
 impl Connector {
@@ -194,6 +272,7 @@ impl Connector {
                 let connecting = timeout(CONNECT_TIMEOUT, server.connect()).await;
                 Box::new(connecting.map_err(|_| no_answer())??)
             }
+            Self::Account(account) => Box::new(account.connect(None).await?),
         })
     }
 }
@@ -212,7 +291,52 @@ impl Session for SqliteSession {
         self.version.clone()
     }
 
+    fn location(&self) -> Vec<String> {
+        match &self.connector {
+            Connector::Account(account) => account.default().into_iter().collect(),
+            _ => vec![],
+        }
+    }
+
+    fn reach(&self, path: &[String]) -> Result<()> {
+        match (path.first(), self.location().first()) {
+            (Some(asked), Some(own)) if self.is_account() && asked != own => {
+                Err(Error::Unsupported(format!(
+                    "This query runs in the database {own}, and D1 cannot read {asked} from there."
+                )))
+            }
+            _ => Ok(()),
+        }
+    }
+
     async fn introspect(&self, path: &[String]) -> Result<Vec<Node>> {
+        if let Connector::Account(account) = &self.connector {
+            let database = |name| Node {
+                kind: NodeKind::Database,
+                name,
+                detail: None,
+            };
+            return match path {
+                [] => Ok(account
+                    .databases()
+                    .await?
+                    .into_iter()
+                    .map(database)
+                    .collect()),
+                [name] => {
+                    let mut connection = account.connect(Some(name)).await?;
+                    let mut nodes = introspect::tables(&mut connection).await?;
+                    // Those of the storage of D1, which nobody can read.
+                    nodes.retain(|node| !node.name.starts_with("_cf_"));
+                    Ok(nodes)
+                }
+                [_, _] => {
+                    let (mut connection, relation) = self.at(path).await?;
+                    introspect::columns(&mut *connection, relation).await
+                }
+                _ => Ok(vec![]),
+            };
+        }
         let mut connection = self.connector.connect().await?;
         match path {
             [] => introspect::tables(&mut *connection).await,
@@ -238,8 +362,8 @@ impl Session for SqliteSession {
     }
 
     async fn open_table(&self, query: &TableQuery) -> Result<(Box<dyn Execution>, String)> {
-        let mut connection = self.connector.connect().await?;
-        let table = introspect::table(&mut *connection, table_name(&query.path)?).await?;
+        let (mut connection, name) = self.at(&query.path).await?;
+        let table = introspect::table(&mut *connection, name).await?;
         let key: Vec<_> = table.key.iter().map(|name| table.column(name)).collect();
         let mut statement = query.select(&table.name, &key.join(", "), |name| table.column(name));
         if let Some(rowid) = table.rowid
@@ -247,12 +371,24 @@ impl Session for SqliteSession {
         {
             statement = statement.replacen('*', &format!("{rowid}, *"), 1);
         }
+        let rowid = table.rowid.filter(|_| query.limit != ALL_ROWS);
+        let columns = rowid.map(|name| (name, "INTEGER")).into_iter();
+        let others = table.columns.iter().map(|c| (&*c.name, &*c.type_name));
+        let columns = columns.chain(others).map(|(name, type_name)| Column {
+            name: name.into(),
+            type_name: file::type_name(Some(type_name)),
+        });
+        let whole = query.limit == ALL_ROWS && query.sort.is_none();
+        let pages = table.number().filter(|_| whole);
+        let pages =
+            pages.map(|rowid| d1::Pages::new(table.name.clone(), rowid, query.filter.clone()));
+        connection.expect(columns.collect(), pages);
         Ok((connection, statement))
     }
 
     async fn search(&self, path: &[String], text: &str) -> Result<Search> {
-        let mut connection = self.connector.connect().await?;
-        let table = introspect::table(&mut *connection, table_name(path)?).await?;
+        let (mut connection, name) = self.at(path).await?;
+        let table = introspect::table(&mut *connection, name).await?;
         // Any column can hold any type, and the text of a binary value is not what the grid shows.
         let text_sql = value::literal(&Value::Text(text.into()));
         let columns = table.columns.iter().map(|column| {
@@ -266,13 +402,17 @@ impl Session for SqliteSession {
     }
 
     async fn relations(&self, path: &[String]) -> Result<Vec<Relation>> {
-        let mut connection = self.connector.connect().await?;
-        introspect::relations(&mut *connection, table_name(path)?).await
+        let (mut connection, name) = self.at(path).await?;
+        let mut relations = introspect::relations(&mut *connection, name).await?;
+        for relation in &mut relations {
+            relation.path.splice(0..0, path[..path.len() - 1].to_vec());
+        }
+        Ok(relations)
     }
 
     async fn definition(&self, path: &[String]) -> Result<Option<String>> {
-        let mut connection = self.connector.connect().await?;
-        introspect::definition(&mut *connection, table_name(path)?).await
+        let (mut connection, name) = self.at(path).await?;
+        introspect::definition(&mut *connection, name).await
     }
 
     async fn plan_action(
@@ -281,18 +421,17 @@ impl Session for SqliteSession {
         kind: NodeKind,
         action: &Action,
     ) -> Result<Planned> {
-        let mut connection = self.connector.connect().await?;
-        action::plan(&mut *connection, table_name(path)?, kind, action).await
+        let (mut connection, name) = self.at(path).await?;
+        action::plan(&mut *connection, name, kind, action).await
     }
 
     async fn act(&self, path: &[String], _action: &Action, sql: &str) -> Result<()> {
-        table_name(path)?;
-        action::run(&mut *self.connector.connect().await?, sql).await
+        action::run(&mut *self.at(path).await?.0, sql).await
     }
 
     async fn design(&self, path: &[String]) -> Result<Design> {
-        let mut connection = self.connector.connect().await?;
-        design::read(&mut *connection, table_name(path)?).await
+        let (mut connection, name) = self.at(path).await?;
+        design::read(&mut *connection, name).await
     }
 
     async fn plan_design(
@@ -302,10 +441,10 @@ impl Session for SqliteSession {
         changes: &Changes,
         create: bool,
     ) -> Result<Work> {
-        let mut connection = self.connector.connect().await?;
+        let (mut connection, name) = self.at(path).await?;
         design::plan(
             &mut *connection,
-            table_name(path)?,
+            name,
             known,
             changes,
             create,
@@ -319,43 +458,57 @@ impl Session for SqliteSession {
     }
 
     async fn filters(&self, path: &[String]) -> Result<Filters> {
-        let mut connection = self.connector.connect().await?;
-        explore::filters(&mut *connection, table_name(path)?).await
+        let (mut connection, name) = self.at(path).await?;
+        explore::filters(&mut *connection, name).await
     }
 
     async fn target(&self, path: &[String]) -> Result<Target> {
-        let mut connection = self.connector.connect().await?;
-        let table = introspect::table(&mut *connection, table_name(path)?).await?;
+        let (mut connection, name) = self.at(path).await?;
+        let table = introspect::table(&mut *connection, name).await?;
         Ok(script::target(table))
     }
 
     async fn explore(&self, query: &ExploreQuery) -> Result<(Box<dyn Execution>, Exploration)> {
-        let mut connection = self.connector.connect().await?;
-        let table = table_name(&query.path)?;
+        let (mut connection, table) = self.at(&query.path).await?;
         let exploration = explore::plan(&mut *connection, table, query).await?;
+        let columns = ["part", "value", "upper", "count", "filter"].map(|name| Column {
+            name: name.into(),
+            type_name: file::type_name(None),
+        });
+        connection.expect(columns.into(), None);
         Ok((connection, exploration))
     }
 
     async fn editing(&self, path: &[String]) -> Result<Editing> {
-        let name = table_name(path)?;
+        let name = path.last().map_or("", |name| &**name);
         // PocketBase keeps its own tables in memory while it runs: the definition of the
         // collections, its settings and its accounts only change through it.
         if self.read_only || (self.is_pocketbase && name.starts_with('_')) {
             return Ok(Editing::default());
         }
-        let mut connection = self.connector.connect().await?;
+        let (mut connection, name) = self.at(path).await?;
         Ok(introspect::table(&mut *connection, name).await?.editing())
     }
 
     async fn preview(&self, path: &[String], changes: &[Change]) -> Result<String> {
-        let mut connection = self.connector.connect().await?;
-        let table = introspect::table(&mut *connection, table_name(path)?).await?;
+        if let (Connector::Account(account), [database, name]) = (&self.connector, path) {
+            let mut connection = account.connect(Some(database)).await?;
+            let table = introspect::table(&mut connection, name).await?;
+            return connection.preview(&table, changes).await;
+        }
+        let (mut connection, name) = self.at(path).await?;
+        let table = introspect::table(&mut *connection, name).await?;
         edit::preview(&mut *connection, &table, changes).await
     }
 
     async fn apply(&self, path: &[String], changes: &[Change]) -> Result<Applied> {
-        let mut connection = self.connector.connect().await?;
-        let table = introspect::table(&mut *connection, table_name(path)?).await?;
+        if let (Connector::Account(account), [database, name]) = (&self.connector, path) {
+            let mut connection = account.connect(Some(database)).await?;
+            let table = introspect::table(&mut connection, name).await?;
+            return connection.apply(&table, changes).await;
+        }
+        let (mut connection, name) = self.at(path).await?;
+        let table = introspect::table(&mut *connection, name).await?;
         edit::apply(&mut *connection, &table, changes).await
     }
 
@@ -368,6 +521,11 @@ impl Session for SqliteSession {
     }
 
     async fn import(&self, table: &ImportTable) -> Result<(Box<dyn Import>, ImportPlan)> {
+        if let (Connector::Account(account), [database, name]) = (&self.connector, &*table.path) {
+            let connection = account.connect(Some(database)).await?;
+            let (import, plan) = d1::D1Import::new(connection, table, name).await?;
+            return Ok((Box::new(import), plan));
+        }
         let name = table_name(&table.path)?;
         if self.is_pocketbase && (table.create || name.starts_with('_')) {
             return Err(Error::Unsupported(
@@ -391,10 +549,26 @@ impl Session for SqliteSession {
 }
 
 impl SqliteSession {
+    fn is_account(&self) -> bool {
+        matches!(self.connector, Connector::Account(_))
+    }
+
+    /// A connection where the table at `path` is, and the name of the table.
+    async fn at<'a>(&self, path: &'a [String]) -> Result<(Box<dyn Connection>, &'a str)> {
+        if let (Connector::Account(account), [database, name]) = (&self.connector, path) {
+            return Ok((Box::new(account.connect(Some(database)).await?), name));
+        }
+        let name = match self.is_account() {
+            true => table_name(&[])?,
+            false => table_name(path)?,
+        };
+        Ok((self.connector.connect().await?, name))
+    }
+
     fn file(&self) -> Result<file::File> {
         match &self.connector {
             Connector::File(file) => Ok(file.clone()),
-            Connector::Server(_) => Err(Error::Unsupported(
+            _ => Err(Error::Unsupported(
                 "Rowdeo cannot back up this database".into(),
             )),
         }

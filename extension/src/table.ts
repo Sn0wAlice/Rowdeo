@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
+import { agreeToRead } from "./billed.ts";
 import type { Connections } from "./connections.ts";
 import type { ByTable } from "./byTable.ts";
 import { chooseFormat } from "./chooseFormat.ts";
@@ -306,6 +307,10 @@ export class TableTabs {
           break;
         case "explore":
           keepIfFiltered(message.filter);
+          if (message.whole && !(await agreeToRead(connection, `all of ${path.at(-1) ?? ""}`))) {
+            post({ type: "error", id: message.id, message: "The whole table was not read." });
+            break;
+          }
           await explore(message);
           break;
         case "load":

@@ -22,6 +22,8 @@ const WHOLE_ROWS: u32 = 1_000_000;
 const WHOLE_BYTES: i64 = 512 << 20;
 /// Otherwise, this many.
 const SOME_ROWS: u32 = 100_000;
+/// Where each row read counts, and each column reads them again.
+const BILLED_ROWS: u32 = 10_000;
 
 pub async fn plan(
     connection: &mut dyn Connection,
@@ -133,17 +135,21 @@ async fn scope(
     table: &Table,
     whole: bool,
 ) -> Result<(Scope, Option<u64>)> {
-    let first = Scope::First {
-        rows: SOME_ROWS.into(),
+    let some = if connection.is_billed() {
+        BILLED_ROWS
+    } else {
+        SOME_ROWS
     };
+    let first = Scope::First { rows: some.into() };
     // A view can take long to count, and what is behind a virtual table is unknown.
     if whole || table.order.is_empty() {
         return Ok((if whole { Scope::Whole } else { first }, None));
     }
     // That of the file: SQLite does not tell the size of each table.
     let sql = "SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()";
-    let bytes = number(connection, sql).await?;
-    let most = if bytes <= WHOLE_BYTES {
+    let most = if connection.is_billed() {
+        BILLED_ROWS
+    } else if number(connection, sql).await? <= WHOLE_BYTES {
         WHOLE_ROWS
     } else {
         SOME_ROWS
@@ -168,6 +174,18 @@ async fn number(connection: &mut dyn Connection, sql: &str) -> Result<i64> {
     })
 }
 
+/// D1 takes five terms at most: beyond, they go in groups.
+fn union(mut terms: Vec<String>) -> String {
+    while terms.len() > 5 {
+        let group = |terms: &[String]| match terms {
+            [only] => only.clone(),
+            _ => format!("SELECT * FROM ({})", terms.join(" UNION ALL ")),
+        };
+        terms = terms.chunks(5).map(group).collect();
+    }
+    terms.join(" UNION ALL ")
+}
+
 fn literal(text: String) -> String {
     value::literal(&Value::Text(text))
 }
@@ -189,17 +207,20 @@ fn statement(column: &Explored, sql: &str, from: &str, narrow: &str) -> String {
             COALESCE(sum(n) FILTER (WHERE v IS NOT NULL), 0) AS filled FROM g)"
     );
     // `quote` stops at a zero character.
-    let common = format!(
-        "SELECT 'rows' AS part, NULL AS value, NULL AS upper, n AS count, NULL AS filter FROM c
-        UNION ALL SELECT 'filled', NULL, NULL, filled, NULL FROM c
-        UNION ALL SELECT 'distinct', NULL, NULL, different, NULL FROM c
-        UNION ALL SELECT * FROM (SELECT 'value', CASE typeof(v) WHEN 'text' THEN substr(v, 1, {LONGEST})
+    let mut parts = vec![
+        "SELECT 'rows' AS part, NULL AS value, NULL AS upper, n AS count, NULL AS filter FROM c"
+            .to_owned(),
+        "SELECT 'filled', NULL, NULL, filled, NULL FROM c".into(),
+        "SELECT 'distinct', NULL, NULL, different, NULL FROM c".into(),
+    ];
+    parts.push(format!(
+        "SELECT * FROM (SELECT 'value', CASE typeof(v) WHEN 'text' THEN substr(v, 1, {LONGEST})
                 WHEN 'blob' THEN quote(substr(v, 1, {LONGEST} / 2)) ELSE v END, NULL, n,
             CASE WHEN length(v) <= {LONGEST} AND (typeof(v) <> 'text' OR instr(v, char(0)) = 0)
                 THEN {} || quote(v) END
             FROM g WHERE v IS NOT NULL ORDER BY n DESC, v LIMIT {VALUES})",
         literal(format!("{narrow}{sql} = "))
-    );
+    ));
     // Each bin of `b` from its lower bound to the next one, empty ones included.
     let every = "i AS (SELECT min(k) AS k, max(k) AS last FROM b GROUP BY NULL
         UNION ALL SELECT k + 1, last FROM i WHERE k < last)";
@@ -228,6 +249,18 @@ fn statement(column: &Explored, sql: &str, from: &str, narrow: &str) -> String {
                 literal(format!("{narrow}{sql} >= ")),
                 literal(format!(" AND {sql} < ")),
             );
+            parts.extend([
+                "SELECT 'min', min(x), NULL, NULL, NULL FROM f GROUP BY NULL".into(),
+                "SELECT 'max', max(x), NULL, NULL, NULL FROM f GROUP BY NULL".into(),
+                "SELECT 'mean', sum(x * 1.0 * n) / sum(n), NULL, NULL, NULL FROM f
+                    GROUP BY NULL HAVING sum(n) = (SELECT filled FROM c)"
+                    .into(),
+                format!(
+                    "SELECT * FROM (SELECT 'bin', {low}, {high}, COALESCE(b.n, 0),
+                    {from} || {low} || {to} || {high}
+                    FROM i CROSS JOIN t LEFT JOIN b USING (k) ORDER BY k)"
+                ),
+            ]);
             format!(
                 "{groups},
                 f AS (SELECT v AS x, n FROM g
@@ -246,17 +279,10 @@ fn statement(column: &Explored, sql: &str, from: &str, narrow: &str) -> String {
                     CASE WHEN typeof(x) = 'integer' AND {whole} THEN x / step - (x % step < 0)
                         ELSE CAST(x / step AS INTEGER) - (x < 0) END AS k FROM f CROSS JOIN t),
                 b AS MATERIALIZED (SELECT k - (x < {}) + (x >= {}) AS k, sum(n) AS n FROM j GROUP BY 1),
-                {every}
-                {common}
-                UNION ALL SELECT 'min', min(x), NULL, NULL, NULL FROM f GROUP BY NULL
-                UNION ALL SELECT 'max', max(x), NULL, NULL, NULL FROM f GROUP BY NULL
-                UNION ALL SELECT 'mean', sum(x * 1.0 * n) / sum(n), NULL, NULL, NULL FROM f
-                    GROUP BY NULL HAVING sum(n) = (SELECT filled FROM c)
-                UNION ALL SELECT * FROM (SELECT 'bin', {low}, {high}, COALESCE(b.n, 0),
-                    {from} || {low} || {to} || {high}
-                    FROM i CROSS JOIN t LEFT JOIN b USING (k) ORDER BY k)",
+                {every} {}",
                 edge("k"),
                 edge("k + 1"),
+                union(parts),
             )
         }
         Measure::Time => {
@@ -277,6 +303,15 @@ fn statement(column: &Explored, sql: &str, from: &str, narrow: &str) -> String {
                 literal(format!(" AND {read} < ")),
             );
             // After the year 9999, there is no bound to write.
+            parts.extend([
+                "SELECT 'min', min(d), NULL, NULL, NULL FROM f GROUP BY NULL".into(),
+                "SELECT 'max', max(d), NULL, NULL, NULL FROM f GROUP BY NULL".into(),
+                format!(
+                    "SELECT * FROM (SELECT 'bin', {low}, COALESCE({high}, '9999-12-31 23:59:59'),
+                    COALESCE(b.n, 0), {from} || quote({low}) || COALESCE({to} || '''' || ({high}) || '''', '')
+                    FROM i CROSS JOIN t LEFT JOIN b USING (k) ORDER BY k)"
+                ),
+            ]);
             format!(
                 "{groups},
                 f AS MATERIALIZED (SELECT datetime(v) AS d,
@@ -290,19 +325,14 @@ fn statement(column: &Explored, sql: &str, from: &str, narrow: &str) -> String {
                     ELSE substr(d, 1, 4) * 12 + substr(d, 6, 2) - 1 END AS at,
                     COALESCE(seconds, months) AS width FROM f CROSS JOIN t),
                 b AS MATERIALIZED (SELECT at / width - (at % width < 0) AS k, sum(n) AS n FROM j GROUP BY 1),
-                {every}
-                {common}
-                UNION ALL SELECT 'min', min(d), NULL, NULL, NULL FROM f GROUP BY NULL
-                UNION ALL SELECT 'max', max(d), NULL, NULL, NULL FROM f GROUP BY NULL
-                UNION ALL SELECT * FROM (SELECT 'bin', {low}, COALESCE({high}, '9999-12-31 23:59:59'),
-                    COALESCE(b.n, 0), {from} || quote({low}) || COALESCE({to} || '''' || ({high}) || '''', '')
-                    FROM i CROSS JOIN t LEFT JOIN b USING (k) ORDER BY k)",
+                {every} {}",
                 step("span", &days, 1),
                 step("span", &SECONDS, 1),
                 step("span", &MONTHS, 30 * DAY),
+                union(parts),
             )
         }
-        Measure::Value | Measure::Other => format!("{groups} {common}"),
+        Measure::Value | Measure::Other => format!("{groups} {}", union(parts)),
     }
 }
 
@@ -362,6 +392,6 @@ fn correlation(columns: &[Explored], table: &Table, from: &str) -> Option<String
         SELECT 'correlation' AS part, a AS value, b AS upper,
             CASE WHEN ab < 0 THEN -y ELSE y END AS count, NULL AS filter
         FROM best CROSS JOIN root WHERE i = 40",
-        sums.join(" UNION ALL ")
+        union(sums)
     ))
 }

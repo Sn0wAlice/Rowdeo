@@ -36,6 +36,7 @@ Where the limits are depends on the database:
 | [PostgreSQL](PostgreSQL#exploring), Greenplum | 1 million rows and 512 MB | A sample |
 | TimescaleDB | 1 million rows and 512 MB | A sample. The first 100,000 rows of a hypertable with compressed chunks, whatever its size. |
 | [ClickHouse](ClickHouse#exploring) | 10 million rows and 4 GB | A sample if the table was created for it, otherwise the first million rows |
+| [Cloudflare D1](Cloudflare-D1#rows-read-are-counted) | 10,000 rows | The first 10,000 rows |
 | [SQLite, PocketBase, libSQL](SQLite#exploring) | 1 million rows and 512 MB, or 100,000 rows in a bigger file | The first 100,000 rows |
 | [DuckDB, CSV, Parquet, Excel, Avro, Arrow](DuckDB#exploring) | 10 million rows, or 256 MB for a data file | A sample of about 100,000 rows, or the first ones for views and data files |
 | [MySQL, MariaDB, TiDB, SingleStore, Apache Doris, StarRocks](MySQL#exploring) | 200,000 rows and 512 MB | The first 100,000 rows |

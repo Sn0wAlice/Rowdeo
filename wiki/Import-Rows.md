@@ -9,7 +9,7 @@ The connection that receives the rows must be [read-write](Connections). On a re
 | To write into | Do this |
 | --- | --- |
 | A table that exists | Right click it in the tree, then **Import…** |
-| A new table | Right click the schema, or the database for MySQL, ClickHouse and MongoDB, or the connection for SQLite, then **Import into a New Table…** |
+| A new table | Right click the schema, or the database for MySQL, ClickHouse, MongoDB and Cloudflare D1, or the connection for SQLite, then **Import into a New Table…** |
 
 Then say where the rows are:
 
@@ -34,6 +34,7 @@ A row that the table refuses stops the import, and the message says which one. W
 | Database | After an error or **Cancel** |
 | --- | --- |
 | PostgreSQL and its cousins, SQLite, PocketBase, libSQL, DuckDB | Nothing is written. |
+| [Cloudflare D1](Cloudflare-D1#editing) | A new table is removed, unless the connection is lost while D1 makes it: an empty one may stay. In an existing table, the rows already written stay. |
 | MySQL, MariaDB, TiDB, SingleStore | Nothing is written. In a table whose engine has no transactions, such as MyISAM, the rows before the error stay. |
 | ClickHouse | It has no transactions: in a table that exists, the rows before the error stay. |
 | MongoDB, Percona Server for MongoDB | In a collection that exists, the documents before the error stay, and Rowdeo counts them. |

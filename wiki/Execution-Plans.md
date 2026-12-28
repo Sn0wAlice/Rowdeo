@@ -64,7 +64,7 @@ With the keyboard, `↑` and `↓` move from step to step, `→` and `←` open 
 | DuckDB, data files | Rows, no costs | Yes |
 | TiDB | Rows. Tried by hand only: our automatic tests of its plans have not passed yet | Not tried yet, so not offered |
 | ClickHouse | Steps and indexes only, for what reads | No |
-| SQLite, libSQL, PocketBase | Steps only, and none for a plain `INSERT` | No |
+| SQLite, libSQL, PocketBase, Cloudflare D1 | Steps only, and none for a plain `INSERT` | No |
 | The others | Not yet | Not yet |
 
 Without costs, Rowdeo cannot say which step weighs the most, and says so.

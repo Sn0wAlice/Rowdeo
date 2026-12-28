@@ -40,6 +40,7 @@
     "clickhouse",
     "sqlite",
     "libsql",
+    "cloudflare d1",
     "pocketbase",
     "mongodb",
     "duckdb",
@@ -559,12 +560,12 @@
         },
         {
           "command": "rowdeo.newQuery",
-          "when": "view == rowdeo.connections && viewItem =~ /^connection:/",
+          "when": "view == rowdeo.connections && viewItem =~ /^connection:|:query\\b/",
           "group": "inline@1"
         },
         {
           "command": "rowdeo.newQuery",
-          "when": "view == rowdeo.connections && viewItem =~ /^connection:/",
+          "when": "view == rowdeo.connections && viewItem =~ /^connection:|:query\\b/",
           "group": "1_query@1"
         },
         {

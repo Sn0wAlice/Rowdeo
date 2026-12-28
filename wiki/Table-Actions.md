@@ -28,7 +28,7 @@ If somebody else is using the table, most servers wait: after 10 seconds, Rowdeo
 | MySQL, MariaDB | Tables and views. Views that use the old name break. | `TRUNCATE`: automatic numbers start again. Refused if a foreign key refers to it. | Refused if a foreign key refers to it. Views that use it break. |
 | SQL Server | Tables. Views and procedures that use the old name break. | `TRUNCATE`: identity columns start again. Refused if a foreign key refers to it. | Refused if a foreign key refers to it. |
 | ClickHouse | Tables, views, materialized views. A materialized view that reads the table gets no new rows, without an error. | `TRUNCATE`. Materialized views keep their rows. | Nothing is checked. |
-| SQLite, libSQL | Tables. Views and foreign keys follow. | `DELETE`: triggers run. | Views that use it break. |
+| SQLite, libSQL, Cloudflare D1 | Tables. Views and foreign keys follow. | `DELETE`: triggers run. | Views that use it break. |
 | DuckDB | Tables and views. Refused if an index or a foreign key depends on it. | `TRUNCATE`, refused if rows refer to it. | Refused if a foreign key refers to it. Views that use it break. |
 | MongoDB, Percona | Collections. Views that use the old name become empty. | `deleteMany({})`: indexes stay. After an error, what was deleted stays deleted. | Nothing is checked. |
 

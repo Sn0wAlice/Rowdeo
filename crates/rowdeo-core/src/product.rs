@@ -36,6 +36,9 @@ pub enum Address {
     },
     /// A file on this machine.
     File,
+    /// An account of a service in the cloud, whose address the driver knows. `ConnectConfig` has its
+    /// token as the password, and its id as the user, or nothing when the token is enough.
+    Account,
 }
 
 /// What a database can do; the UI adapts to it.

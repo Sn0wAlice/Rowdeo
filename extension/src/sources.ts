@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
+import { agreeToRead } from "./billed.ts";
 import type { Connections } from "./connections.ts";
 import { pickDataFile, type DataFile } from "./dataFile.ts";
 import { confirmWrites } from "./documents.ts";
@@ -148,6 +149,11 @@ export class Sources {
   /** Asks all that must be known before queries run. False when the user gives up. */
   async prepare(sources: Source[]): Promise<boolean> {
     const { sidecar, connections } = this.#services;
+    for (const source of sources) {
+      if ("path" in source && !(await agreeToRead(source.connection, `all of ${nameOf(source)}`))) {
+        return false;
+      }
+    }
     const queries = sources.filter((source) => "sql" in source);
     const writing = [];
     for (const { connection, sql } of queries) {

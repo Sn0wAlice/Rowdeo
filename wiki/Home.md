@@ -64,6 +64,7 @@ Rowdeo is in beta. [Install it](Getting-Started#install) from the VS Code Market
 | [SQLite](SQLite) | yes | add, update, delete | yes |
 | [PocketBase](SQLite#pocketbase) | yes | add, update, delete | yes |
 | [libSQL](SQLite#libsql) | yes | add, update, delete | no |
+| [Cloudflare D1](Cloudflare-D1) | yes | add, update, delete | yes, with a token that can only read |
 | [DuckDB](DuckDB) | yes | add, update, delete | yes |
 | [CSV, Parquet](DuckDB#opening-a-data-file) | yes | no | no |
 | [Excel, Avro, Arrow](DuckDB#opening-a-data-file) | yes | no | yes |

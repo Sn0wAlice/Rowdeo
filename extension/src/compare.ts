@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
+import { at } from "./account.ts";
 import { excerpt, excerpts } from "./excerpt.ts";
 import { errorMessage, showError } from "./form.ts";
 import type {
@@ -228,7 +229,8 @@ export class Comparisons {
           case "script":
             if (reviewed) {
               const { settings, sql } = reviewed;
-              await this.#openSql(sources[settings.to].connection, sql);
+              const source = sources[settings.to];
+              await this.#openSql(at(source.connection, "path" in source ? source.path : []), sql);
             }
             break;
         }

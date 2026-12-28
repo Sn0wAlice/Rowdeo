@@ -109,15 +109,16 @@ Group, cross and add up the rows of any table or result, by drag and drop or wit
 
 ## Databases
 
-| Family                                                            | Works with                                                                                                                                         |
-| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [PostgreSQL](https://github.com/Sn0wAlice/Rowdeo/wiki/PostgreSQL) | PostgreSQL, [TimescaleDB, CockroachDB, YugabyteDB, Greenplum, RisingWave, QuestDB, H2](https://github.com/Sn0wAlice/Rowdeo/wiki/PostgreSQL-Family) |
-| [MySQL](https://github.com/Sn0wAlice/Rowdeo/wiki/MySQL)           | MySQL, MariaDB, TiDB, SingleStore, Apache Doris, StarRocks                                                                                         |
-| [SQL Server](https://github.com/Sn0wAlice/Rowdeo/wiki/SQL-Server) | SQL Server                                                                                                                                         |
-| [ClickHouse](https://github.com/Sn0wAlice/Rowdeo/wiki/ClickHouse) | ClickHouse                                                                                                                                         |
-| [MongoDB](https://github.com/Sn0wAlice/Rowdeo/wiki/MongoDB)       | MongoDB, Percona Server for MongoDB                                                                                                                |
-| [SQLite](https://github.com/Sn0wAlice/Rowdeo/wiki/SQLite)         | SQLite, PocketBase, libSQL                                                                                                                         |
-| [DuckDB](https://github.com/Sn0wAlice/Rowdeo/wiki/DuckDB)         | DuckDB, and CSV, Parquet, Excel, Avro and Arrow files                                                                                              |
+| Family                                                                  | Works with                                                                                                                                         |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [PostgreSQL](https://github.com/Sn0wAlice/Rowdeo/wiki/PostgreSQL)       | PostgreSQL, [TimescaleDB, CockroachDB, YugabyteDB, Greenplum, RisingWave, QuestDB, H2](https://github.com/Sn0wAlice/Rowdeo/wiki/PostgreSQL-Family) |
+| [MySQL](https://github.com/Sn0wAlice/Rowdeo/wiki/MySQL)                 | MySQL, MariaDB, TiDB, SingleStore, Apache Doris, StarRocks                                                                                         |
+| [SQL Server](https://github.com/Sn0wAlice/Rowdeo/wiki/SQL-Server)       | SQL Server                                                                                                                                         |
+| [ClickHouse](https://github.com/Sn0wAlice/Rowdeo/wiki/ClickHouse)       | ClickHouse                                                                                                                                         |
+| [MongoDB](https://github.com/Sn0wAlice/Rowdeo/wiki/MongoDB)             | MongoDB, Percona Server for MongoDB                                                                                                                |
+| [SQLite](https://github.com/Sn0wAlice/Rowdeo/wiki/SQLite)               | SQLite, PocketBase, libSQL                                                                                                                         |
+| [Cloudflare D1](https://github.com/Sn0wAlice/Rowdeo/wiki/Cloudflare-D1) | Cloudflare D1                                                                                                                                      |
+| [DuckDB](https://github.com/Sn0wAlice/Rowdeo/wiki/DuckDB)               | DuckDB, and CSV, Parquet, Excel, Avro and Arrow files                                                                                              |
 
 Each one only shows what it can really do, so a feature above may be missing on some of them. [What each database allows](https://github.com/Sn0wAlice/Rowdeo/wiki#databases)
 

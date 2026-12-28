@@ -26,11 +26,11 @@ document.body.innerHTML = `
     <p class="hint about"></p>
     <label class="check cluster"><input name="srv" type="checkbox">
       <span>The DNS lists the servers of this host, as for a mongodb+srv address</span></label>
-    <div class="row server">
-      <label>User <input name="user" spellcheck="false" autocomplete="off"></label>
-      <label>Password <input name="password" type="password" autocomplete="off"></label>
+    <div class="row server account">
+      <label><span class="user"></span> <input name="user" spellcheck="false" autocomplete="off"></label>
+      <label><span class="password"></span> <input name="password" type="password" autocomplete="off"></label>
     </div>
-    <p class="hint server">The password goes to your system's secret storage, never to the settings.</p>
+    <p class="hint server account">The <span class="password"></span> goes to your system's secret storage, never to the settings.</p>
     <div class="row cluster">
       <label>Replica set <input name="replicaSet" spellcheck="false" placeholder="None, or given by the DNS"></label>
       <label>Database of the account <input name="authDatabase" spellcheck="false" placeholder="admin"></label>
@@ -87,17 +87,23 @@ function showFields(): void {
   }
   const { address } = chosen;
   const isFile = address.type === "file";
-  for (const element of document.querySelectorAll<HTMLElement>(".file, .server, .cluster")) {
+  const fields = ".file, .server, .account, .cluster";
+  for (const element of document.querySelectorAll<HTMLElement>(fields)) {
     element.hidden = element.classList.contains("cluster")
       ? chosen.service === null
-      : isFile === element.classList.contains("server");
+      : !element.classList.contains(address.type);
     // A hidden field must not stop the form.
     for (const field of element.querySelectorAll("input, select")) {
       (field as HTMLInputElement).disabled = element.hidden;
     }
   }
+  const isAccount = address.type === "account";
+  find("span.user").textContent = isAccount ? "Account ID" : "User";
+  find("label .password").textContent = isAccount ? "Token" : "Password";
+  find(".hint .password").textContent = isAccount ? "token" : "password";
+  input("user").placeholder = isAccount ? "Found with the token" : "";
+  input("user").required = address.type === "server" && address.user;
   if (address.type === "server") {
-    input("user").required = address.user;
     const encrypts = address.tlsPort !== null;
     const verify = find<HTMLOptionElement>('[value="verify"]');
     if (!encrypts) {
@@ -195,6 +201,10 @@ function values(): FormValues {
   if (product()?.address.type === "file") {
     const file = { file: text("file"), host: "", port: 0, user: "", tls: "disable" as const };
     return { connection: { ...common, ...file }, password: "" };
+  }
+  if (product()?.address.type === "account") {
+    const account = { host: "", port: 0, user: text("user"), tls: "verify" as const };
+    return { connection: { ...common, ...account }, password: input("password").value };
   }
   const database = text("database");
   const cluster = {

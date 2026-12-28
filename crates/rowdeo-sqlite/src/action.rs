@@ -58,7 +58,7 @@ pub async fn plan(
 async fn keep_others(connection: &mut dyn Connection, relation: &str) -> Result<()> {
     let sql = r#"SELECT DISTINCT s.name FROM pragma_table_list s
         JOIN pragma_foreign_key_list(s.name) f
-        WHERE s.schema = 'main' AND s.type = 'table'
+        WHERE s.schema = 'main' AND s.type = 'table' AND s.name NOT LIKE '\_cf\_%' ESCAPE '\'
             AND f."table" = ?1 COLLATE NOCASE AND s.name <> ?1 COLLATE NOCASE
             AND f.on_delete IN ('CASCADE', 'SET NULL', 'SET DEFAULT')
         ORDER BY 1"#;

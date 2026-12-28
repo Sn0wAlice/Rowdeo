@@ -39,6 +39,7 @@
 - [ClickHouse](ClickHouse)
 - [MongoDB](MongoDB)
 - [SQLite, PocketBase, libSQL](SQLite)
+- [Cloudflare D1](Cloudflare-D1)
 - [DuckDB, CSV, Parquet, Excel…](DuckDB)
 
 **Good to know**

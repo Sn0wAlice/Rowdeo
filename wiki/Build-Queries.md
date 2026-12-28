@@ -9,7 +9,7 @@ The query builder writes a `SELECT` for you: pick tables, join them, tick column
 - Right-click a table, a view or a connection in the tree, then **Build Query…**
 - Or run **Rowdeo: Build Query…** from the command palette.
 
-It is offered for PostgreSQL, MySQL, MariaDB, ClickHouse, SQLite, PocketBase, libSQL, DuckDB and data files.
+It is offered for PostgreSQL, MySQL, MariaDB, ClickHouse, SQLite, PocketBase, libSQL, Cloudflare D1, DuckDB and data files.
 
 ## Tables and joins
 
