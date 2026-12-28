@@ -8,6 +8,7 @@ use rowdeo_core::{
     Exploration, ExploreQuery, NodeKind, Plan, Planned, Product, READ_ONLY_REFUSAL, Relation,
     Result, Routine, Secret, Session, Sort, TableQuery, Transaction, Values,
     action::{self, Review},
+    activity::{self, End, Running, Seen, State},
     compose::{self, Composed, Draft, Join, Pair, SortBy, Summary, Value},
     design::{self, Drafted, Field, Order, Part, PartKind, Sorted, Work},
     diagram,
@@ -1634,6 +1635,114 @@ pub fn lay_out(driver: &dyn Driver, script: &str) -> String {
     let laid = apply(script);
     assert_eq!(apply(&laid), laid, "the second time");
     laid
+}
+
+/// Statements that take a while, `NAME` being a word of this run.
+#[derive(Clone, Copy)]
+pub struct Busy<'a> {
+    /// They leave a lock, and nothing runs after. Empty where a session is only a statement.
+    pub hold: &'a [&'a str],
+    /// The last one lasts until it is stopped: it waits for that lock.
+    pub wait: &'a [&'a str],
+}
+
+/// For the products that have `Capabilities::activity`: what runs is shown, and ends once reviewed.
+pub async fn check_activity(
+    driver: &dyn Driver,
+    product: &str,
+    [writer, reader]: [&dyn Session; 2],
+    busy: Busy<'_>,
+) {
+    assert!(find(driver, product).capabilities.activity);
+    let word = format!("activity{}", std::process::id());
+    let own = |statement: &str| statement.replace("NAME", &word);
+    let locks = !busy.hold.is_empty();
+    let mut holder = writer.open().await.unwrap();
+    for statement in busy.hold {
+        run(&mut holder, &own(statement)).await.unwrap();
+    }
+    let mut waiter = writer.open().await.unwrap();
+    let (last, before) = busy.wait.split_last().unwrap();
+    for statement in before {
+        run(&mut waiter, &own(statement)).await.unwrap();
+    }
+    let last = own(last);
+    let waiting = tokio::spawn(async move { run(&mut waiter, &last).await });
+
+    let is_ours = |one: &Running| {
+        let statement = one.statement.as_deref();
+        one.state == State::Running && statement.is_some_and(|text| text.contains(&word))
+    };
+    let mut found = None;
+    for _ in 0..100 {
+        let activity = reader.activity().await.unwrap();
+        let ours = activity.sessions.iter().find(|one| is_ours(one)).cloned();
+        let lock = ours.as_ref().and_then(|ours| {
+            let mut locks = activity.locks.iter().flatten();
+            locks.find(|lock| lock.waiting == ours.id).cloned()
+        });
+        if let Some(ours) = ours
+            && (lock.is_some() || !locks)
+        {
+            found = Some((activity, ours, lock));
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let Some((activity, ours, lock)) = found else {
+        panic!("not shown: {:?}", reader.activity().await);
+    };
+    assert!(activity.figures.len() > 3, "{:?}", activity.figures);
+    assert!(ours.seconds.is_some_and(|time| time < 60.0), "{ours:?}");
+    assert!(ours.user.is_some(), "{ours:?}");
+
+    // Only the one that was seen.
+    let end = ours.ends[0];
+    let review = activity::review(writer, &ours.id, end).await.unwrap();
+    let other = Seen {
+        began: "before".into(),
+        ..review.seen.clone()
+    };
+    let sql = &review.plan.sql;
+    for (sql, seen) in [(&**sql, &other), ("SELECT 1", &review.seen)] {
+        let refused = activity::end(writer, &ours.id, end, sql, seen).await;
+        assert!(matches!(refused, Err(Error::Unsupported(_))), "{refused:?}");
+    }
+    assert!(!waiting.is_finished());
+    activity::end(writer, &ours.id, end, sql, &review.seen)
+        .await
+        .unwrap();
+    let stopped = timeout(Duration::from_secs(20), waiting).await;
+    let stopped = stopped.expect("the statement goes on").unwrap();
+    assert!(stopped.is_err(), "{stopped:?}");
+
+    if let Some(lock) = lock {
+        let [held] = &*lock.by else {
+            panic!("{lock:?}");
+        };
+        let sessions = &activity.sessions;
+        let holds = sessions.iter().find(|one| one.id == *held).unwrap();
+        assert_eq!(holds.state, State::Open, "{holds:?}");
+        assert!(holds.transaction.is_some(), "{holds:?}");
+        let end = End::Session;
+        let review = activity::review(writer, held, end).await.unwrap();
+        activity::end(writer, held, end, &review.plan.sql, &review.seen)
+            .await
+            .unwrap();
+        let mut gone = false;
+        for _ in 0..100 {
+            let sessions = reader.activity().await.unwrap().sessions;
+            gone = !sessions.iter().any(|one| one.id == *held);
+            if gone {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(gone, "the session goes on");
+        let again = activity::end(writer, held, end, &review.plan.sql, &review.seen).await;
+        assert!(matches!(again, Err(Error::Unsupported(_))), "{again:?}");
+        assert!(run(&mut holder, "SELECT 1").await.is_err());
+    }
 }
 
 /// The tables of Flyway, Prisma and Rails, as each makes them, next to files. `types`: of a text, a

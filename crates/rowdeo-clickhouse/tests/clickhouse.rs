@@ -1002,6 +1002,17 @@ async fn renames_empties_and_drops() {
 }
 
 #[tokio::test]
+async fn shows_and_ends_what_runs() {
+    let (session, reader) = (connect(false).await, connect(true).await);
+    let busy = rowdeo_testkit::Busy {
+        hold: &[],
+        wait: &["SELECT sleepEachRow(1), 'NAME' FROM numbers(30) SETTINGS max_block_size = 1"],
+    };
+    let sessions = [&*session, &*reader];
+    rowdeo_testkit::check_activity(&ClickHouseDriver, "clickhouse", sessions, busy).await;
+}
+
+#[tokio::test]
 async fn reads_the_migrations() {
     let (session, reader) = (connect(false).await, connect(true).await);
     rowdeo_testkit::check_migrations(

@@ -52,8 +52,6 @@ pub struct Capabilities {
     pub measure: bool,
     /// To plan a statement, the server may run its functions and its subqueries, which may write.
     pub planning_runs: bool,
-    pub locks: bool,
-    pub replication: bool,
     /// `Session::explore` works.
     pub explore: bool,
     /// `Session::search` works.
@@ -82,6 +80,8 @@ pub struct Capabilities {
     pub indexes: bool,
     /// `migrations::read` was tried on a real server, on the node that `new_table` says.
     pub migrations: bool,
+    /// `Session::activity` and `Session::end` were tried on a real server.
+    pub activity: bool,
     /// What the form of `Session::design` offers, on a read-write connection. A new table goes where
     /// `new_table` says.
     pub editor: Option<Editor>,

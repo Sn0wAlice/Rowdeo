@@ -1,6 +1,7 @@
 //! ClickHouse driver, over the native protocol.
 
 mod action;
+mod activity;
 mod design;
 mod edit;
 mod execution;
@@ -26,8 +27,9 @@ use rowdeo_core::{
     Design, Dialect, Driver, Editing, Error, Execution, Exploration, ExploreQuery, Filters, Gap,
     Import, ImportPlan, ImportTable, Kind, Node, NodeKind, Place, Planned, Product,
     READ_ONLY_REFUSAL, Relation, Replacement, Result, Routine, Routines, Search, Session, Shape,
-    Syntax, TableQuery, Target, Tls, Way, Work, async_trait, design::carry_out, diagram::Overview,
-    finish, layout::layout, number_after, search::Holds, split_statements, tls_config,
+    Syntax, TableQuery, Target, Tls, Way, Work, activity::End, async_trait, design::carry_out,
+    diagram::Overview, finish, layout::layout, number_after, search::Holds, split_statements,
+    tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{net::TcpStream, sync::Mutex, time::timeout};
@@ -62,8 +64,6 @@ const PRODUCTS: &[Product] = &[Product {
         explain: true,
         measure: false,
         planning_runs: false,
-        locks: false,
-        replication: true,
         explore: true,
         search: true,
         builder: true,
@@ -77,6 +77,7 @@ const PRODUCTS: &[Product] = &[Product {
         actions: action::ACTIONS,
         indexes: true,
         migrations: true,
+        activity: true,
         structure: true,
         editor: design::EDITOR,
         diagram: Some(Container::Database),
@@ -281,6 +282,15 @@ impl Session for ClickHouseSession {
         introspect::relations(&self.browse().await?.client, path).await
     }
 
+    async fn activity(&self) -> Result<rowdeo_core::activity::Activity> {
+        activity::read(&self.browse().await?.client).await
+    }
+    fn plan_end(&self, id: &str, _end: End) -> Result<Planned> {
+        Ok(activity::plan(id))
+    }
+    async fn end(&self, id: &str, _end: End) -> Result<()> {
+        finish(&mut *self.open().await?, &activity::plan(id).sql).await
+    }
     async fn indexes(&self, path: &[String]) -> Result<rowdeo_core::indexes::Catalog> {
         let [database] = path else {
             return Err(Error::Unsupported("this holds no table".into()));

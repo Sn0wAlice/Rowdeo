@@ -19,7 +19,7 @@ use futures_util::{
 use rowdeo_core::{
     Action, Address, Batch, Canceller, Cell, Change, Column, ConnectConfig, Driver, Editor, Error,
     Execution, ExploreQuery, NodeKind, Product, READ_ONLY_REFUSAL, Session, TableQuery, Target,
-    Transaction, Values, action, async_trait,
+    Transaction, Values, action, activity, async_trait,
     backup::{Copying, Place},
     compose, design, diagram, filter,
     import::is_bytes,
@@ -281,6 +281,23 @@ struct SessionParams {
 struct IntrospectParams {
     session_id: String,
     path: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EndingParams {
+    session_id: String,
+    id: String,
+    end: activity::End,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewedEnd {
+    #[serde(flatten)]
+    what: EndingParams,
+    sql: String,
+    seen: activity::Seen,
 }
 
 #[derive(Deserialize)]
@@ -784,6 +801,9 @@ impl Server {
             "design" => rpc::params(params).and_then(|p| self.design(p)),
             "indexes" => rpc::params(params).and_then(|p| self.indexes(p)),
             "migrations" => rpc::params(params).and_then(|p| self.migrations(p)),
+            "activity" => rpc::params(params).and_then(|p| self.activity(p)),
+            "reviewEnd" => rpc::params(params).and_then(|p| self.review_end(p)),
+            "end" => rpc::params(params).and_then(|p| self.end(p)),
             "fixIndex" => rpc::params(params).and_then(|p| self.fix_index(p)),
             "reviewDesign" => rpc::params(params).and_then(|p| self.review_design(p)),
             "reshape" => rpc::params(params).and_then(|p| self.reshape(p)),
@@ -1308,6 +1328,48 @@ impl Server {
             Ok(json!(histories))
         }
         .boxed())
+    }
+
+    /// What the whole server does now. Nothing of it is kept here.
+    fn activity(&self, params: SessionParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let session = self.watching(&params.session_id)?.session;
+        Ok(async move { Ok(json!(session.activity().await?)) }.boxed())
+    }
+
+    fn review_end(&self, params: EndingParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let session = self.ending(&params.session_id)?;
+        Ok(async move {
+            let review = activity::review(&*session, &params.id, params.end).await?;
+            Ok(json!(review))
+        }
+        .boxed())
+    }
+
+    fn end(&self, params: ReviewedEnd) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let session = self.ending(&params.what.session_id)?;
+        Ok(async move {
+            let ReviewedEnd { what, sql, seen } = &params;
+            activity::end(&*session, &what.id, what.end, sql, seen).await?;
+            Ok(Value::Null)
+        }
+        .boxed())
+    }
+
+    fn watching(&self, session: &str) -> Result<OpenSession, RpcError> {
+        let open = self.session(session)?;
+        if !open.product.capabilities.activity {
+            let name = open.product.name;
+            return Err(Error::Unsupported(format!("Rowdeo cannot do this on {name}.")).into());
+        }
+        Ok(open)
+    }
+
+    fn ending(&self, session: &str) -> Result<Arc<dyn Session>, RpcError> {
+        let open = self.watching(session)?;
+        if !open.writable {
+            return Err(Error::Unsupported("This connection is read-only.".into()).into());
+        }
+        Ok(open.session)
     }
 
     /// The statements for one finding, to read. Also on a read-only connection: only the form of the
@@ -2803,8 +2865,6 @@ mod tests {
                         explain: true,
                         measure: true,
                         planning_runs: false,
-                        locks: false,
-                        replication: false,
                         explore: true,
                         search: false,
                         builder: true,
@@ -2821,6 +2881,7 @@ mod tests {
                         },
                         indexes: false,
                         migrations: false,
+                        activity: false,
                         structure: false,
                         editor: None,
                         diagram: None,

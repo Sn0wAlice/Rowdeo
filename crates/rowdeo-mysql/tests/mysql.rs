@@ -1455,6 +1455,24 @@ async fn renames_empties_and_drops(server: Server) {
     rowdeo_testkit::check_actions(&MysqlDriver, server.product, site).await;
 }
 
+async fn shows_and_ends_what_runs(server: Server) {
+    let (session, reader) = (server.connect(false).await, server.connect(true).await);
+    let busy = rowdeo_testkit::Busy {
+        hold: &[
+            "CREATE TABLE scratch.NAME (id int PRIMARY KEY)",
+            "INSERT INTO scratch.NAME VALUES (1)",
+            "BEGIN",
+            "UPDATE scratch.NAME SET id = 2",
+        ],
+        wait: &["UPDATE scratch.NAME SET id = 3"],
+    };
+    let sessions = [&*session, &*reader];
+    rowdeo_testkit::check_activity(&MysqlDriver, server.product, sessions, busy).await;
+    let mut execution = session.open().await.unwrap();
+    let drop = format!("DROP TABLE scratch.activity{}", std::process::id());
+    rowdeo_testkit::run(&mut execution, &drop).await.unwrap();
+}
+
 async fn reads_the_migrations(server: Server) {
     let (session, reader) = (server.connect(false).await, server.connect(true).await);
     rowdeo_testkit::check_migrations(
@@ -1705,6 +1723,7 @@ server! { mysql, 55500, heavy: any(),
     explains_statements()
     a_plan_says_how_a_table_is_read()
     reads_the_migrations()
+    shows_and_ends_what_runs()
     checks_the_indexes()
     compares_two_databases()
     values_are_never_part_of_the_sql()
@@ -1748,6 +1767,7 @@ server! { mariadb, 55501, heavy: any(),
     explains_statements()
     a_plan_says_how_a_table_is_read()
     reads_the_migrations()
+    shows_and_ends_what_runs()
     checks_the_indexes()
     compares_two_databases()
     values_are_never_part_of_the_sql()

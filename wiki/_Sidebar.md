@@ -30,6 +30,7 @@
 - [Actions on tables](Table-Actions)
 - [Procedures and functions](Procedures-and-Functions)
 - [Migrations](Migrations)
+- [Activity of a server](Activity)
 - [Compare tables](Compare-Tables)
 - [Join or stack](Join-or-Stack)
 - [Back up and restore](Backups)

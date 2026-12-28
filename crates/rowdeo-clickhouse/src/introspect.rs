@@ -209,21 +209,30 @@ async fn nodes(
     Ok(rows.into_iter().map(node).collect())
 }
 
-/// The first two columns, both of type String.
-pub async fn text_pairs(client: &Client, sql: &str) -> Result<Vec<(String, String)>> {
-    let mut pairs = vec![];
+/// Rows whose columns are all of type String, each with a name of its own.
+pub async fn rows(client: &Client, sql: &str) -> Result<Vec<Vec<String>>> {
+    let mut rows = vec![];
     for block in read(client, sql).await? {
-        let mut columns = block.column_data.into_values();
-        if let (Some(first), Some(second)) = (columns.next(), columns.next()) {
-            pairs.extend(
-                first
-                    .into_iter()
-                    .map(text)
-                    .zip(second.into_iter().map(text)),
-            );
+        let start = rows.len();
+        for column in block.column_data.into_values() {
+            for (at, value) in column.into_iter().enumerate() {
+                if rows.len() == start + at {
+                    rows.push(vec![]);
+                }
+                rows[start + at].push(text(value));
+            }
         }
     }
-    Ok(pairs)
+    Ok(rows)
+}
+
+/// The first two columns, both of type String.
+pub async fn text_pairs(client: &Client, sql: &str) -> Result<Vec<(String, String)>> {
+    let pairs = rows(client, sql).await?.into_iter().filter_map(|row| {
+        let mut cells = row.into_iter();
+        Some((cells.next()?, cells.next()?))
+    });
+    Ok(pairs.collect())
 }
 
 /// What the user may do, with all the roles that a session can take. One line per statement.
