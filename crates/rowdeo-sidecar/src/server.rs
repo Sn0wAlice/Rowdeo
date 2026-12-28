@@ -802,6 +802,7 @@ impl Server {
             "indexes" => rpc::params(params).and_then(|p| self.indexes(p)),
             "migrations" => rpc::params(params).and_then(|p| self.migrations(p)),
             "activity" => rpc::params(params).and_then(|p| self.activity(p)),
+            "heaviest" => rpc::params(params).and_then(|p| self.heaviest(p)),
             "reviewEnd" => rpc::params(params).and_then(|p| self.review_end(p)),
             "end" => rpc::params(params).and_then(|p| self.end(p)),
             "fixIndex" => rpc::params(params).and_then(|p| self.fix_index(p)),
@@ -1334,6 +1335,12 @@ impl Server {
     fn activity(&self, params: SessionParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
         let session = self.watching(&params.session_id)?.session;
         Ok(async move { Ok(json!(session.activity().await?)) }.boxed())
+    }
+
+    /// What cost the server the most. Nothing of it is kept here.
+    fn heaviest(&self, params: SessionParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let session = self.watching(&params.session_id)?.session;
+        Ok(async move { Ok(json!(session.heaviest().await?)) }.boxed())
     }
 
     fn review_end(&self, params: EndingParams) -> Result<BoxFuture<'static, Reply>, RpcError> {

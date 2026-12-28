@@ -1,16 +1,14 @@
 # Activity of a server
 
-**Show Activity**, in the menu of a connection, says what its server does now: who is connected, what runs, who waits for whom, and how its replicas follow.
+**Show Activity**, in the menu of a connection, says what its server does now: who is connected, what runs, who blocks whom, how its replicas follow, and which statements cost it the most.
 
 It works on a [read-only](Connections#read-only-and-read-write) connection. Ending something takes a read-write one.
-
-It shows the present only, not the slow queries of the past.
 
 ## Sessions
 
 Those that need you come first:
 
-- **Waiting for a lock.** With what they wait for, and which session holds it. That one says how many it holds up.
+- **Waiting for a lock.** As a tree: the session that holds the lock is at the top, whatever it does, and those that wait are under it. Each line says what it waits for, and since when its transaction is open. The top one says how many it holds up in all.
 - **Running.** The longest first.
 - **Doing nothing, with a transaction open.** It keeps its locks, and can hold up others for as long as it stays there.
 - **Idle.** Closed at first.
@@ -19,6 +17,27 @@ Those that need you come first:
 Open one for its whole statement, who runs it and from where. A session that runs nothing shows its last statement, where the server keeps it.
 
 The connection that reads the page is left out. Your other connections, those of Rowdeo too, are in the list.
+
+In the tree, a session that waits for several others is shown once, and its line names them all. When the server does not say who holds a lock, the session that waits is alone at the top.
+
+## Heaviest statements
+
+At the bottom of the page, closed at first: the 50 statements that took the most time in all, with their runs, their average and the longest one. A fast statement that runs all day can come before a slow one. Open one for its text, and for the rows it read and returned where the server counts them.
+
+They come from what the server counts by itself. Rowdeo turns nothing on: when the server counts nothing, the page says what an administrator can change.
+
+| | Where they come from | What they cover |
+| --- | --- | --- |
+| PostgreSQL | The extension `pg_stat_statements`. It takes a setting and a restart, then `CREATE EXTENSION` in the database of the connection | All the databases, since the counters last started again |
+| MySQL | `performance_schema` | Since the server started |
+| MariaDB | `performance_schema`, which is off by default and takes a restart | Since the server started |
+| SQL Server | The Query Store of each database, on by default in those made since 2022 | About the last 24 hours |
+| ClickHouse | `system.query_log` | The last 24 hours |
+| MongoDB | The profiler of each database, off by default. It only keeps the slow operations, and only the last ones | The last 24 hours at most |
+
+- The same statement with other values counts as one. PostgreSQL, MySQL, MariaDB and ClickHouse hide most values. SQL Server and MongoDB show one of the statements as it was sent, with its values.
+- MySQL and MariaDB can leave out the statements that a program prepares, above all when it closes them after each run.
+- They are read when you open the list, then with **Refresh**. The automatic refresh leaves them alone, since reading them costs the server more.
 
 ## Figures
 

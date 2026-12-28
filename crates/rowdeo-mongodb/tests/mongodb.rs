@@ -1464,6 +1464,35 @@ async fn percona_shows_and_ends_what_runs() {
     check_activity(PERCONA).await;
 }
 
+/// Rowdeo cannot turn the profiler on. To see it count: `db.setProfilingLevel(2)` in `demo`.
+async fn check_heaviest(port: u16) {
+    let (session, reader) = (session(port, false).await, session(port, true).await);
+    let found = reader.heaviest().await.unwrap();
+    assert!(
+        found
+            .notes
+            .iter()
+            .any(|note| note.contains("setProfilingLevel"))
+    );
+    if found.statements.is_empty() {
+        println!("no profiler on {port}");
+        return;
+    }
+    let sql = "db.ready.find({ $where: 'const NAME = 1; sleep(2000); return true' })";
+    let sessions = [&*session, &*reader];
+    rowdeo_testkit::check_heaviest(&MongoDriver, "mongodb", sessions, &[], sql, None).await;
+}
+
+#[tokio::test]
+async fn counts_the_heaviest_operations() {
+    check_heaviest(REPLICA_SET).await;
+}
+
+#[tokio::test]
+async fn mongodb_7_counts_the_heaviest_operations() {
+    check_heaviest(MONGODB_7).await;
+}
+
 #[tokio::test]
 async fn checks_the_indexes() {
     check_indexes(REPLICA_SET).await;

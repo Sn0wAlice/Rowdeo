@@ -2,11 +2,13 @@
 
 use rowdeo_core::{
     Cell, Error, Planned, Result,
-    activity::{Activity, End, Figure, Link, Lock, Replication, Running, Unit},
+    activity::{
+        Activity, End, Figure, HEAVIEST, Heaviest, Heavy, Link, Lock, Replication, Running, Unit,
+    },
 };
 use tokio_postgres::Client;
 
-use crate::error;
+use crate::{error, quote};
 
 /// Of all the databases. A worker that cleans a table can hold up the others. The kind of a session
 /// is hidden from an account without rights.
@@ -148,15 +150,73 @@ async fn figures(client: &Client) -> Result<Vec<Figure>> {
     .collect())
 }
 
+async fn sees_others(client: &Client) -> Result<bool> {
+    let sees = "SELECT pg_catalog.pg_has_role('pg_read_all_stats', 'USAGE')";
+    let sees = client.query_one(sees, &[]).await.map_err(error)?;
+    Ok(sees.get(0))
+}
+
+/// Where the extension is, if it is in this database, and what its version has: the times had
+/// another name before 1.8, and the date is there since 1.9.
+const EXTENSION: &str = "SELECT n.nspname::text,
+        EXISTS (SELECT FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+            WHERE c.relnamespace = n.oid AND c.relname = 'pg_stat_statements'
+                AND a.attname = 'total_exec_time'),
+        EXISTS (SELECT FROM pg_catalog.pg_class c
+            WHERE c.relnamespace = n.oid AND c.relname = 'pg_stat_statements_info')
+    FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace
+    WHERE e.extname = 'pg_stat_statements'";
+
+/// It counts all the databases, from any that has the extension.
+pub async fn heaviest(client: &Client) -> Result<Heaviest> {
+    let mut found = Heaviest::default();
+    let extension = client.query_opt(EXTENSION, &[]).await.map_err(error)?;
+    let Some(extension) = extension else {
+        found.notes.push("PostgreSQL counts them with its extension pg_stat_statements, which is not in this database. An administrator adds it to shared_preload_libraries, restarts the server, then runs CREATE EXTENSION pg_stat_statements here.".into());
+        return Ok(found);
+    };
+    let schema = quote(extension.get(0));
+    let [times, dated] = [1, 2].map(|at| extension.get::<_, bool>(at));
+    let prefix = if times { "exec_" } else { "" };
+    let sql = format!(
+        "SELECT s.query, u.rolname::text, d.datname::text, s.calls::text,
+            (s.total_{prefix}time / 1000)::text, (s.max_{prefix}time / 1000)::text, NULL, s.rows::text
+        FROM {schema}.pg_stat_statements s
+        LEFT JOIN pg_catalog.pg_roles u ON u.oid = s.userid
+        LEFT JOIN pg_catalog.pg_database d ON d.oid = s.dbid
+        ORDER BY s.total_{prefix}time DESC LIMIT {HEAVIEST}"
+    );
+    let read = rows(client, &sql).await;
+    let read = found.part("pg_stat_statements", read)?;
+    found.statements = read.into_iter().map(Heavy::read).collect();
+    let since = format!(
+        "SELECT to_char(stats_reset AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')
+        FROM {schema}.pg_stat_statements_info"
+    );
+    let since = match dated && !found.statements.is_empty() {
+        true => rows(client, &since)
+            .await?
+            .pop()
+            .and_then(|mut row| row.pop()?),
+        false => None,
+    };
+    found.covers = match since {
+        Some(since) => format!("Since {since} UTC, when these counters last started again."),
+        None => "Since these counters last started again: the server does not say when.".into(),
+    };
+    if !sees_others(client).await? {
+        found.notes.push("The account only sees the text of its own statements. It takes the role pg_read_all_stats, or pg_monitor, to see the others.".into());
+    }
+    Ok(found)
+}
+
 pub async fn read(client: &Client) -> Result<Activity> {
     let mut found = Activity::default();
     let sessions = rows(client, SESSIONS).await?.into_iter();
     found.sessions = sessions
         .map(|row| Running::read(row, &[End::Statement, End::Session]))
         .collect();
-    let sees = "SELECT pg_catalog.pg_has_role('pg_read_all_stats', 'USAGE')";
-    let sees = client.query_one(sees, &[]).await.map_err(error)?;
-    if !sees.get::<_, bool>(0) {
+    if !sees_others(client).await? {
         found.notes.push("The account only sees what its own sessions do. It takes the role pg_read_all_stats, or pg_monitor, to see the others.".into());
     }
     let locks = rows(client, LOCKS).await.map(Lock::gather).map(Some);

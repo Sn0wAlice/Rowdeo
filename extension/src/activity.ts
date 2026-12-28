@@ -1,7 +1,14 @@
 import * as vscode from "vscode";
 import { done, nounOf, question } from "../webview/watching.ts";
 import { errorMessage } from "./form.ts";
-import type { Activity, Connection, EndReview, FromActivity, ToActivity } from "./messages.ts";
+import type {
+  Activity,
+  Connection,
+  EndReview,
+  FromActivity,
+  Heaviest,
+  ToActivity,
+} from "./messages.ts";
 import type { Services } from "./sources.ts";
 import { webviewHtml, webviewRoot } from "./webview.ts";
 
@@ -119,6 +126,14 @@ export async function openActivity(
       case "every":
         every = message.seconds;
         plan();
+        return;
+      // Only when the user asks: it can cost the server more than the rest of the page.
+      case "heaviest":
+        try {
+          post({ type: "heaviest", heaviest: await ask<Heaviest>("heaviest") });
+        } catch (error) {
+          post({ type: "heaviestFailed", message: errorMessage(error) });
+        }
         return;
       case "end":
         try {

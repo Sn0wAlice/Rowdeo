@@ -1279,6 +1279,26 @@ export interface Activity {
   notes: string[];
 }
 
+/** `Heaviest` in rowdeo-core. */
+export interface Heaviest {
+  statements: HeavyStatement[];
+  /** In one sentence, what the counters cover. */
+  covers: string;
+  notes: string[];
+}
+
+/** All the runs of one statement. `seconds` is their sum, and so are the rows. */
+export interface HeavyStatement {
+  statement: string;
+  user: string | null;
+  database: string | null;
+  runs: number;
+  seconds: number;
+  slowest: number | null;
+  read: number | null;
+  returned: number | null;
+}
+
 export interface EndReview {
   session: ActivitySession;
   sql: string;
@@ -1298,12 +1318,15 @@ export type ToActivity =
       every: number;
       activity: Activity;
     }
-  | { type: "failed"; message: string };
+  | { type: "failed"; message: string }
+  | { type: "heaviest"; heaviest: Heaviest }
+  | { type: "heaviestFailed"; message: string };
 
 export type FromActivity =
   | { type: "ready" }
   | { type: "again" }
   | { type: "every"; seconds: number }
+  | { type: "heaviest" }
   | { type: "end"; id: string; end: ActivityEnd };
 
 /** A form already filled, for the table as it was in `state`. */

@@ -1013,6 +1013,14 @@ async fn shows_and_ends_what_runs() {
 }
 
 #[tokio::test]
+async fn counts_the_heaviest_statements() {
+    let (session, reader) = (connect(false).await, connect(true).await);
+    let sql = "SELECT sleep(2) AS NAME";
+    let sessions = [&*session, &*reader];
+    rowdeo_testkit::check_heaviest(&ClickHouseDriver, "clickhouse", sessions, &[], sql, None).await;
+}
+
+#[tokio::test]
 async fn reads_the_migrations() {
     let (session, reader) = (connect(false).await, connect(true).await);
     rowdeo_testkit::check_migrations(

@@ -450,6 +450,13 @@ pub trait Session: Send + Sync {
             "Rowdeo cannot read the activity of this database".into(),
         ))
     }
+    /// What cost the server the most, from what it counts itself: nothing is turned on for it.
+    /// Goes with `activity`, on a connection of its own, since it can take a while.
+    async fn heaviest(&self) -> Result<activity::Heaviest> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot read the heaviest statements of this database".into(),
+        ))
+    }
     /// The statement that `end` runs, to read. `id` is one that `activity` gave.
     fn plan_end(&self, _id: &str, _end: activity::End) -> Result<Planned> {
         Err(Error::Unsupported(

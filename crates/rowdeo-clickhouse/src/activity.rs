@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use nativeclick::Client;
 use rowdeo_core::{
     Planned, Result,
-    activity::{Activity, End, Figure, Link, Replication, Running, Unit},
+    activity::{
+        Activity, End, Figure, HEAVIEST, Heaviest, Heavy, Link, Replication, Running, Unit,
+    },
 };
 
 use crate::{
@@ -84,6 +86,28 @@ async fn replication(client: &Client) -> Result<Replication> {
         role: role.into(),
         links,
     })
+}
+
+/// A distributed query is only counted where it was asked. The date comes first in the order of the
+/// table.
+const LOG: &str = "SELECT any(normalizeQuery(query)), any(user), any(current_database),
+        toString(count()), toString(sum(query_duration_ms) / 1000),
+        toString(max(query_duration_ms) / 1000), toString(sum(read_rows)), toString(sum(result_rows))
+    FROM system.query_log
+    WHERE event_date >= toDate(now() - INTERVAL 1 DAY) AND event_time >= now() - INTERVAL 1 DAY
+        AND type != 'QueryStart' AND is_initial_query
+    GROUP BY normalized_query_hash ORDER BY sum(query_duration_ms) DESC LIMIT";
+
+pub async fn heaviest(client: &Client) -> Result<Heaviest> {
+    let mut found = Heaviest::default();
+    let read = rows(client, &format!("{LOG} {HEAVIEST}")).await;
+    let read = found.part("system.query_log", read)?.into_iter();
+    found.statements = read
+        .map(|row| Heavy::read(row.into_iter().map(Some).collect()))
+        .collect();
+    found.covers = "The last 24 hours, on the server that answers.".into();
+    found.notes.push("ClickHouse writes them in system.query_log, a few seconds late, unless its log_queries setting is off.".into());
+    Ok(found)
 }
 
 pub async fn read(client: &Client) -> Result<Activity> {

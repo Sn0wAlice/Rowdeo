@@ -409,6 +409,9 @@ impl Session for MysqlSession {
     async fn activity(&self) -> Result<rowdeo_core::activity::Activity> {
         activity::read(&mut *self.browse().await?, self.product == "mariadb").await
     }
+    async fn heaviest(&self) -> Result<rowdeo_core::activity::Heaviest> {
+        activity::heaviest(&mut self.connector.connect(None).await?).await
+    }
     fn plan_end(&self, id: &str, end: End) -> Result<Planned> {
         activity::plan(id, end)
     }

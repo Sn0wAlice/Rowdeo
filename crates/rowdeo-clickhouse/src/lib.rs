@@ -285,6 +285,9 @@ impl Session for ClickHouseSession {
     async fn activity(&self) -> Result<rowdeo_core::activity::Activity> {
         activity::read(&self.browse().await?.client).await
     }
+    async fn heaviest(&self) -> Result<rowdeo_core::activity::Heaviest> {
+        activity::heaviest(&self.connector.connect().await?.client).await
+    }
     fn plan_end(&self, id: &str, _end: End) -> Result<Planned> {
         Ok(activity::plan(id))
     }

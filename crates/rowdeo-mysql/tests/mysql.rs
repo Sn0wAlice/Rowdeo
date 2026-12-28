@@ -1473,6 +1473,16 @@ async fn shows_and_ends_what_runs(server: Server) {
     rowdeo_testkit::run(&mut execution, &drop).await.unwrap();
 }
 
+/// `performance_schema` is off by default in MariaDB. Rowdeo closes the statements it prepares.
+async fn counts_the_heaviest_statements(server: Server) {
+    let (session, reader) = (server.connect(false).await, server.connect(true).await);
+    let off = (server.product == "mariadb").then_some("performance_schema=ON");
+    let before = ["PREPARE NAME FROM 'SELECT SLEEP(2) AS NAME'"];
+    let sessions = [&*session, &*reader];
+    let (product, sql) = (server.product, "EXECUTE NAME");
+    rowdeo_testkit::check_heaviest(&MysqlDriver, product, sessions, &before, sql, off).await;
+}
+
 async fn reads_the_migrations(server: Server) {
     let (session, reader) = (server.connect(false).await, server.connect(true).await);
     rowdeo_testkit::check_migrations(
@@ -1724,6 +1734,7 @@ server! { mysql, 55500, heavy: any(),
     a_plan_says_how_a_table_is_read()
     reads_the_migrations()
     shows_and_ends_what_runs()
+    counts_the_heaviest_statements()
     checks_the_indexes()
     compares_two_databases()
     values_are_never_part_of_the_sql()
@@ -1768,6 +1779,7 @@ server! { mariadb, 55501, heavy: any(),
     a_plan_says_how_a_table_is_read()
     reads_the_migrations()
     shows_and_ends_what_runs()
+    counts_the_heaviest_statements()
     checks_the_indexes()
     compares_two_databases()
     values_are_never_part_of_the_sql()

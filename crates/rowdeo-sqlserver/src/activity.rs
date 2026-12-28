@@ -4,10 +4,12 @@ use std::collections::HashMap;
 
 use rowdeo_core::{
     Cell, Error, Planned, Result,
-    activity::{Activity, End, Figure, Link, Lock, Replication, Running, Unit},
+    activity::{
+        Activity, End, Figure, HEAVIEST, Heaviest, Heavy, Link, Lock, Replication, Running, Unit,
+    },
 };
 
-use crate::{client::Client, introspect::text};
+use crate::{client::Client, introspect::text, quote};
 
 /// A request is a statement that runs. The text of a batch is cut to that statement, in bytes of
 /// two for each character.
@@ -151,6 +153,53 @@ async fn replication(client: &mut Client) -> Result<Replication> {
         role: role.into(),
         links: links.into_iter().filter_map(link).collect(),
     })
+}
+
+/// Those whose Query Store keeps something, and that the account can open.
+const STORES: &str = "SELECT name FROM sys.databases
+    WHERE is_query_store_on = 1 AND state = 0 AND HAS_DBACCESS(name) = 1 ORDER BY name";
+
+/// The same statement with other values has the same hash. Times are in microseconds.
+fn stored(database: &str) -> String {
+    let of = quote(database);
+    format!(
+        "{HURRY} SELECT TOP ({HEAVIEST}) CONVERT(nvarchar(max), MIN(CONVERT(nvarchar(4000), t.query_sql_text))),
+            NULL, NULL, CONVERT(varchar(30), SUM(s.count_executions)),
+            CONVERT(varchar(40), CONVERT(decimal(30, 6), SUM(s.avg_duration * s.count_executions) / 1e6)),
+            CONVERT(varchar(40), CONVERT(decimal(30, 6), MAX(s.max_duration) / 1e6)),
+            NULL, CONVERT(varchar(40), CONVERT(decimal(30, 0), SUM(s.avg_rowcount * s.count_executions)))
+        FROM {of}.sys.query_store_runtime_stats s
+        JOIN {of}.sys.query_store_runtime_stats_interval i
+            ON i.runtime_stats_interval_id = s.runtime_stats_interval_id
+        JOIN {of}.sys.query_store_plan p ON p.plan_id = s.plan_id
+        JOIN {of}.sys.query_store_query q ON q.query_id = p.query_id
+        JOIN {of}.sys.query_store_query_text t ON t.query_text_id = q.query_text_id
+        WHERE i.end_time > DATEADD(day, -1, SYSDATETIMEOFFSET())
+        GROUP BY q.query_hash
+        ORDER BY SUM(s.avg_duration * s.count_executions) DESC"
+    )
+}
+
+pub async fn heaviest(client: &mut Client) -> Result<Heaviest> {
+    let mut found = Heaviest::default();
+    let stores = client.run(STORES, &[]).await?;
+    if stores.is_empty() {
+        found.notes.push("SQL Server counts them in its Query Store, which is on in no database that this account can open. An administrator turns it on with ALTER DATABASE … SET QUERY_STORE = ON.".into());
+        return Ok(found);
+    }
+    for mut row in stores {
+        let database = text(&mut row[0]);
+        let read = client.run(&stored(&database), &[]).await;
+        let read = found.part(&database, read)?.into_iter();
+        found.statements.extend(read.map(|row| Heavy {
+            database: Some(database.clone()),
+            ..Heavy::read(row)
+        }));
+    }
+    found.keep_heaviest();
+    found.covers = "About the last 24 hours, in the databases whose Query Store is on.".into();
+    found.notes.push("Each text is one of those counted together, with its own values, cut after 4,000 characters.".into());
+    Ok(found)
 }
 
 pub async fn read(client: &mut Client) -> Result<Activity> {

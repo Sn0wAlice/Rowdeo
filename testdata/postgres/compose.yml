@@ -4,6 +4,8 @@ name: rowdeo-postgres
 services:
   postgres:
     image: postgres:17-alpine
+    # It counts the statements, for the extension that a test adds.
+    command: ["-c", "shared_preload_libraries=pg_stat_statements"]
     environment:
       POSTGRES_USER: rowdeo
       POSTGRES_PASSWORD: rowdeo_dev

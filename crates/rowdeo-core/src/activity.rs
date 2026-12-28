@@ -1,6 +1,7 @@
-//! What a server does now: its sessions, who waits for whom, a few figures, its replication. It
-//! shows the statements of other people, so nothing of it is ever kept. Ending a session is
-//! reviewed first, and only happens to the one that the user saw.
+//! What a server does now: its sessions, who waits for whom, a few figures, its replication. And
+//! what cost it the most, where it counts that. It shows the statements of other people, so nothing
+//! of it is ever kept. Ending a session is reviewed first, and only happens to the one that the
+//! user saw.
 
 use serde::{Deserialize, Serialize};
 
@@ -191,16 +192,91 @@ pub struct Link {
     pub problem: Option<String>,
 }
 
-impl Activity {
-    /// Goes on without what the server refuses to show, and says so.
-    pub fn part<T: Default>(&mut self, what: &str, read: Result<T>) -> Result<T> {
-        match read {
-            Err(Error::Server { message, .. }) => {
-                self.notes.push(format!("{what}: {message}"));
-                Ok(T::default())
-            }
-            read => read,
+/// Goes on without what the server refuses to show, and says so.
+fn part<T: Default>(notes: &mut Vec<String>, what: &str, read: Result<T>) -> Result<T> {
+    match read {
+        Err(Error::Server { message, .. }) => {
+            notes.push(format!("{what}: {message}"));
+            Ok(T::default())
         }
+        read => read,
+    }
+}
+
+impl Activity {
+    pub fn part<T: Default>(&mut self, what: &str, read: Result<T>) -> Result<T> {
+        part(&mut self.notes, what, read)
+    }
+}
+
+/// How many statements `Session::heaviest` gives at most.
+pub const HEAVIEST: usize = 50;
+
+/// In characters. An `INSERT` can hold megabytes.
+const LONGEST: usize = 10_000;
+
+/// The statements that took the most time in all, as the server counted them: the longest first.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Heaviest {
+    pub statements: Vec<Heavy>,
+    /// What the counters cover, in one sentence.
+    pub covers: String,
+    /// What is missing, and why. Where the server counts nothing: how to make it count.
+    pub notes: Vec<String>,
+}
+
+/// All the runs of the same statement, whatever its values.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Heavy {
+    pub statement: String,
+    pub user: Option<String>,
+    pub database: Option<String>,
+    pub runs: f64,
+    /// Of all the runs.
+    pub seconds: f64,
+    /// The longest run.
+    pub slowest: Option<f64>,
+    /// Rows or documents, of all the runs.
+    pub read: Option<f64>,
+    pub returned: Option<f64>,
+}
+
+impl Heavy {
+    /// From the fields above, in order, as texts.
+    pub fn read(row: Vec<Cell>) -> Self {
+        let mut cells = row.into_iter();
+        let mut next = || cells.next().flatten().filter(|text| !text.is_empty());
+        let number = |cell: Cell| cell?.trim().parse::<f64>().ok();
+        Self {
+            statement: Self::cut(next().unwrap_or_default().trim()),
+            user: next(),
+            database: next(),
+            runs: number(next()).unwrap_or(0.0),
+            seconds: number(next()).unwrap_or(0.0),
+            slowest: number(next()),
+            read: number(next()),
+            returned: number(next()),
+        }
+    }
+
+    pub fn cut(statement: &str) -> String {
+        match statement.char_indices().nth(LONGEST) {
+            Some((end, _)) => format!("{}…", &statement[..end]),
+            None => statement.into(),
+        }
+    }
+}
+
+impl Heaviest {
+    pub fn part<T: Default>(&mut self, what: &str, read: Result<T>) -> Result<T> {
+        part(&mut self.notes, what, read)
+    }
+
+    /// For those that are read one database at a time.
+    pub fn keep_heaviest(&mut self) {
+        self.statements
+            .sort_by(|a, b| b.seconds.total_cmp(&a.seconds));
+        self.statements.truncate(HEAVIEST);
     }
 }
 
@@ -300,6 +376,30 @@ mod tests {
             assert_eq!(is_same(&now, &first, End::Statement), statement, "{now:?}");
             assert_eq!(is_same(&now, &first, End::Session), session, "{now:?}");
         }
+    }
+
+    #[test]
+    fn keeps_the_heaviest() {
+        let row = |statement: &str, seconds: &str| {
+            let cells = [statement, "ada", "", "3", seconds, "1.5"];
+            Heavy::read(cells.map(|cell| Some(cell.to_owned())).to_vec())
+        };
+        let long = "é".repeat(LONGEST + 1);
+        let mut found = Heaviest {
+            statements: vec![row(" a ", "2"), row(&long, "10.5")],
+            ..Heaviest::default()
+        };
+        found.statements.extend(vec![row("b", "1"); HEAVIEST]);
+        found.keep_heaviest();
+        assert_eq!(found.statements.len(), HEAVIEST);
+        let [first, second, ..] = &*found.statements else {
+            panic!()
+        };
+        assert_eq!(first.statement.chars().count(), LONGEST + 1);
+        assert!(first.statement.ends_with('…'));
+        assert_eq!((&*second.statement, second.seconds), ("a", 2.0));
+        assert_eq!((second.runs, second.slowest), (3.0, Some(1.5)));
+        assert_eq!((&second.database, second.read), (&None, None));
     }
 
     #[test]
