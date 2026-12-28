@@ -1,7 +1,7 @@
 //! What every database must pass, against a real server. A driver runs `check` once per product,
 //! and adds tests of its own for its types and its oddities.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use rowdeo_core::{
     Action, Address, Applied, Cell, Change, Column, ConnectConfig, Driver, Error, Execution,
@@ -15,7 +15,7 @@ use rowdeo_core::{
     filter::{self, Test},
     indexes::{self, Finding, Fix, Why},
     layout::{self, layout},
-    list,
+    list, migrations,
     plan::{self, Reads},
     relations, routine, script,
     structure::{self, Rules, Wish},
@@ -1634,6 +1634,116 @@ pub fn lay_out(driver: &dyn Driver, script: &str) -> String {
     let laid = apply(script);
     assert_eq!(apply(&laid), laid, "the second time");
     laid
+}
+
+/// The tables of Flyway, Prisma and Rails, as each makes them, next to files. `types`: of a text, a
+/// number and a boolean, all nullable. `end`: what follows the columns of a table.
+pub async fn check_migrations(
+    driver: &dyn Driver,
+    product: &str,
+    [writer, reader]: [&dyn Session; 2],
+    parent: &[&str],
+    prefix: &str,
+    [text, number, boolean]: [&str; 3],
+    end: &str,
+) {
+    assert!(find(driver, product).capabilities.migrations);
+    let id = std::process::id();
+    let named = |tool: &str| format!("{tool}_schema_migrations_{id}");
+    let [flyway, prisma, rails] = ["flyway", "prisma", "rails"].map(named);
+    let mut execution = writer.open().await.unwrap();
+    let mut write = async |sql: String| {
+        let done = run(&mut execution, &sql).await;
+        done.unwrap_or_else(|error| panic!("{error}: {sql}"));
+    };
+    let columns = |list: &str| {
+        let list = list.replace("TEXT", text).replace("INT", number);
+        list.replace("BOOL", boolean)
+    };
+    for (table, list) in [
+        (
+            &flyway,
+            "installed_rank INT, version TEXT, description TEXT, type TEXT, script TEXT, checksum INT, installed_by TEXT, installed_on TEXT, execution_time INT, success BOOL",
+        ),
+        (
+            &prisma,
+            "id TEXT, checksum TEXT, finished_at TEXT, migration_name TEXT, logs TEXT, rolled_back_at TEXT, started_at TEXT, applied_steps_count INT",
+        ),
+        (&rails, "version TEXT"),
+    ] {
+        write(format!(
+            "CREATE TABLE {prefix}{table} ({}){end}",
+            columns(list)
+        ))
+        .await;
+    }
+    let (yes, no) = if boolean == "BIT" {
+        ("1", "0")
+    } else {
+        ("TRUE", "FALSE")
+    };
+    for (rank, version, kind, checksum, success) in [
+        (1, "'1'", "SQL", "-873187034", yes),
+        (2, "'2'", "SQL", "5", yes),
+        (3, "'3'", "SQL", "NULL", no),
+        (4, "NULL", "SQL", "5", yes),
+    ] {
+        write(format!("INSERT INTO {prefix}{flyway} VALUES ({rank}, {version}, 'a', '{kind}', 'x', {checksum}, 'me', '2026-01-01', 1, {success})")).await;
+    }
+    for (name, finished, logs) in [
+        ("1_a", "'2026-01-01'", "NULL"),
+        ("2_b", "NULL", "'refused'"),
+    ] {
+        write(format!("INSERT INTO {prefix}{prisma} VALUES ('{name}', '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824', {finished}, '{name}', {logs}, NULL, '{name}', 0)")).await;
+    }
+    write(format!("INSERT INTO {prefix}{rails} VALUES ('20260101')")).await;
+
+    let folder = tempfile::tempdir().unwrap();
+    for (name, text) in [
+        ("flyway/V1__a.sql", "123456789"),
+        ("flyway/V2__a.sql", "x"),
+        ("flyway/V4__a.sql", "x"),
+        ("flyway/R__a.sql", "x"),
+        ("prisma/1_a/migration.sql", "hello"),
+        ("prisma/3_c/migration.sql", "x"),
+        ("rails/20260101_a.rb", ""),
+        ("rails/20260102_b.rb", ""),
+    ] {
+        let path = folder.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let folders = [(&flyway, "flyway"), (&prisma, "prisma"), (&rails, "rails")];
+    let folders = folders.map(|(table, name)| (table.clone(), vec![folder.path().join(name)]));
+    let parent: Vec<String> = parent.iter().map(|&name| name.into()).collect();
+    let mut says = vec![];
+    for folders in [HashMap::new(), HashMap::from(folders)] {
+        let found = migrations::read(reader, &parent, folders).await.unwrap();
+        for wanted in [&flyway, &prisma, &rails] {
+            let history = found.iter().find(|history| history.table == *wanted);
+            let history = history.unwrap();
+            assert_eq!(history.error, None);
+            let states = history
+                .migrations
+                .iter()
+                .map(|one| format!("{:?}", one.state));
+            says.push(states.collect::<Vec<_>>().join(" "));
+        }
+    }
+    assert_eq!(
+        says,
+        [
+            "Applied Applied Failed Applied",
+            "Applied Failed",
+            "Applied",
+            "Applied Changed Failed Again Pending",
+            "Applied Failed Pending",
+            "Applied Pending",
+        ]
+    );
+    for table in [flyway, prisma, rails] {
+        write(format!("DROP TABLE {prefix}{table}")).await;
+    }
 }
 
 /// Makes tables, whose names hold `$`, and checks what a read-only session says of their indexes, as

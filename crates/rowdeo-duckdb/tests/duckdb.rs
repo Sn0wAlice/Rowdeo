@@ -951,6 +951,22 @@ async fn renames_empties_and_drops() {
     rowdeo_testkit::check_actions(&DuckDbDriver, "duckdb", site).await;
 }
 
+#[tokio::test]
+async fn reads_the_migrations() {
+    let folder = Folder::new();
+    let session = folder.connect(false).await;
+    rowdeo_testkit::check_migrations(
+        &DuckDbDriver,
+        "duckdb",
+        [&*session, &*session],
+        &["main"],
+        "",
+        ["text", "int", "boolean"],
+        "",
+    )
+    .await;
+}
+
 /// DuckDB makes the indexes of the foreign keys itself.
 #[tokio::test]
 async fn checks_the_indexes() {

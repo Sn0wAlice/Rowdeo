@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 rowdeo-core.workspace = true
+tempfile.workspace = true
 tokio.workspace = true
 
 [lints]

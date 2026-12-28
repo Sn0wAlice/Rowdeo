@@ -1001,6 +1001,21 @@ async fn renames_empties_and_drops() {
     rowdeo_testkit::check_actions(&ClickHouseDriver, "clickhouse", site).await;
 }
 
+#[tokio::test]
+async fn reads_the_migrations() {
+    let (session, reader) = (connect(false).await, connect(true).await);
+    rowdeo_testkit::check_migrations(
+        &ClickHouseDriver,
+        "clickhouse",
+        [&*session, &*reader],
+        &["demo"],
+        "demo.",
+        ["Nullable(String)", "Nullable(Int32)", "Nullable(Bool)"],
+        " ENGINE = MergeTree ORDER BY tuple()",
+    )
+    .await;
+}
+
 /// Only one of the same kind on the same expression does the same.
 #[tokio::test]
 async fn checks_the_indexes() {

@@ -42,6 +42,8 @@ export interface Product {
     actions: Record<Action["type"], Node["kind"][]>;
     /** The indexes can be checked, in what `newTable` says. */
     indexes: boolean;
+    /** The tables of migration tools can be read, in what `newTable` says. */
+    migrations: boolean;
     /** Two of what `newTable` says can be compared, table by table. */
     structure: boolean;
     /** What the form of a table offers, or null when Rowdeo cannot change the tables. */
@@ -1169,6 +1171,64 @@ export type ToIndexes =
 
 export type FromIndexes =
   { type: "ready" } | { type: "again" } | { type: "sql" | "review"; finding: number };
+
+/** `State` in rowdeo-core, which says what each one is. */
+export type MigrationState =
+  | "applied"
+  | "unchecked"
+  | "pending"
+  | "again"
+  | "failed"
+  | "unfinished"
+  | "changed"
+  | "missing"
+  | "skipped"
+  | "covered"
+  | "rolledBack"
+  | "undone"
+  | "deleted";
+
+export interface Migration {
+  state: MigrationState;
+  version: string | null;
+  name: string;
+  /** The whole path of its file. */
+  file: string | null;
+  at: string | null;
+  /** What the tool kept of the error. */
+  log: string | null;
+}
+
+/** What one tool did in one place (`History` in rowdeo-core). */
+export interface MigrationHistory {
+  tool: "flyway" | "prisma" | "rails";
+  table: string;
+  /** How many files it was compared with. Null without a folder. */
+  files: number | null;
+  migrations: Migration[];
+  error: string | null;
+}
+
+export type ToMigrations =
+  | { type: "reading" }
+  | {
+      type: "read";
+      connection: string;
+      path: string[];
+      histories: MigrationHistory[];
+      /** Where the files of each table are, by its name. */
+      folders: Record<string, string[]>;
+      /** How many folders look right, for the tables without one. */
+      several: Record<string, number>;
+    }
+  | { type: "failed"; message: string };
+
+/** `history` and `migration`: their places in what was read. */
+export type FromMigrations =
+  | { type: "ready" }
+  | { type: "again" }
+  | { type: "choose"; history: number }
+  | { type: "open"; history: number; migration: number };
 
 /** A form already filled, for the table as it was in `state`. */
 export type DesignStart =

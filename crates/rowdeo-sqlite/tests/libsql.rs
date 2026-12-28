@@ -342,6 +342,22 @@ async fn renames_empties_and_drops() {
 }
 
 #[tokio::test]
+async fn reads_the_migrations() {
+    let _writing = WRITING.lock().await;
+    let session = connect(config()).await.unwrap();
+    rowdeo_testkit::check_migrations(
+        &SqliteDriver,
+        "libsql",
+        [&*session, &*session],
+        &[],
+        "",
+        ["text", "int", "boolean"],
+        "",
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn checks_the_indexes() {
     let _writing = WRITING.lock().await;
     let session = connect(config()).await.unwrap();

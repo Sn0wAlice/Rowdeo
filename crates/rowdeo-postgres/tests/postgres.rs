@@ -1347,8 +1347,11 @@ async fn never_changes_another_overload() {
     execution.start_with(call, &values).await.unwrap();
     let rows = execution.next_batch(9).await.unwrap().rows;
     assert_eq!(rows, [[Some("7".to_owned())]]);
+    drop(execution);
+    leaves_no_value(session, &name).await;
 
     for sql in [
+        "DROP PROCEDURE public.$s",
         "DROP FUNCTION public.$(int, text[])",
         "DROP FUNCTION public.$(text)",
         "DROP FUNCTION public.$t()",
@@ -1356,6 +1359,58 @@ async fn never_changes_another_overload() {
         "DROP PROCEDURE public.$p",
     ] {
         write(sql).await;
+    }
+}
+
+/// The values of a `CALL` go through settings: a pooler may lend their session to others.
+async fn leaves_no_value(session: &dyn Session, name: &str) {
+    let mut execution = session.open().await.unwrap();
+    // It commits, so it cannot run in a transaction, and it says how its value came.
+    let sql = format!(
+        "CREATE PROCEDURE public.{name}s(INOUT a text, stop bool) LANGUAGE plpgsql AS $$ BEGIN
+            IF stop THEN RAISE EXCEPTION '%', current_query(); END IF;
+            IF a = 'commits' THEN COMMIT; END IF;
+            a := current_query(); END $$"
+    );
+    rowdeo_core::finish(&mut *execution, &sql).await.unwrap();
+    let setting = |text: &str| {
+        let from = text.find("rowdeo.v").expect(text);
+        text[from..].split('\'').next().unwrap().to_owned()
+    };
+    let mut names = vec![];
+    for (transaction, stop) in [(false, false), (false, true), (true, false)] {
+        if transaction {
+            rowdeo_core::finish(&mut *execution, "BEGIN").await.unwrap();
+        }
+        let value = if transaction { "inside" } else { "commits" };
+        let values = vec![("a".to_owned(), Some(value.to_owned()))];
+        let call = format!("CALL public.{name}s(:a, {stop})");
+        let started = execution.start_with(&call, &values).await;
+        let answer = match started {
+            Ok(_) => execution.next_batch(9).await,
+            Err(refused) => Err(refused),
+        };
+        let used = match answer {
+            Ok(batch) => {
+                assert!(!stop && batch.done);
+                setting(batch.rows[0][0].as_deref().unwrap())
+            }
+            Err(refused) => {
+                assert!(stop, "{refused}");
+                setting(&refused.to_string())
+            }
+        };
+        if transaction {
+            rowdeo_core::finish(&mut *execution, "COMMIT")
+                .await
+                .unwrap();
+        }
+        let left = format!("SELECT coalesce(current_setting('{used}', true), '')");
+        execution.start(&left).await.unwrap();
+        let left = execution.next_batch(9).await.unwrap().rows;
+        assert_eq!(left, [[Some(String::new())]]);
+        assert!(!names.contains(&used));
+        names.push(used);
     }
 }
 
@@ -1368,6 +1423,21 @@ async fn renames_empties_and_drops() {
         table: "(id int PRIMARY KEY, name text)",
     };
     rowdeo_testkit::check_actions(&PostgresDriver, "postgres", site).await;
+}
+
+#[tokio::test]
+async fn reads_the_migrations() {
+    let (session, reader) = (connect(false).await, connect(true).await);
+    rowdeo_testkit::check_migrations(
+        &PostgresDriver,
+        "postgres",
+        [&*session, &*reader],
+        &["rowdeo", "public"],
+        "public.",
+        ["text", "int", "boolean"],
+        "",
+    )
+    .await;
 }
 
 /// Nothing was read yet: all that can be is unused.

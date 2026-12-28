@@ -67,6 +67,8 @@ Most databases save all the changes or none, and need a primary key to update an
 
 Right-click a table in the tree to [change its columns, keys and indexes](https://github.com/Sn0wAlice/Rowdeo/wiki/Edit-Structure) in a form, to [rename, empty or drop it](https://github.com/Sn0wAlice/Rowdeo/wiki/Table-Actions) the same way, or to generate its `CREATE`, `INSERT` and other scripts. [Procedures and functions](https://github.com/Sn0wAlice/Rowdeo/wiki/Procedures-and-Functions) are there too, to read, run and edit.
 
+[See the migrations](https://github.com/Sn0wAlice/Rowdeo/wiki/Migrations) of Flyway, Prisma or Rails that are applied, pending or failed, next to the files of your project.
+
 ## Query, then draw the result
 
 Run a whole `.sql` file or just the selection. Tables, columns, keywords and enum values are suggested as you type, and any result becomes a [chart](https://github.com/Sn0wAlice/Rowdeo/wiki/Charts).

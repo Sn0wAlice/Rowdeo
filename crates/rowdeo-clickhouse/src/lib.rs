@@ -76,6 +76,7 @@ const PRODUCTS: &[Product] = &[Product {
         transactions: false,
         actions: action::ACTIONS,
         indexes: true,
+        migrations: true,
         structure: true,
         editor: design::EDITOR,
         diagram: Some(Container::Database),

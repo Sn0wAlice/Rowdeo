@@ -80,6 +80,8 @@ pub struct Capabilities {
     /// `Session::indexes` works, on the node that `new_table` says. Only with an `editor`, which
     /// writes the statements.
     pub indexes: bool,
+    /// `migrations::read` was tried on a real server, on the node that `new_table` says.
+    pub migrations: bool,
     /// What the form of `Session::design` offers, on a read-write connection. A new table goes where
     /// `new_table` says.
     pub editor: Option<Editor>,

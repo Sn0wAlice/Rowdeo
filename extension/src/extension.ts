@@ -13,6 +13,7 @@ import { askGrid } from "./copy.ts";
 import { connectionBehind, Definitions, isRoutineText } from "./definitions.ts";
 import { openDesign } from "./design.ts";
 import { openIndexes } from "./indexes.ts";
+import { openMigrations } from "./migrations.ts";
 import { openDiagram } from "./diagram.ts";
 import { openStructure } from "./structure.ts";
 import { Documents } from "./documents.ts";
@@ -368,6 +369,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         },
       ),
     );
+  };
+
+  const showMigrations = (element: Element | undefined): undefined => {
+    if (element?.type === "node" || element?.type === "connection") {
+      const { connection } = element;
+      const path = element.type === "node" ? element.path : [];
+      const all = { extensionUri, sidecar: started, connections };
+      openMigrations(all, workspaceState, { connection, path });
+    }
   };
 
   const compareStructure = (element?: Element): Promise<void> | undefined => {
@@ -732,6 +742,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     command("newTable", (element?: Element) => design(element, true)),
     command("editTable", (element?: Element) => design(element, false)),
     command("checkIndexes", checkIndexes),
+    command("showMigrations", showMigrations),
     command("compareStructure", compareStructure),
     onTable("renameTable", "rename"),
     onTable("emptyTable", "empty"),

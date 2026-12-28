@@ -25,7 +25,7 @@ use rowdeo_core::{
     import::is_bytes,
     indexes, keep, layout,
     lex::{self, Control, Token},
-    list, plan, relations, routine, script, structure,
+    list, migrations, plan, relations, routine, script, structure,
 };
 use rowdeo_duckdb::combine::{Combination, Rows};
 use rowdeo_duckdb::compare::{Comparison, Counts, Kind as Found, Row, Side};
@@ -281,6 +281,15 @@ struct SessionParams {
 struct IntrospectParams {
     session_id: String,
     path: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MigrationsParams {
+    session_id: String,
+    path: Vec<String>,
+    /// Where the files of each table are, by its name.
+    folders: HashMap<String, Vec<PathBuf>>,
 }
 
 #[derive(Deserialize)]
@@ -774,6 +783,7 @@ impl Server {
             "act" => rpc::params(params).and_then(|p| self.act(p)),
             "design" => rpc::params(params).and_then(|p| self.design(p)),
             "indexes" => rpc::params(params).and_then(|p| self.indexes(p)),
+            "migrations" => rpc::params(params).and_then(|p| self.migrations(p)),
             "fixIndex" => rpc::params(params).and_then(|p| self.fix_index(p)),
             "reviewDesign" => rpc::params(params).and_then(|p| self.review_design(p)),
             "reshape" => rpc::params(params).and_then(|p| self.reshape(p)),
@@ -1283,6 +1293,21 @@ impl Server {
     fn indexes(&self, params: IntrospectParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
         let session = self.checking(&params.session_id)?.session;
         Ok(async move { Ok(json!(indexes::check(session.indexes(&params.path).await?))) }.boxed())
+    }
+
+    /// What the migration tools of the project did there. It only reads.
+    fn migrations(&self, params: MigrationsParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let open = self.session(&params.session_id)?;
+        if !open.product.capabilities.migrations {
+            let name = open.product.name;
+            return Err(Error::Unsupported(format!("Rowdeo cannot do this on {name}.")).into());
+        }
+        let MigrationsParams { path, folders, .. } = params;
+        Ok(async move {
+            let histories = migrations::read(&*open.session, &path, folders).await?;
+            Ok(json!(histories))
+        }
+        .boxed())
     }
 
     /// The statements for one finding, to read. Also on a read-only connection: only the form of the
@@ -2795,6 +2820,7 @@ mod tests {
                             ..Actions::NONE
                         },
                         indexes: false,
+                        migrations: false,
                         structure: false,
                         editor: None,
                         diagram: None,
