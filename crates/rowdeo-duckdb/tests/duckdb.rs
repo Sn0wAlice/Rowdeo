@@ -903,6 +903,42 @@ async fn explains_statements() {
     assert_eq!(measured.steps[0].rows, Some(2.0));
 }
 
+/// It only shows and calls them: the catalog does not say the default values.
+#[tokio::test]
+async fn shows_and_calls_macros() {
+    let folder = Folder::new();
+    for (index, (create, call)) in [
+        (
+            "CREATE MACRO main.$(a, b := 5) AS CASE WHEN a = b THEN 'no' ELSE 'one' END",
+            "SELECT \"main\".$(NULL /* a */, NULL /* b */);\n",
+        ),
+        (
+            "CREATE MACRO main.$() AS TABLE SELECT 'one'",
+            "SELECT * FROM \"main\".$();\n",
+        ),
+        (
+            "CREATE MACRO main.$() AS 'one', (a) AS a",
+            "SELECT \"main\".$();\n-- It also takes: (a)\n",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name = "ma é'\"`](";
+        let quoted = |text: &str| text.replace('$', &DuckDbDriver.quote(name));
+        let word = if index == 1 { "MACRO TABLE" } else { "MACRO" };
+        let made = rowdeo_testkit::Made {
+            kind: NodeKind::Function,
+            path: &["main", name],
+            create: &quoted(create),
+            drop: &quoted(&format!("DROP {word} main.$")),
+            call: &quoted(call),
+        };
+        let config = config(&folder.path("test.duckdb"), false);
+        rowdeo_testkit::check_routines(&DuckDbDriver, "duckdb", config, made).await;
+    }
+}
+
 #[tokio::test]
 async fn renames_empties_and_drops() {
     let folder = Folder::new();

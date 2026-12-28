@@ -28,6 +28,7 @@
 - [Check the indexes](Check-Indexes)
 - [Compare two structures](Compare-Structures)
 - [Actions on tables](Table-Actions)
+- [Procedures and functions](Procedures-and-Functions)
 - [Compare tables](Compare-Tables)
 - [Join or stack](Join-or-Stack)
 - [Back up and restore](Backups)

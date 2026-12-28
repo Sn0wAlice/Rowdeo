@@ -5,7 +5,7 @@ use std::{sync::Arc, time::Duration};
 use rowdeo_core::{
     Batch, Cell, Change, Column, ConnectConfig, Driver, Editing, Error, Execution, Exploration,
     ExploreQuery, NodeKind, READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls,
-    explore::Scope,
+    explore::Scope, routine,
 };
 use rowdeo_sqlserver::SqlServerDriver;
 use rowdeo_testkit::{Parts, check_filters, part, read_exploration};
@@ -1235,6 +1235,72 @@ fn keeps_scripts_without_their_secrets() {
     }
     let long = keep(&format!("SELECT '{}'", "a".repeat(100_000)));
     assert!(!long.whole && long.text.len() < 100);
+}
+
+#[tokio::test]
+async fn edits_and_calls_routines() {
+    let id = std::process::id();
+    for (kind, word, create, call) in [
+        (
+            NodeKind::Procedure,
+            "PROCEDURE",
+            "-- first\nCREATE   PROC scratch.$ @a nvarchar(20) OUTPUT AS SET @a = N'one'",
+            "DECLARE @a nvarchar(20);\nEXEC [demo].[scratch].$ @a = @a OUTPUT;\nSELECT @a AS [a];\n",
+        ),
+        (
+            NodeKind::Function,
+            "FUNCTION",
+            "CREATE OR ALTER FUNCTION scratch.$(@a int) RETURNS nvarchar(20) AS BEGIN RETURN N'one'; END",
+            "-- Write the values, or DEFAULT where there is a default value.\nSELECT [demo].[scratch].$(NULL /* @a int */);\n",
+        ),
+        (
+            NodeKind::Function,
+            "FUNCTION",
+            "CREATE FUNCTION scratch.$() RETURNS TABLE AS RETURN (SELECT N'one' AS b)",
+            "SELECT * FROM [demo].[scratch].$();\n",
+        ),
+    ] {
+        let name = format!("rou é'\"`]({word}{} {id}", call.len());
+        let quoted = |text: &str| text.replace('$', &SqlServerDriver.quote(&name));
+        let made = rowdeo_testkit::Made {
+            kind,
+            path: &["demo", "scratch", &name],
+            create: &quoted(create),
+            drop: &quoted(&format!("DROP {word} scratch.$")),
+            call: &quoted(call),
+        };
+        rowdeo_testkit::check_routines(&SqlServerDriver, "sqlserver", config(false), made).await;
+    }
+}
+
+/// Without its schema, a name leads to the one of the default schema.
+#[tokio::test]
+async fn never_changes_the_routine_of_another_schema() {
+    let session = connect(false).await;
+    let session = &*session;
+    let name = format!("twice_{}", std::process::id());
+    let mut execution = session.open().await.unwrap();
+    let mut write = async |sql: String| {
+        rowdeo_core::finish(&mut *execution, &sql).await.unwrap();
+    };
+    for schema in ["dbo", "scratch"] {
+        write(format!("CREATE PROCEDURE {schema}.{name} AS SELECT 1")).await;
+    }
+    let path = |schema: &str| ["demo", schema, &name].map(str::to_owned);
+    let kind = NodeKind::Procedure;
+    let (mine, other) = (path("scratch"), path("dbo"));
+    let known = session.routine(&mine, kind).await.unwrap();
+    let before = session.routine(&other, kind).await.unwrap();
+    let sql = format!("ALTER PROCEDURE {name} AS SELECT 2");
+    let plan = session.plan_routine(&mine, kind, &sql, &known).await;
+    let statements = plan.unwrap().statements;
+    let refused = routine::run(session, &mine, kind, &sql, &known.state, &statements);
+    let refused = refused.await.unwrap_err().to_string();
+    assert!(refused.contains("with its schema"), "{refused}");
+    assert_eq!(session.routine(&other, kind).await.unwrap(), before);
+    for schema in ["dbo", "scratch"] {
+        write(format!("DROP PROCEDURE {schema}.{name}")).await;
+    }
 }
 
 #[tokio::test]

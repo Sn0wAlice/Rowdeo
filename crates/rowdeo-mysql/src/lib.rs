@@ -12,6 +12,7 @@ mod import;
 mod indexes;
 mod introspect;
 mod plan;
+mod routine;
 mod script;
 mod search;
 mod split;
@@ -24,8 +25,8 @@ use rowdeo_core::{
     Action, Actions, Address, Applied, Capabilities, Cell, Change, Changes, ConnectConfig,
     Container, Design, Dialect, Driver, Editing, Error, Execution, Exploration, ExploreQuery,
     Filters, Import, ImportPlan, ImportTable, Kind, Node, NodeKind, Place, Planned, Product,
-    READ_ONLY_REFUSAL, Relation, Result, Search, Session, Shape, Syntax, TableQuery, Target, Tls,
-    Way, Work, async_trait,
+    READ_ONLY_REFUSAL, Relation, Replacement, Result, Routine, Routines, Search, Session, Shape,
+    Syntax, TableQuery, Target, Tls, Way, Work, async_trait,
     backup::{Contents, Copied, Copying, Place as Where},
     design::with_doubt,
     diagram::Overview,
@@ -81,6 +82,10 @@ const MYSQL: Product = Product {
         structure: true,
         editor: design::EDITOR,
         diagram: Some(Container::Database),
+        routines: Some(Routines {
+            within: Container::Database,
+            edit: true,
+        }),
     },
 };
 
@@ -131,6 +136,7 @@ const PRODUCTS: &[Product] = &[
             structure: false,
             editor: None,
             diagram: None,
+            routines: None,
         },
     },
     // Accepts `transaction_read_only`, and ignores it.
@@ -164,6 +170,7 @@ const PRODUCTS: &[Product] = &[
             structure: false,
             editor: None,
             diagram: None,
+            routines: None,
         },
     },
     DORIS,
@@ -204,6 +211,7 @@ const DORIS: Product = Product {
         structure: false,
         editor: None,
         diagram: None,
+        routines: None,
     },
 };
 
@@ -465,6 +473,46 @@ impl Session for MysqlSession {
         let (count, error) = design::run(&mut client, work).await?;
         let error = error.map(|error| with_doubt(self.connector.explain(error)));
         Ok(Applied { count, error })
+    }
+
+    async fn routines(&self, path: &[String]) -> Result<Vec<Node>> {
+        let [database] = path else {
+            return Err(Error::Unsupported("this is not a database".into()));
+        };
+        routine::list(&mut *self.browse().await?, database).await
+    }
+
+    async fn routine(&self, path: &[String], kind: NodeKind) -> Result<Routine> {
+        let path = table_path(path)?;
+        routine::read(&mut *self.browse().await?, self.product, path, kind).await
+    }
+
+    async fn call(&self, path: &[String], kind: NodeKind) -> Result<String> {
+        routine::call(&mut *self.browse().await?, table_path(path)?, kind).await
+    }
+
+    async fn plan_routine(
+        &self,
+        path: &[String],
+        kind: NodeKind,
+        sql: &str,
+        known: &Routine,
+    ) -> Result<Replacement> {
+        routine::plan(self.product, path, kind, sql, known)
+    }
+
+    async fn replace(
+        &self,
+        path: &[String],
+        kind: NodeKind,
+        _sql: &str,
+        known: &Routine,
+        statements: &[String],
+    ) -> Result<()> {
+        let (database, _) = table_path(path)?;
+        let mut client = self.connector.connect(Some(database)).await?;
+        let done = routine::replace(&mut client, self.product, path, kind, known, statements).await;
+        done.map_err(|error| self.connector.explain(error))
     }
 
     async fn filters(&self, path: &[String]) -> Result<Filters> {

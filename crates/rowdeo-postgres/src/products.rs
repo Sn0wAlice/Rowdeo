@@ -1,7 +1,7 @@
 //! The databases that speak the PostgreSQL protocol, and all that sets them apart. The rest of the
 //! driver never asks which one it talks to.
 
-use rowdeo_core::{Actions, Address, Capabilities, Container, Product, filter::shifted};
+use rowdeo_core::{Actions, Address, Capabilities, Container, Product, Routines, filter::shifted};
 
 use crate::{
     action::ACTIONS,
@@ -50,6 +50,10 @@ pub const PRODUCTS: &[Product] = &[
             structure: true,
             editor: EDITOR,
             diagram: Some(Container::Schema),
+            routines: Some(Routines {
+                within: Container::Schema,
+                edit: true,
+            }),
         },
     },
     Product {
@@ -80,6 +84,7 @@ pub const PRODUCTS: &[Product] = &[
             structure: false,
             editor: None,
             diagram: None,
+            routines: None,
         },
     },
     Product {
@@ -112,6 +117,7 @@ pub const PRODUCTS: &[Product] = &[
             structure: false,
             editor: None,
             diagram: None,
+            routines: None,
         },
     },
     Product {
@@ -143,6 +149,7 @@ pub const PRODUCTS: &[Product] = &[
             structure: false,
             editor: None,
             diagram: None,
+            routines: None,
         },
     },
     Product {
@@ -176,6 +183,7 @@ pub const PRODUCTS: &[Product] = &[
             structure: false,
             editor: None,
             diagram: None,
+            routines: None,
         },
     },
     Product {
@@ -207,6 +215,7 @@ pub const PRODUCTS: &[Product] = &[
             structure: false,
             editor: None,
             diagram: None,
+            routines: None,
         },
     },
     Product {
@@ -240,6 +249,7 @@ pub const PRODUCTS: &[Product] = &[
             structure: false,
             editor: None,
             diagram: None,
+            routines: None,
         },
     },
     Product {
@@ -271,6 +281,7 @@ pub const PRODUCTS: &[Product] = &[
             structure: false,
             editor: None,
             diagram: None,
+            routines: None,
         },
     },
 ];

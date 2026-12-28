@@ -14,6 +14,7 @@ mod indexes;
 mod introspect;
 mod plan;
 mod reader;
+mod routine;
 mod scratch;
 mod script;
 mod sheets;
@@ -25,8 +26,8 @@ use rowdeo_core::{
     ALL_ROWS, Action, Actions, Address, Applied, Capabilities, Cell, Change, Changes,
     ConnectConfig, Container, Design, Dialect, Driver, Editing, Error, Execution, Exploration,
     ExploreQuery, Filters, Import, ImportPlan, ImportTable, Kind, Node, NodeKind, Place, Planned,
-    Product, Relation, Result, Search, Session, Shape, Syntax, TableQuery, Target, Way, Work,
-    async_trait,
+    Product, Relation, Result, Routine, Routines, Search, Session, Shape, Syntax, TableQuery,
+    Target, Way, Work, async_trait,
     backup::{Contents, Copied, Copying, Place as Where},
     design::carry_out,
     diagram::Overview,
@@ -61,6 +62,10 @@ const DATABASE: Capabilities = Capabilities {
     structure: true,
     editor: design::EDITOR,
     diagram: Some(Container::Schema),
+    routines: Some(Routines {
+        within: Container::Schema,
+        edit: false,
+    }),
 };
 
 const DATA: Capabilities = Capabilities {
@@ -75,6 +80,7 @@ const DATA: Capabilities = Capabilities {
     structure: false,
     editor: None,
     diagram: None,
+    routines: None,
     ..DATABASE
 };
 
@@ -324,6 +330,21 @@ impl Session for DuckDbSession {
 
     async fn reshape(&self, _path: &[String], _changes: &Changes, work: &Work) -> Result<Applied> {
         carry_out(&mut self.connect()?, work).await
+    }
+
+    async fn routines(&self, path: &[String]) -> Result<Vec<Node>> {
+        let [schema] = path else {
+            return Err(Error::Unsupported("this is not a schema".into()));
+        };
+        routine::list(&self.connect()?, schema).await
+    }
+
+    async fn routine(&self, path: &[String], _kind: NodeKind) -> Result<Routine> {
+        routine::read(&self.connect()?, path).await
+    }
+
+    async fn call(&self, path: &[String], _kind: NodeKind) -> Result<String> {
+        routine::call(&self.connect()?, path).await
     }
 
     async fn filters(&self, path: &[String]) -> Result<Filters> {

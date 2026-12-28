@@ -25,7 +25,7 @@ use rowdeo_core::{
     import::is_bytes,
     indexes, keep, layout,
     lex::{self, Control, Token},
-    list, plan, relations, script, structure,
+    list, plan, relations, routine, script, structure,
 };
 use rowdeo_duckdb::combine::{Combination, Rows};
 use rowdeo_duckdb::compare::{Comparison, Counts, Kind as Found, Row, Side};
@@ -338,6 +338,26 @@ struct ActionParams {
     path: Vec<String>,
     kind: NodeKind,
     action: Action,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RoutineParams {
+    session_id: String,
+    path: Vec<String>,
+    kind: NodeKind,
+}
+
+/// With the text of the user, and the state of the one they started from.
+#[derive(Deserialize)]
+struct RoutineTextParams {
+    #[serde(flatten)]
+    what: RoutineParams,
+    sql: String,
+    state: String,
+    /// Those that the user reviewed.
+    #[serde(default)]
+    statements: Vec<String>,
 }
 
 /// With what the user reviewed.
@@ -745,6 +765,11 @@ impl Server {
             "relations" => rpc::params(params).and_then(|p| self.relations(p)),
             "definition" => rpc::params(params).and_then(|p| self.definition(p)),
             "scripts" => rpc::params(params).and_then(|p| self.scripts(p)),
+            "routines" => rpc::params(params).and_then(|p| self.routines(p)),
+            "routine" => rpc::params(params).and_then(|p| self.routine(p)),
+            "callRoutine" => rpc::params(params).and_then(|p| self.call_routine(p)),
+            "reviewRoutine" => rpc::params(params).and_then(|p| self.review_routine(p)),
+            "replaceRoutine" => rpc::params(params).and_then(|p| self.replace_routine(p)),
             "reviewAction" => rpc::params(params).and_then(|p| self.review_action(p)),
             "act" => rpc::params(params).and_then(|p| self.act(p)),
             "design" => rpc::params(params).and_then(|p| self.design(p)),
@@ -1149,6 +1174,71 @@ impl Server {
             Ok(json!({ "scripts": scripts }))
         }
         .boxed())
+    }
+
+    fn routines(&self, params: IntrospectParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let session = self.holding(&params.session_id, false)?;
+        Ok(async move { Ok(json!({ "nodes": session.routines(&params.path).await? })) }.boxed())
+    }
+
+    fn routine(&self, params: RoutineParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let session = self.holding(&params.session_id, false)?;
+        Ok(async move { Ok(json!(session.routine(&params.path, params.kind).await?)) }.boxed())
+    }
+
+    fn call_routine(&self, params: RoutineParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let session = self.holding(&params.session_id, false)?;
+        Ok(
+            async move { Ok(json!({ "sql": session.call(&params.path, params.kind).await? })) }
+                .boxed(),
+        )
+    }
+
+    fn review_routine(
+        &self,
+        params: RoutineTextParams,
+    ) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let session = self.holding(&params.what.session_id, true)?;
+        Ok(async move {
+            let RoutineTextParams {
+                what, sql, state, ..
+            } = &params;
+            let review = routine::review(&*session, &what.path, what.kind, sql, state);
+            Ok(json!(review.await?))
+        }
+        .boxed())
+    }
+
+    fn replace_routine(
+        &self,
+        params: RoutineTextParams,
+    ) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let session = self.holding(&params.what.session_id, true)?;
+        Ok(async move {
+            let RoutineTextParams {
+                what,
+                sql,
+                state,
+                statements,
+            } = &params;
+            let done = routine::run(&*session, &what.path, what.kind, sql, state, statements);
+            Ok(json!(done.await?))
+        }
+        .boxed())
+    }
+
+    /// The session of a product that has procedures or functions.
+    fn holding(&self, session_id: &str, to_edit: bool) -> Result<Arc<dyn Session>, RpcError> {
+        let open = self.session(session_id)?;
+        if to_edit && !open.writable {
+            return Err(Error::Unsupported("This connection is read-only.".into()).into());
+        }
+        let routines = open.product.capabilities.routines;
+        if !routines.is_some_and(|routines| routines.edit || !to_edit) {
+            let name = open.product.name;
+            return Err(Error::Unsupported(format!("Rowdeo cannot do this on {name}.")).into());
+        }
+        Ok(open.session)
     }
 
     fn review_action(&self, params: ActionParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
@@ -2645,8 +2735,8 @@ impl Canceller for Nothing {
 #[cfg(test)]
 mod tests {
     use rowdeo_core::{
-        Actions, Applied, Capabilities, Dialect, Editing, Exploration, Kind, Node, Place, Planned,
-        Relation, Result, Way,
+        Actions, Applied, Capabilities, Container, Dialect, Editing, Exploration, Kind, Node,
+        Place, Planned, Relation, Replacement, Result, Routine, Routines, Way,
         diagram::{Field, Overview},
         explore::{Explored, Measure, Scope},
         filter::{Filters, Subject},
@@ -2708,6 +2798,10 @@ mod tests {
                         structure: false,
                         editor: None,
                         diagram: None,
+                        routines: Some(Routines {
+                            within: Container::Connection,
+                            edit: true,
+                        }),
                     },
                 }]
             }
@@ -2813,6 +2907,36 @@ mod tests {
         }
         async fn act(&self, _: &[String], _: &Action, sql: &str) -> Result<()> {
             assert_eq!(sql, "drop t");
+            self.read.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+        async fn routine(&self, _: &[String], _: NodeKind) -> Result<Routine> {
+            Ok(Routine {
+                sql: "make f".into(),
+                state: format!("f {}", self.read.load(Ordering::SeqCst)),
+            })
+        }
+        async fn plan_routine(
+            &self,
+            _: &[String],
+            _: NodeKind,
+            sql: &str,
+            _: &Routine,
+        ) -> Result<Replacement> {
+            Ok(Replacement {
+                statements: vec!["begin".into(), sql.into()],
+                notes: vec!["careful"],
+            })
+        }
+        async fn replace(
+            &self,
+            _: &[String],
+            _: NodeKind,
+            sql: &str,
+            _: &Routine,
+            statements: &[String],
+        ) -> Result<()> {
+            assert_eq!(statements, ["begin", sql]);
             self.read.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
@@ -3650,6 +3774,37 @@ ORDER BY COUNT(*) DESC";
         }
         let nothing = json!({ "sessionId": "1", "sql": "-- no", "line": 1 });
         assert_eq!(client.ok("statementAt", nothing).await, Value::Null);
+    }
+
+    #[tokio::test]
+    async fn replaces_only_the_routine_that_was_read() {
+        let mut client = Client::connected().await;
+        let ask = |sql: &str, state: &str, statements: &[&str]| {
+            json!({ "sessionId": "1", "path": ["f"], "kind": "function", "sql": sql,
+                "state": state, "statements": statements })
+        };
+        let review = client.ok("reviewRoutine", ask("make f ", "f 0", &[])).await;
+        assert_eq!(review, json!({ "type": "same" }));
+        let review = client.ok("reviewRoutine", ask("new f", "f 0", &[])).await;
+        let ready = json!({ "type": "ready", "statements": ["begin", "new f"],
+            "notes": ["careful"] });
+        assert_eq!(review, ready);
+        for refused in [
+            ask("new f", "f 0", &["new f"]),
+            ask("new f", "f 9", &["begin", "new f"]),
+            ask("other", "f 0", &["begin", "new f"]),
+        ] {
+            let reply = client.call("replaceRoutine", refused.clone()).await;
+            assert!(reply.get("error").is_some(), "{refused}");
+        }
+        assert_eq!(client.fake.read.load(Ordering::SeqCst), 0);
+        let reviewed = ask("new f", "f 0", &["begin", "new f"]);
+        let now = json!({ "sql": "make f", "state": "f 1" });
+        assert_eq!(client.ok("replaceRoutine", reviewed).await, now);
+        // Somebody changed it, which is now the case.
+        let review = client.ok("reviewRoutine", ask("new f", "f 0", &[])).await;
+        let changed = json!({ "type": "changed", "sql": "make f", "state": "f 1" });
+        assert_eq!(review, changed);
     }
 
     #[tokio::test]

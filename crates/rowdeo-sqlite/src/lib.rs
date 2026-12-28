@@ -56,6 +56,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     structure: true,
     editor: design::EDITOR,
     diagram: Some(Container::Connection),
+    routines: None,
 };
 
 const POCKETBASE: &str = "pocketbase";
@@ -88,6 +89,7 @@ const PRODUCTS: &[Product] = &[
             structure: false,
             editor: None,
             diagram: None,
+            routines: None,
             ..CAPABILITIES
         },
     },
@@ -126,6 +128,7 @@ const PRODUCTS: &[Product] = &[
             // It refuses BEGIN.
             transactions: false,
             indexes: false,
+            structure: false,
             editor: None,
             diagram: Some(Container::Database),
             backup: false,

@@ -48,6 +48,8 @@ export interface Product {
     editor: TableEditor | null;
     /** What holds the tables that `diagram` reads. */
     diagram: "connection" | "database" | "schema" | null;
+    /** What holds the procedures and functions, and whether Rowdeo can replace them. */
+    routines: { within: "connection" | "database" | "schema"; edit: boolean } | null;
   };
   syntax: Syntax;
   /** The DNS records that list the servers of a host. Null when a connection has only one. */
@@ -73,7 +75,15 @@ export interface Syntax {
 
 /** An entry of the tree view, as the driver describes it (`Node` in rowdeo-core). */
 export interface Node {
-  kind: "database" | "schema" | "table" | "view" | "materializedView" | "column";
+  kind:
+    | "database"
+    | "schema"
+    | "table"
+    | "view"
+    | "materializedView"
+    | "column"
+    | "procedure"
+    | "function";
   name: string;
   detail: string | null;
 }

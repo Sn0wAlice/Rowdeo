@@ -6,7 +6,7 @@ A connection opens on its databases, then schemas where the database has them, t
 
 **Refresh** at the top reads everything again. In the menu of an item, it reads only that item.
 
-The same menu can [change the structure of a table or make a new one](Edit-Structure), and [rename, empty or drop it, or write a script from it](Table-Actions).
+The same menu can [change the structure of a table or make a new one](Edit-Structure), and [rename, empty or drop it, or write a script from it](Table-Actions). [Procedures and functions](Procedures-and-Functions) are listed below the tables.
 
 ## The table tab
 

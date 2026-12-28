@@ -20,6 +20,7 @@ mod place;
 pub mod plan;
 mod product;
 pub mod relations;
+pub mod routine;
 pub mod script;
 pub mod search;
 mod split;
@@ -42,6 +43,7 @@ pub use place::Place;
 pub use plan::{Plan, Way};
 pub use product::{Address, Capabilities, Product};
 pub use relations::Relation;
+pub use routine::{Replacement, Routine, Routines};
 pub use script::{Kind, Target};
 pub use search::Search;
 use serde::{Deserialize, Serialize};
@@ -189,6 +191,8 @@ pub enum NodeKind {
     View,
     MaterializedView,
     Column,
+    Procedure,
+    Function,
 }
 
 /// An entry of the tree view.
@@ -506,6 +510,54 @@ pub trait Session: Send + Sync {
     async fn reshape(&self, _path: &[String], _changes: &Changes, _work: &Work) -> Result<Applied> {
         Err(Error::Unsupported(
             "Rowdeo cannot change the tables of this database".into(),
+        ))
+    }
+    /// The procedures and functions in `path`, which `Capabilities::routines` names. Those of the
+    /// server itself and of its extensions are left out. Where several can share a name, the types
+    /// of their parameters come after it: `f(integer, text)`. This and what follows are only for
+    /// the products that have this capability.
+    async fn routines(&self, _path: &[String]) -> Result<Vec<Node>> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot read the procedures of this database".into(),
+        ))
+    }
+    /// One of them. An error when it is not there, or when this account may not read its text.
+    async fn routine(&self, _path: &[String], _kind: NodeKind) -> Result<Routine> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot read the procedures of this database".into(),
+        ))
+    }
+    /// A script that calls it, for the user to complete and run like any other.
+    async fn call(&self, _path: &[String], _kind: NodeKind) -> Result<String> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot read the procedures of this database".into(),
+        ))
+    }
+    /// The statements that put `sql` in place of `known`, for the user to review. Writes nothing.
+    /// It refuses a text that makes another routine, with `routine::header`.
+    async fn plan_routine(
+        &self,
+        _path: &[String],
+        _kind: NodeKind,
+        _sql: &str,
+        _known: &Routine,
+    ) -> Result<Replacement> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot change the procedures of this database".into(),
+        ))
+    }
+    /// Runs `statements`, which `plan_routine` gave, through `routine::run`. An error means that the
+    /// old one is still there, or says what is.
+    async fn replace(
+        &self,
+        _path: &[String],
+        _kind: NodeKind,
+        _sql: &str,
+        _known: &Routine,
+        _statements: &[String],
+    ) -> Result<()> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot change the procedures of this database".into(),
         ))
     }
     /// How to find `text` in the table at `path`, as the grid would show it. Only for the products

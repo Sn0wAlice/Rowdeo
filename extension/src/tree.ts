@@ -27,6 +27,7 @@ const NOTHING: Can = {
   structure: false,
   editor: null,
   diagram: null,
+  routines: null,
 };
 
 export type Element =
@@ -42,6 +43,8 @@ export const ICONS: Record<NodeKind, string> = {
   view: "eye",
   materializedView: "layers",
   column: "symbol-field",
+  procedure: "symbol-method",
+  function: "symbol-function",
 };
 
 /** Tables and views are shown by kind. */
@@ -49,6 +52,12 @@ const GROUPS: Partial<Record<NodeKind, string>> = {
   table: "Tables",
   view: "Views",
   materializedView: "Materialized Views",
+};
+
+/** Read apart from the tables. */
+const ROUTINES: Partial<Record<NodeKind, string>> = {
+  procedure: "Procedures",
+  function: "Functions",
 };
 
 /** What is missing below an element. A database holds schemas or tables: it depends on the server. */
@@ -143,7 +152,10 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
       return item;
     }
     const { node } = element;
-    const item = new vscode.TreeItem(node.name, node.kind === "column" ? None : Collapsed);
+    const item = new vscode.TreeItem(
+      node.name,
+      node.kind === "column" || node.kind in ROUTINES ? None : Collapsed,
+    );
     const {
       explore,
       search,
@@ -157,6 +169,7 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
       structure,
       editor,
       diagram,
+      routines,
     } = element.can;
     const writable = !element.connection.readOnly;
     // The menu shows what each word allows.
@@ -175,6 +188,7 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
       ...(newTable === node.kind && writable ? ["newTable"] : []),
       ...(newTable === node.kind && writable && editor ? ["create"] : []),
       ...(editor && writable && node.kind === "table" ? ["design"] : []),
+      ...(routines?.edit && writable && node.kind in ROUTINES ? ["editRoutine"] : []),
       ...Object.entries(actions).flatMap(([action, kinds]) =>
         writable && kinds.includes(node.kind) ? [action] : [],
       ),
@@ -191,7 +205,42 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
         arguments: [connection, path, ICONS[node.kind]],
       };
     }
+    if (node.kind in ROUTINES) {
+      item.command = {
+        command: "rowdeo.openRoutine",
+        title: "Open Definition",
+        arguments: [element],
+      };
+    }
     return item;
+  }
+
+  /** The procedures and functions of what is at `path`, by kind. */
+  async #routines(connection: Connection, path: string[], can: Can): Promise<Element[]> {
+    try {
+      const sessionId = await this.#connections.session(connection.id);
+      const params = { sessionId, path };
+      const { nodes } = await this.#sidecar.request<{ nodes: Node[] }>("routines", params);
+      const children = nodes.map((node) => ({
+        type: "node" as const,
+        connection,
+        path: [...path, node.name],
+        node,
+        can,
+      }));
+      return Object.entries(ROUTINES)
+        .map(([kind, label]) => ({
+          type: "group" as const,
+          label,
+          open: false,
+          children: children.filter(({ node }) => node.kind === kind),
+        }))
+        .filter((group) => group.children.length > 0);
+    } catch (error) {
+      // The tables are there all the same.
+      const text = `Procedures and functions: ${errorMessage(error)}`;
+      return [{ type: "message", text, failed: true }];
+    }
   }
 
   async getChildren(element?: Element): Promise<Element[]> {
@@ -214,10 +263,13 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
         sessionId,
         path,
       });
-      if (nodes.length === 0) {
-        return [{ type: "message", text: emptyText(element), failed: false }];
-      }
       const can = await this.#can(connection);
+      const place = element.type === "node" ? element.node.kind : "connection";
+      const routines =
+        can.routines?.within === place ? await this.#routines(connection, path, can) : [];
+      if (nodes.length === 0) {
+        return [{ type: "message", text: emptyText(element), failed: false }, ...routines];
+      }
       const children = nodes.map((node) => ({
         type: "node" as const,
         connection,
@@ -226,10 +278,10 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
         can,
       }));
       if (!nodes.some(({ kind }) => kind in GROUPS)) {
-        return children;
+        return [...children, ...routines];
       }
       const collections = (await this.#sidecar.language(connection.driver)) === "mongodb";
-      return Object.entries(GROUPS)
+      const groups = Object.entries(GROUPS)
         .map(([kind, label]) => ({
           type: "group" as const,
           label: collections && kind === "table" ? "Collections" : label,
@@ -237,6 +289,7 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
           children: children.filter(({ node }) => node.kind === kind),
         }))
         .filter((group) => group.children.length > 0);
+      return [...groups, ...routines];
     } catch (error) {
       return [{ type: "message", text: errorMessage(error), failed: true }];
     }

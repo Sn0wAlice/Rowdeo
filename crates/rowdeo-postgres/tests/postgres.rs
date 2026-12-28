@@ -7,6 +7,7 @@ use rowdeo_core::{
     NodeKind, READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls, action,
     explore::Scope,
     plan::{How, Reads, Weight},
+    routine,
 };
 use rowdeo_postgres::PostgresDriver;
 use rowdeo_testkit::{check_filters, check_listen, part, read_exploration, run_with};
@@ -1223,6 +1224,139 @@ async fn explains_statements() {
             .iter()
             .any(|(name, _)| name == "Execution Time")
     );
+}
+
+#[tokio::test]
+async fn edits_and_calls_routines() {
+    let id = std::process::id();
+    for (kind, types, create, drop, call) in [
+        // An overload, whose name needs quotes, with a value that its types decide.
+        (
+            NodeKind::Function,
+            "",
+            r#"CREATE FUNCTION public."$"() RETURNS text LANGUAGE sql AS 'SELECT ''one'' '"#,
+            r#"DROP FUNCTION public."$"()"#,
+            "SELECT * FROM \"public\".\"$\"();\n",
+        ),
+        // The body holds a `;`, and a default value looks like a statement.
+        (
+            NodeKind::Function,
+            "integer, text",
+            r#"CREATE FUNCTION public."$"(a int DEFAULT 1, b text DEFAULT E'x;\n drop') RETURNS text
+                BEGIN ATOMIC SELECT 1; SELECT 'one'; END"#,
+            r#"DROP FUNCTION public."$"(int, text)"#,
+            "-- Left out, with their default values: a integer, b text\nSELECT * FROM \"public\".\"$\"();\n",
+        ),
+        (
+            NodeKind::Procedure,
+            "text",
+            r#"CREATE PROCEDURE public."$"(OUT a text) LANGUAGE plpgsql AS 'BEGIN a := ''one''; END'"#,
+            r#"DROP PROCEDURE public."$""#,
+            "CALL \"public\".\"$\"(NULL);\n",
+        ),
+    ] {
+        // Those that are made at the same time must not be overloads: one call would fit two.
+        let base = format!("rou é'\"`]({kind:?}{}{id}", types.len());
+        let quoted = |text: &str| text.replace('$', &base.replace('"', "\"\""));
+        // A procedure says what it gives back in its types since PostgreSQL 14.
+        let types = if kind == NodeKind::Procedure {
+            ""
+        } else {
+            types
+        };
+        let named = format!("{base}({types})");
+        let made = rowdeo_testkit::Made {
+            kind,
+            path: &["rowdeo", "public", &named],
+            create: &quoted(create),
+            drop: &quoted(drop),
+            call: &quoted(call),
+        };
+        rowdeo_testkit::check_routines(&PostgresDriver, "postgres", config(false), made).await;
+    }
+}
+
+/// Only the server knows which function a text makes.
+#[tokio::test]
+async fn never_changes_another_overload() {
+    let session = connect(false).await;
+    let session = &*session;
+    let name = format!("overload_{}", std::process::id());
+    let mut execution = session.open().await.unwrap();
+    let mut write = async |sql: &str| {
+        rowdeo_core::finish(&mut *execution, &sql.replace('$', &name))
+            .await
+            .unwrap();
+    };
+    for sql in [
+        "CREATE FUNCTION public.$(a int, VARIADIC b text[]) RETURNS int LANGUAGE sql AS 'SELECT 1'",
+        "CREATE FUNCTION public.$(a text) RETURNS int LANGUAGE sql AS 'SELECT 2'",
+        "CREATE FUNCTION public.$t() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'",
+        "CREATE FUNCTION public.$r(a anyelement) RETURNS record LANGUAGE sql AS 'SELECT 1, 2'",
+        "CREATE PROCEDURE public.$p(INOUT a int, b int DEFAULT 1) LANGUAGE sql AS 'SELECT a'",
+    ] {
+        write(sql).await;
+    }
+    let path = |named: String| ["rowdeo", "public", &named].map(str::to_owned);
+    let function = NodeKind::Function;
+    let (first, other) = (
+        path(format!("{name}(integer, text[])")),
+        path(format!("{name}(text)")),
+    );
+    let known = session.routine(&first, function).await.unwrap();
+    for types in ["a text", "a bigint"] {
+        let sql = format!(
+            "CREATE OR REPLACE FUNCTION public.{name}({types}) RETURNS int LANGUAGE sql AS 'SELECT 3'"
+        );
+        let plan = session.plan_routine(&first, function, &sql, &known).await;
+        let statements = plan.unwrap().statements;
+        let refused = routine::run(session, &first, function, &sql, &known.state, &statements);
+        let refused = refused.await.unwrap_err().to_string();
+        assert!(refused.contains("another"), "{refused}");
+    }
+    let kept = session.routine(&other, function).await.unwrap();
+    assert!(kept.sql.contains("SELECT 2"));
+    let nodes = session.routines(&first[..2]).await.unwrap();
+    let same = nodes
+        .iter()
+        .filter(|node| node.name.starts_with(&format!("{name}(")));
+    assert_eq!(same.count(), 2);
+
+    let call = session.call(&first, function).await.unwrap();
+    let written = format!(
+        "SELECT * FROM \"public\".\"{name}\"(CAST(:a AS integer), VARIADIC CAST(:b AS text[]));\n"
+    );
+    assert_eq!(call, written);
+    let trigger = session.call(&path(format!("{name}t()")), function).await;
+    assert!(trigger.is_err());
+    let record = path(format!("{name}r(anyelement)"));
+    let record = session.call(&record, function);
+    let written = format!("SELECT \"public\".\"{name}r\"(NULL /* a anyelement */);\n");
+    assert_eq!(record.await.unwrap(), written);
+
+    // What a procedure gives back comes with a bound value too.
+    let procedure = path(format!("{name}p(integer, integer)"));
+    let call = session.call(&procedure, NodeKind::Procedure).await.unwrap();
+    let written = format!(
+        "-- Left out, with their default values: b integer\nCALL \"public\".\"{name}p\"(CAST(:a AS integer));\n"
+    );
+    assert_eq!(call, written);
+    let mut execution = session.open().await.unwrap();
+    let values = vec![("a".to_owned(), Some("7".to_owned()))];
+    let call = call.trim().trim_end_matches(';');
+    execution.start_with(call, &values).await.unwrap();
+    let rows = execution.next_batch(9).await.unwrap().rows;
+    assert_eq!(rows, [[Some("7".to_owned())]]);
+
+    for sql in [
+        "DROP FUNCTION public.$(int, text[])",
+        "DROP FUNCTION public.$(text)",
+        "DROP FUNCTION public.$t()",
+        "DROP FUNCTION public.$r(anyelement)",
+        "DROP PROCEDURE public.$p",
+    ] {
+        write(sql).await;
+    }
 }
 
 #[tokio::test]

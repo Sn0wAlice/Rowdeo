@@ -45,5 +45,5 @@ Right click a database to [back it up](Backups#postgresql) with `pg_dump`, and a
 ## Known limits
 
 - `COPY ... FROM STDIN` and `COPY ... TO STDOUT` do not work.
-- Functions written with `BEGIN ATOMIC` are cut at their first `;`. Those written between `$$` are fine.
+- Functions written with `BEGIN ATOMIC` are cut at their first `;`. Those written between `$$` are fine, and so is [editing one from the tree](Procedures-and-Functions).
 - Booleans are shown as the server sends them: `t` and `f`.

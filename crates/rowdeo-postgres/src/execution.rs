@@ -161,13 +161,13 @@ impl Execution for PostgresExecution {
 
     /// Values only go with the extended protocol, and texts as the server prints them only come
     /// with the simple one. A cursor has both: opened with one, read with the other.
-    async fn start_with(&mut self, statement: &str, values: &Values) -> Result<Vec<Column>> {
+    async fn start_with(&mut self, statement: &str, given: &Values) -> Result<Vec<Column>> {
         self.forget();
         if self.connector.read_only {
             self.run(self.connector.flavor.begin_read_only).await?;
         }
         let client = &self.connection.client;
-        let (sql, values) = bind(statement, DIALECT, values, false, |n| format!("${n}"))?;
+        let (sql, values) = bind(statement, DIALECT, given, false, |n| format!("${n}"))?;
         let values: Vec<_> = values.into_iter().map(Text).collect();
         let prepared = client.prepare(&sql).await;
         let prepared = prepared.map_err(|error| error_in(error, &sql))?;
@@ -176,6 +176,26 @@ impl Execution for PostgresExecution {
         if columns.is_empty() {
             let written = client.execute_raw(&prepared, &values).await;
             self.written = Some(written.map_err(|error| error_in(error, &sql))?);
+            return Ok(columns);
+        }
+        // What a procedure gives back has no cursor either, and no query can hold a CALL. The
+        // values are bound to settings of this connection, which the statement then reads.
+        if verb(statement, DIALECT) == "CALL" {
+            let mut nulls = vec![];
+            for (index, Text(value)) in values.iter().enumerate() {
+                nulls.push(value.is_none());
+                let set = format!("SELECT set_config('rowdeo.v{}', $1, false)", index + 1);
+                client
+                    .query(&set, &[&value.as_deref().unwrap_or_default()])
+                    .await
+                    .map_err(error)?;
+            }
+            let (sql, _) = bind(statement, DIALECT, given, false, |n| match nulls[n - 1] {
+                true => "NULL".into(),
+                false => format!("current_setting('rowdeo.v{n}')"),
+            })?;
+            let rows = client.simple_query_raw(&sql).await;
+            self.rows = Some(Box::pin(rows.map_err(|error| error_in(error, &sql))?));
             return Ok(columns);
         }
         // Texts already, and nothing takes its rows from it.

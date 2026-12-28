@@ -10,7 +10,7 @@ import { at } from "./account.ts";
 import { addressOf, Connections } from "./connections.ts";
 import { chooseButtons } from "./gridTools.ts";
 import { askGrid } from "./copy.ts";
-import { connectionBehind, Definitions } from "./definitions.ts";
+import { connectionBehind, Definitions, isRoutineText } from "./definitions.ts";
 import { openDesign } from "./design.ts";
 import { openIndexes } from "./indexes.ts";
 import { openDiagram } from "./diagram.ts";
@@ -33,6 +33,7 @@ import { openLive } from "./live.ts";
 import { chooseDatabase } from "./pick.ts";
 import { Plans } from "./plan.ts";
 import { ResultsView } from "./results.ts";
+import { Routines } from "./routines.ts";
 import { ByTable } from "./byTable.ts";
 import { SavedFilters } from "./filters.ts";
 import { SearchView } from "./searchView.ts";
@@ -143,13 +144,29 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
   };
 
+  /** Run as it is, the text of a routine would replace that of somebody else without a word. */
+  const whyNotRun = (uri: vscode.Uri): string | undefined => {
+    if (routines.isEdit(uri)) {
+      return "This text replaces a procedure or a function: choose “Review Changes…”.";
+    }
+    if (uri.scheme === Routines.scheme) {
+      return "This is a review: choose “Replace on the Server…”.";
+    }
+    return isRoutineText(uri)
+      ? "This is the text of the database. To change it, choose “Edit…” in the tree."
+      : undefined;
+  };
+
   const showStatus = (): void => {
     transactions.show();
     const document = vscode.window.activeTextEditor?.document;
+    const held = document !== undefined && whyNotRun(document.uri) !== undefined;
+    void vscode.commands.executeCommand("setContext", "rowdeo.routine", held);
     if (document?.languageId === "sql") {
       showPlans(connectionOf(document.uri)).catch(() => undefined);
     }
-    if (!document || !isQuery(document)) {
+    // The title of a review names its connection.
+    if (!document || !isQuery(document) || document.uri.scheme === Routines.scheme) {
       status.hide();
       return;
     }
@@ -191,6 +208,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     );
     const connection = picked && (await chooseDatabase(started, connections, picked.connection));
     if (connection) {
+      if (connection.id !== connectionOf(uri)?.id) {
+        routines.forget(uri);
+      }
       await workspaceState.update(fileKey(uri), connection.id);
       const { textDocuments } = vscode.workspace;
       const document = textDocuments.find((open) => open.uri.toString() === uri.toString());
@@ -203,13 +223,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     return connection;
   };
 
-  /** The selection of the query file, or all of it, and where it runs. */
-  const queryToRun = async (): Promise<[Connection, Source] | undefined> => {
+  /** The selection of the query file, or all of it, and where it runs. `keep`: only to save it. */
+  const queryToRun = async (keep = false): Promise<[Connection, Source] | undefined> => {
     const editor = vscode.window.activeTextEditor;
     if (!editor) {
       return undefined;
     }
     const { document, selection } = editor;
+    const held = keep ? undefined : whyNotRun(document.uri);
+    if (held !== undefined) {
+      throw new Error(held);
+    }
     const part = selection.isEmpty ? undefined : selection;
     const sql = document.getText(part);
     const connection = connectionOf(document.uri) ?? (await selectConnection(document.uri));
@@ -230,6 +254,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
     return document;
   };
+
+  const routines = new Routines({
+    ...{ sidecar: started, connections, storage: workspaceState },
+    newQuery,
+    changed: () => {
+      tree.refresh();
+    },
+  });
 
   /** What the history and the library opened, by id. */
   const opened = new Map<string, vscode.TextDocument>();
@@ -481,7 +513,28 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     connections.onDidChange(showStatus),
     vscode.window.registerWebviewViewProvider("rowdeo.welcome", welcomeView(extensionUri)),
     connections.onDidChange(showWelcome),
+    routines,
+    vscode.workspace.registerTextDocumentContentProvider(Routines.scheme, routines),
+    command("openRoutine", (element?: Element) =>
+      element?.type === "node"
+        ? definitions.show(element.connection, element.path, element.node.kind)
+        : undefined,
+    ),
+    command("editRoutine", async (element?: Element) => {
+      await routines.edit(element);
+      showStatus();
+    }),
+    command("callRoutine", (element?: Element) => routines.call(element)),
+    command("reviewRoutine", async () => {
+      const document = vscode.window.activeTextEditor?.document;
+      return document && routines.review(document);
+    }),
+    command("replaceRoutine", (uri?: vscode.Uri) => routines.replace(uri)),
     command("runQuery", async () => {
+      const document = vscode.window.activeTextEditor?.document;
+      if (document && routines.isEdit(document.uri)) {
+        return routines.review(document);
+      }
       const query = await queryToRun();
       return query && results.run(...query);
     }),
@@ -586,14 +639,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       return saved.saveQuery(connection, product, text);
     }),
     command("saveQuery", async () => {
-      const query = await queryToRun();
+      const query = await queryToRun(true);
       if (query) {
         const [connection, { sql, uri }] = query;
         await saved.saveQuery(connection.id, connection.driver, sql, await openedFrom(uri));
       }
     }),
     command("saveDraft", async () => {
-      const query = await queryToRun();
+      const query = await queryToRun(true);
       if (query) {
         await saved.saveDraft(query[0], query[1].sql, await openedFrom(query[1].uri));
       }

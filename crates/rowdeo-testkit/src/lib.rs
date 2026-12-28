@@ -6,7 +6,7 @@ use std::{sync::Arc, time::Duration};
 use rowdeo_core::{
     Action, Address, Applied, Cell, Change, Column, ConnectConfig, Driver, Error, Execution,
     Exploration, ExploreQuery, NodeKind, Plan, Planned, Product, READ_ONLY_REFUSAL, Relation,
-    Result, Secret, Session, Sort, TableQuery, Transaction, Values,
+    Result, Routine, Secret, Session, Sort, TableQuery, Transaction, Values,
     action::{self, Review},
     compose::{self, Composed, Draft, Join, Pair, SortBy, Summary, Value},
     design::{self, Drafted, Field, Order, Part, PartKind, Sorted, Work},
@@ -17,7 +17,7 @@ use rowdeo_core::{
     layout::{self, layout},
     list,
     plan::{self, Reads},
-    relations, script,
+    relations, routine, script,
     structure::{self, Rules, Wish},
 };
 use tokio::time::timeout;
@@ -2384,4 +2384,139 @@ pub async fn check_design(driver: &dyn Driver, product: &str, site: Site<'_>, ty
     for name in [&made, &table] {
         write(format!("DROP TABLE {}", sql(name))).await;
     }
+}
+
+/// A procedure or a function for `check_routines`.
+pub struct Made<'a> {
+    pub kind: NodeKind,
+    /// As in the tree view.
+    pub path: &'a [&'a str],
+    /// The statement that makes it, which holds the text `one` once.
+    pub create: &'a str,
+    pub drop: &'a str,
+    /// What `Session::call` writes, and the only value of its last result. No value to bind.
+    pub call: &'a str,
+}
+
+/// Edits a routine that it makes, and checks that nothing is lost or overwritten.
+pub async fn check_routines(
+    driver: &dyn Driver,
+    product: &str,
+    config: ConnectConfig,
+    made: Made<'_>,
+) {
+    let product = find(driver, product);
+    let routines = product.capabilities.routines.unwrap();
+    let session = connect(driver, product.id, config.clone()).await.unwrap();
+    let session = &*session;
+    let path: Vec<String> = made.path.iter().map(ToString::to_string).collect();
+    let (name, parent) = path.split_last().unwrap();
+    let write = async |sql: &str| {
+        let mut execution = session.open().await.unwrap();
+        let done = run(&mut execution, sql).await;
+        done.unwrap_or_else(|error| panic!("{error}: {sql}"));
+    };
+    let node = async |session: &dyn Session| {
+        let nodes = session.routines(parent).await.unwrap();
+        nodes
+            .into_iter()
+            .find(|node| node.name == *name && node.kind == made.kind)
+    };
+    write(made.create).await;
+    assert!(node(session).await.is_some());
+    let first = session.routine(&path, made.kind).await.unwrap();
+    assert!(first.sql.contains("one"), "{}", first.sql);
+
+    let script = session.call(&path, made.kind).await.unwrap();
+    assert_eq!(script, made.call);
+    let value = async || {
+        let mut execution = session.open().await.unwrap();
+        let mut rows = vec![];
+        for statement in driver.split(&script) {
+            let result = run(&mut execution, statement).await;
+            let result = result.unwrap_or_else(|error| panic!("{error}: {statement}"));
+            rows = result.1;
+        }
+        rows.into_iter().flatten().flatten().next()
+    };
+    assert_eq!(value().await.as_deref(), Some("one"));
+
+    if product.read_only {
+        let config = ConnectConfig {
+            read_only: true,
+            ..config
+        };
+        let reader = connect(driver, product.id, config).await.unwrap();
+        assert!(node(&*reader).await.is_some());
+        assert_eq!(reader.routine(&path, made.kind).await.unwrap(), first);
+        if routines.edit {
+            let sql = first.sql.replace("one", "no");
+            let plan = reader.plan_routine(&path, made.kind, &sql, &first);
+            let statements = plan.await.unwrap().statements;
+            let refused = reader.replace(&path, made.kind, &sql, &first, &statements);
+            refused.await.unwrap_err();
+            assert_eq!(value().await.as_deref(), Some("one"));
+        }
+    }
+
+    if routines.edit {
+        let review = async |sql: &str, known: &Routine| {
+            routine::review(session, &path, made.kind, sql, &known.state).await
+        };
+        let ready = async |sql: &str, known: &Routine| match review(sql, known).await {
+            Ok(routine::Review::Ready(plan)) => plan.statements,
+            other => panic!("{other:?}: {sql}"),
+        };
+        let replace = async |sql: &str, known: &Routine, statements: &[String]| {
+            routine::run(session, &path, made.kind, sql, &known.state, statements).await
+        };
+        assert_eq!(
+            review(&first.sql, &first).await.unwrap(),
+            routine::Review::Same
+        );
+        let sql = first.sql.replace("one", "two é");
+        let statements = ready(&sql, &first).await;
+        assert!(statements.iter().any(|one| one.trim() == sql.trim()));
+        // Reading does nothing, and neither does what was not reviewed.
+        assert_eq!(value().await.as_deref(), Some("one"));
+        replace(&sql, &first, &statements[1..]).await.unwrap_err();
+        assert_eq!(session.routine(&path, made.kind).await.unwrap(), first);
+        let second = replace(&sql, &first, &statements).await.unwrap();
+        assert_eq!(value().await.as_deref(), Some("two é"));
+        assert_ne!(second.state, first.state);
+
+        // Somebody changed it since: `first` is old.
+        let mine = first.sql.replace("one", "mine");
+        let changed = review(&mine, &first).await.unwrap();
+        assert_eq!(changed, routine::Review::Changed(second.clone()));
+        let statements = ready(&mine, &second).await;
+        replace(&mine, &first, &statements).await.unwrap_err();
+        assert_eq!(value().await.as_deref(), Some("two é"));
+
+        // The server refuses the text, and the old one stays. So does it with a second statement,
+        // but in T-SQL, where all that follows is in the body of the procedure.
+        let is_body = product.id == "sqlserver" && made.kind == NodeKind::Procedure;
+        for bad in [
+            format!("{} FROM FROM", mine.trim_end().trim_end_matches(';')),
+            format!("{};\n{}", mine.trim_end().trim_end_matches(';'), made.drop),
+        ]
+        .into_iter()
+        .take(if is_body { 1 } else { 2 })
+        {
+            if let Ok(routine::Review::Ready(plan)) = review(&bad, &second).await {
+                let done = replace(&bad, &second, &plan.statements).await;
+                assert!(done.is_err(), "{bad}");
+            }
+            let now = session.routine(&path, made.kind).await.unwrap();
+            assert_eq!(now, second, "{bad}");
+        }
+        let sql = second.sql.replace("two", "three");
+        let statements = ready(&sql, &second).await;
+        replace(&sql, &second, &statements).await.unwrap();
+        assert_eq!(value().await.as_deref(), Some("three é"));
+    }
+
+    write(made.drop).await;
+    assert_eq!(node(session).await, None);
+    session.routine(&path, made.kind).await.unwrap_err();
 }
