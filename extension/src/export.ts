@@ -64,6 +64,17 @@ export const count = (rows: number): string =>
 /** Where the last file went. */
 let folder: vscode.Uri | undefined;
 
+export function defaultFile(name: string): vscode.Uri {
+  // What no system accepts in the name of a file.
+  const safe = name.replaceAll(/[\p{Cc}<>:"/\\|?*]/gu, "_");
+  return vscode.Uri.joinPath(defaultFolder(), safe);
+}
+
+/** The next file is offered next to this one. */
+export function rememberFolder(file: vscode.Uri): void {
+  folder = vscode.Uri.joinPath(file, "..");
+}
+
 function defaultFolder(): vscode.Uri {
   const workspace = vscode.workspace.workspaceFolders?.[0]?.uri;
   return folder ?? (workspace?.scheme === "file" ? workspace : vscode.Uri.file(homedir()));
@@ -84,13 +95,11 @@ async function exportRows(sidecar: Sidecar, job: Job): Promise<void> {
   if (!picked) {
     return;
   }
-  // What no system accepts in the name of a file.
-  const name = job.name.replaceAll(/[\p{Cc}<>:"/\\|?*]/gu, "_");
   // The dialog also asks before it replaces a file.
   const file = await vscode.window.showSaveDialog({
     title: `Export ${job.what}`,
     saveLabel: "Export",
-    defaultUri: vscode.Uri.joinPath(defaultFolder(), `${name}.${picked.extension}`),
+    defaultUri: defaultFile(`${job.name}.${picked.extension}`),
     filters: { [picked.label]: [picked.extension] },
   });
   if (!file) {
@@ -99,7 +108,7 @@ async function exportRows(sidecar: Sidecar, job: Job): Promise<void> {
   if (file.scheme !== "file") {
     throw new Error("Choose a folder of this computer: Rowdeo cannot write there.");
   }
-  folder = vscode.Uri.joinPath(file, "..");
+  rememberFolder(file);
   const fileName = file.path.split("/").at(-1) ?? "";
   const written = await vscode.window.withProgress(
     {
@@ -120,24 +129,31 @@ async function exportRows(sidecar: Sidecar, job: Job): Promise<void> {
   showWritten(written, file, fileName).catch(showError);
 }
 
-async function showWritten(
-  { rows, formulas }: Written,
-  file: vscode.Uri,
-  fileName: string,
-): Promise<void> {
-  const done = `Exported ${count(rows)} to ${fileName}.`;
+/** Says that a file is written, and offers to open it. */
+export async function offerFile(file: vscode.Uri, done: string, warning = ""): Promise<void> {
   const actions = ["Open", "Show in Folder"] as const;
-  const answer = await (formulas > 0
-    ? vscode.window.showWarningMessage(
-        `${done} A spreadsheet would run ${formulas === 1 ? "one value as a formula" : `${formulas.toLocaleString("en-US")} values as formulas`}. To open the file in one, export as CSV for Spreadsheets.`,
-        ...actions,
-      )
-    : vscode.window.showInformationMessage(done, ...actions));
+  const answer = await (warning === ""
+    ? vscode.window.showInformationMessage(done, ...actions)
+    : vscode.window.showWarningMessage(`${done} ${warning}`, ...actions));
   if (answer === "Open") {
     await vscode.env.openExternal(file);
   } else if (answer === "Show in Folder") {
     await vscode.commands.executeCommand("revealFileInOS", file);
   }
+}
+
+function showWritten(
+  { rows, formulas }: Written,
+  file: vscode.Uri,
+  fileName: string,
+): Promise<void> {
+  return offerFile(
+    file,
+    `Exported ${count(rows)} to ${fileName}.`,
+    formulas > 0
+      ? `A spreadsheet would run ${formulas === 1 ? "one value as a formula" : `${formulas.toLocaleString("en-US")} values as formulas`}. To open the file in one, export as CSV for Spreadsheets.`
+      : "",
+  );
 }
 
 interface Written {

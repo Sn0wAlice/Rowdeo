@@ -10,10 +10,14 @@ use rowdeo_core::{
     action::{self, Review},
     compose::{self, Composed, Draft, Join, Pair, SortBy, Summary, Value},
     design::{self, Drafted, Field, Order, Part, PartKind, Sorted, Work},
+    diagram,
     explore::{Measure, Scope},
     filter::{self, Test},
+    indexes::{self, Finding, Fix, Why},
     layout::{self, layout},
-    list, plan, relations, script,
+    list,
+    plan::{self, Reads},
+    relations, script,
 };
 use tokio::time::timeout;
 
@@ -1213,6 +1217,48 @@ pub async fn check_relations(
         let guesses = &found[first_guess.unwrap_or(found.len())..];
         assert!(guesses.iter().all(|relation| relation.guessed), "{found:?}");
     }
+    if product.capabilities.diagram.is_some() {
+        let parent: Vec<_> = parent.iter().map(ToString::to_string).collect();
+        let diagram = diagram::draw(&parent, session.overview(&parent).await.unwrap());
+        let named = |at: usize| diagram.tables[at].path.last().unwrap().as_str();
+        for (table, columns, key) in [
+            ("nav_customers", vec!["id", "sponsor_id"], vec!["id"]),
+            ("nav_orders", vec!["id", "nav_customer_id"], vec!["id"]),
+            (
+                "nav_batches",
+                vec!["region", "code"],
+                vec!["region", "code"],
+            ),
+        ] {
+            let found = diagram.tables.iter().find(|one| one.path == path(table));
+            let found = found.unwrap_or_else(|| panic!("no {table} in {diagram:?}"));
+            let names: Vec<_> = found.columns.iter().map(|c| &*c.name).collect();
+            let keys = found.columns.iter().filter(|c| c.key);
+            let keys: Vec<_> = keys.map(|c| &*c.name).collect();
+            assert!(!found.outside && found.columns.iter().all(|c| !c.type_name.is_empty()));
+            assert_eq!((names, keys), (columns, key), "{table}");
+        }
+        let ours = diagram.links.iter().filter(|link| {
+            let ours = |at| named(at).starts_with("nav_");
+            ours(link.from) || ours(link.to)
+        });
+        let mut links = 0;
+        for link in ours {
+            let is = |(table, relation, _): &&(&str, Relation, _)| {
+                !relation.incoming
+                    && *table == named(link.from)
+                    && relation.path == diagram.tables[link.to].path
+                    && (&relation.columns, &relation.others) == (&link.columns, &link.others)
+                    && relation.guessed == link.guessed
+            };
+            assert!(expected.iter().any(|one| is(&one)), "{link:?}");
+            links += 1;
+        }
+        let outgoing = expected
+            .iter()
+            .filter(|(_, relation, _)| !relation.incoming);
+        assert_eq!(links, outgoing.count());
+    }
     for (table, relation, (row, count)) in &expected {
         let rows = |table: Vec<String>, filter: &str| TableQuery {
             path: table,
@@ -1587,6 +1633,105 @@ pub fn lay_out(driver: &dyn Driver, script: &str) -> String {
     let laid = apply(script);
     assert_eq!(apply(&laid), laid, "the second time");
     laid
+}
+
+/// Makes tables, whose names hold `$`, and checks what a read-only session says of their indexes, as
+/// `index: repeats other`, `index: unused` or `table (columns): needs index`. Then does what is
+/// proposed, which must leave nothing to say, and be what the form of the table writes.
+pub async fn check_indexes(
+    driver: &dyn Driver,
+    product: &str,
+    [writer, reader]: [&dyn Session; 2],
+    parent: &[&str],
+    [create, drop]: [&[&str]; 2],
+    expected: &[&str],
+) {
+    let editor = find(driver, product).capabilities.editor.as_ref().unwrap();
+    let id = format!("ix{}", std::process::id());
+    let parent: Vec<String> = parent.iter().map(|&name| name.into()).collect();
+    let mut execution = writer.open().await.unwrap();
+    for sql in create {
+        let sql = sql.replace('$', &id);
+        let done = run(&mut execution, &sql).await;
+        done.unwrap_or_else(|error| panic!("{error}: {sql}"));
+    }
+    let find = async || {
+        let checked = indexes::check(reader.indexes(&parent).await.unwrap());
+        let is_own = |finding: &Finding| finding.path.last().unwrap().contains(&id);
+        let findings = checked.findings.into_iter().filter(is_own);
+        findings.collect::<Vec<_>>()
+    };
+    let findings = find().await;
+    let says = findings.iter().map(|finding| {
+        let Finding { path, name, .. } = finding;
+        let columns = finding.columns.join(", ");
+        let says = match &finding.why {
+            Why::Repeats { other, .. } => format!("{name}: repeats {other}"),
+            Why::Unused => format!("{name}: unused"),
+            Why::Key { index } => format!("{} ({columns}): needs {index}", path.last().unwrap()),
+        };
+        says.replace(&id, "$")
+    });
+    assert_eq!(says.collect::<Vec<_>>(), expected);
+    for Finding {
+        why,
+        path,
+        name,
+        columns,
+        ..
+    } in findings
+    {
+        let mut wanted = order(writer, &path).await.unwrap();
+        let parts = &mut wanted.draft.parts;
+        let fix = if let Why::Key { index } = why {
+            let sorted = columns.iter().map(|name| Sorted {
+                name: name.clone(),
+                descending: false,
+            });
+            let now = Part {
+                method: editor.methods.first().copied().unwrap_or_default().into(),
+                name: index.clone(),
+                columns: sorted.collect(),
+                ..Part::new(PartKind::Index)
+            };
+            parts.push(Drafted { was: None, now });
+            Fix::Add {
+                name: index,
+                columns,
+            }
+        } else {
+            parts.retain(|part| part.now.name != name);
+            Fix::Drop { name }
+        };
+        let shown = indexes::plan(reader, Some(editor), &path, fix)
+            .await
+            .unwrap();
+        let (work, done) = reshape(driver, product, writer, &wanted).await.unwrap();
+        assert_eq!(shown.statements, work.statements);
+        assert!(done.error.is_none(), "{:?}: {work:#?}", done.error);
+    }
+    assert_eq!(find().await, []);
+    assert!(editor.alter.contains(&PartKind::Index));
+    for sql in drop {
+        run(&mut execution, &sql.replace('$', &id)).await.unwrap();
+    }
+}
+
+/// How the plan of a statement says that it reads its only table.
+pub async fn reads(session: &dyn Session, sql: &str, measure: bool) -> Reads {
+    let mut execution = session.open().await.unwrap();
+    let ways = session.explain(sql, measure);
+    let plan = plan::explain(&mut *execution, &ways, &vec![], measure).await;
+    let mut steps = plan.unwrap().steps;
+    let mut found = vec![];
+    while let Some(mut step) = steps.pop() {
+        found.extend(step.reads.take());
+        steps.append(&mut step.steps);
+    }
+    let [reads] = &*found else {
+        panic!("one table: {found:?} in {sql}");
+    };
+    reads.clone()
 }
 
 /// `table` must have a number `id`, from 1 to 3, and a `name`; `value` is a parameter named `id`.

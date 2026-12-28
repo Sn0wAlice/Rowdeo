@@ -5,7 +5,7 @@ use std::{sync::Arc, time::Duration};
 use rowdeo_clickhouse::ClickHouseDriver;
 use rowdeo_core::{
     Cell, Change, Column, ConnectConfig, Editing, Error, Execution, ExploreQuery, NodeKind,
-    READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls, explore::Scope,
+    READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls, explore::Scope, plan::How,
 };
 use rowdeo_testkit::{check_filters, part, read_exploration, run_with};
 use tokio::time::{sleep, timeout};
@@ -986,6 +986,27 @@ async fn renames_empties_and_drops() {
     rowdeo_testkit::check_actions(&ClickHouseDriver, "clickhouse", site).await;
 }
 
+/// Only one of the same kind on the same expression does the same.
+#[tokio::test]
+async fn checks_the_indexes() {
+    let (session, reader) = (connect(false).await, connect(true).await);
+    rowdeo_testkit::check_indexes(
+        &ClickHouseDriver,
+        "clickhouse",
+        [&*session, &*reader],
+        &["demo"],
+        [&[
+            "CREATE TABLE demo.child_$ (id Int32, a Int32, b Int32, INDEX a1 a TYPE minmax GRANULARITY 1, INDEX a2 a TYPE minmax GRANULARITY 1, INDEX a3 a TYPE minmax GRANULARITY 4, INDEX a4 a TYPE set(100) GRANULARITY 1, INDEX ab (a, b) TYPE minmax GRANULARITY 1) ENGINE = MergeTree ORDER BY id",
+        ], &[
+            "DROP TABLE demo.child_$",
+        ]],
+        &[
+            "a2: repeats a1",
+        ],
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn changes_and_makes_tables() {
     let site = rowdeo_testkit::Site {
@@ -1067,4 +1088,23 @@ async fn refuses_a_type_that_values_do_not_fit_in() {
     run(&mut execution, &format!("DROP TABLE demo.{table}"))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn a_plan_says_how_a_table_is_read() {
+    let columns = "(id UInt64, x UInt64, INDEX by_x x TYPE minmax) ENGINE = MergeTree ORDER BY id";
+    let (session, _) = scratch("reads", columns).await;
+    let mut execution = session.open().await.unwrap();
+    let table = r"default.`edit \`reads`";
+    let fill = format!("INSERT INTO {table} SELECT number, number FROM numbers(100000)");
+    run(&mut execution, &fill).await.unwrap();
+    for (condition, part) in [
+        ("id < 5", "1 of 12 granules"),
+        ("x < 5", "1 of 12 granules"),
+        ("x + id != 1", "12 of 12 granules"),
+    ] {
+        let sql = format!("SELECT id, x FROM {table} WHERE {condition}");
+        let reads = rowdeo_testkit::reads(&*session, &sql, false).await;
+        assert_eq!(reads.how, How::Part(part.into()), "{condition}");
+    }
 }

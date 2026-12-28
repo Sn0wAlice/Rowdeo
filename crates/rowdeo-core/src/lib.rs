@@ -6,10 +6,12 @@ pub mod cluster;
 pub mod compose;
 pub mod ddl;
 pub mod design;
+pub mod diagram;
 mod edit;
 pub mod explore;
 pub mod filter;
 pub mod import;
+pub mod indexes;
 pub mod keep;
 pub mod layout;
 pub mod lex;
@@ -422,6 +424,20 @@ pub trait Session: Send + Sync {
     /// what the names suggest where nothing is declared.
     async fn relations(&self, _path: &[String]) -> Result<Vec<Relation>> {
         Ok(vec![])
+    }
+    /// The indexes of all the tables of the node at `path`, the one that holds them, and what the
+    /// server counted. Only for the products that have `Capabilities::indexes`.
+    async fn indexes(&self, _path: &[String]) -> Result<indexes::Catalog> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot check the indexes of this database".into(),
+        ))
+    }
+    /// The tables in `path`, with their columns and their keys. `Capabilities::diagram` says what
+    /// `path` names.
+    async fn overview(&self, _path: &[String]) -> Result<diagram::Overview> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot draw the tables of this database.".into(),
+        ))
     }
     /// The statements that make the table or the view at `path`: those of the server where it keeps
     /// them, or else written from its catalog. `None` when Rowdeo cannot read them there.

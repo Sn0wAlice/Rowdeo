@@ -14,7 +14,7 @@ import {
 
 const step = (name: string, more: Partial<PlanStep> = {}): PlanStep => ({
   ...{ name, target: null, estimated: null, rows: null, loops: null, cost: null, time: null },
-  ...{ share: null, heaviest: false, facts: [], steps: [], ...more },
+  ...{ share: null, heaviest: false, reads: null, facts: [], steps: [], ...more },
 });
 const tree = [
   step("sort", { steps: [step("join", { steps: [step("a"), step("b", { heaviest: true })] })] }),

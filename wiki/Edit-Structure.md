@@ -5,7 +5,9 @@ A form with the columns, the keys, the checks and the indexes of a table. Change
 - **Edit Structure…**, in the menu of a table, changes it.
 - **New Table…**, in the menu of the place that will hold it, makes one: a schema, a database, or the connection itself for SQLite and libSQL.
 
-Both need a [read-write](Connections#read-only-and-read-write) connection. On a read-only one, they are not in the menu.
+[Check Indexes…](Check-Indexes) opens this form too, with an index to drop or to add.
+
+The first two need a [read-write](Connections#read-only-and-read-write) connection. On a read-only one, they are not in the menu.
 
 ## Fill in the form
 

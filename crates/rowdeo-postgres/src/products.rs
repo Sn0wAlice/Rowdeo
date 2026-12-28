@@ -46,7 +46,9 @@ pub const PRODUCTS: &[Product] = &[
             new_table: Some(Container::Schema),
             transactions: true,
             actions: ACTIONS,
+            indexes: true,
             editor: EDITOR,
+            diagram: Some(Container::Schema),
         },
     },
     Product {
@@ -73,7 +75,9 @@ pub const PRODUCTS: &[Product] = &[
             new_table: Some(Container::Schema),
             transactions: true,
             actions: Actions::NONE,
+            indexes: false,
             editor: None,
+            diagram: None,
         },
     },
     Product {
@@ -102,7 +106,9 @@ pub const PRODUCTS: &[Product] = &[
             // Not checked on this server yet.
             transactions: false,
             actions: Actions::NONE,
+            indexes: false,
             editor: None,
+            diagram: None,
         },
     },
     Product {
@@ -130,7 +136,9 @@ pub const PRODUCTS: &[Product] = &[
             // Not checked on this server yet.
             transactions: false,
             actions: Actions::NONE,
+            indexes: false,
             editor: None,
+            diagram: None,
         },
     },
     Product {
@@ -160,7 +168,9 @@ pub const PRODUCTS: &[Product] = &[
             // Not checked on this server yet.
             transactions: false,
             actions: Actions::NONE,
+            indexes: false,
             editor: None,
+            diagram: None,
         },
     },
     Product {
@@ -188,7 +198,9 @@ pub const PRODUCTS: &[Product] = &[
             new_table: None,
             transactions: false,
             actions: Actions::NONE,
+            indexes: false,
             editor: None,
+            diagram: None,
         },
     },
     Product {
@@ -218,7 +230,9 @@ pub const PRODUCTS: &[Product] = &[
             new_table: None,
             transactions: false,
             actions: Actions::NONE,
+            indexes: false,
             editor: None,
+            diagram: None,
         },
     },
     Product {
@@ -246,7 +260,9 @@ pub const PRODUCTS: &[Product] = &[
             new_table: None,
             transactions: false,
             actions: Actions::NONE,
+            indexes: false,
             editor: None,
+            diagram: None,
         },
     },
 ];
@@ -397,6 +413,19 @@ pub const PRIMARY_KEY: &str = "SELECT a.attname::text
     JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum
     WHERE i.indisprimary AND n.nspname = $1 AND c.relname = $2
     ORDER BY k.position";
+
+/// The columns of every table of a schema, and whether they are in its primary key. Only for
+/// PostgreSQL itself.
+pub const OVERVIEW: &str = "SELECT c.relname::text, COALESCE(a.attname::text, ''),
+        COALESCE(pg_catalog.format_type(a.atttypid, a.atttypmod), ''),
+        COALESCE(a.attnum = ANY(i.indkey::int2[]), false)
+    FROM pg_catalog.pg_class c
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    LEFT JOIN pg_catalog.pg_attribute a
+        ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+    LEFT JOIN pg_catalog.pg_index i ON i.indrelid = c.oid AND i.indisprimary
+    WHERE n.nspname = $1 AND c.relkind IN ('r', 'p', 'f') AND NOT c.relispartition
+    ORDER BY c.relname, a.attnum";
 
 /// Those of the partitions are left out: they repeat those of their parent.
 macro_rules! foreign_keys {

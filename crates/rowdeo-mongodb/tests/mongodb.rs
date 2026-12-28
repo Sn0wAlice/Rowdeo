@@ -8,6 +8,7 @@ use std::{sync::Arc, time::Duration};
 use rowdeo_core::{
     ALL_ROWS, Action, Applied, Cell, Change, Column, ConnectConfig, Driver, Editing, Error, Node,
     NodeKind, READ_ONLY_REFUSAL, Result, Secret, Session, Sort, TableQuery, Tls, Values, action,
+    diagram,
     filter::{self, Test},
     relations,
 };
@@ -761,6 +762,38 @@ async fn links(session: &Arc<dyn Session>) {
             "reviews.book_id > books._id",
         ]
     );
+    let parent = path("books")[..1].to_vec();
+    let diagram = diagram::draw(&parent, session.overview(&parent).await.unwrap());
+    assert!(diagram.sampled && diagram.unread.is_empty());
+    let named = |at: usize| &*diagram.tables[at].path[1];
+    let mut drawn: Vec<_> = diagram
+        .links
+        .iter()
+        .map(|link| {
+            assert!(link.guessed);
+            let (from, to) = (named(link.from), named(link.to));
+            format!("{from}.{} > {to}.{}", link.columns[0], link.others[0])
+        })
+        .collect();
+    drawn.sort();
+    assert_eq!(
+        drawn,
+        [
+            "authors.countryId > countries._id",
+            "books.author > authors._id",
+            "reviews.book_id > books._id",
+        ]
+    );
+    let authors = diagram
+        .tables
+        .iter()
+        .find(|table| table.path[1] == "authors");
+    let first = &authors.unwrap().columns[0];
+    assert_eq!(
+        (&*first.name, &*first.type_name, first.key),
+        ("_id", "objectId", true)
+    );
+    assert!(diagram.tables.iter().any(|table| table.path[1] == "empty"));
     let author = Column {
         name: "_id".into(),
         type_name: "objectId".into(),
@@ -1331,6 +1364,96 @@ async fn percona_renames_empties_and_drops() {
 }
 
 /// Indexes and the validation rule, on a collection that is there, then on a new one.
+/// What the server read is counted, and a unique index is never of no use.
+async fn check_indexes(port: u16) {
+    use rowdeo_core::{
+        Part, PartKind,
+        design::{Drafted, Sorted},
+        indexes::{self, Counters, Fix, Why},
+    };
+    let writer = session(port, false).await;
+    let reader = session(port, true).await;
+    let name = format!("indexes_{}", std::process::id());
+    let mut execution = writer.open().await.unwrap();
+    let sql = format!("db.{name}.insertOne({{ a: 1 }})");
+    run(&mut execution, &sql).await.unwrap();
+    let mut order = rowdeo_testkit::order(&*writer, &path(&name)).await.unwrap();
+    for (title, columns, unique) in [
+        ("a", &["a"][..], false),
+        ("ab", &["a", "b"], false),
+        ("b", &["b"], false),
+        ("c", &["c"], true),
+        ("f", &["f"], false),
+    ] {
+        let mut now = Part::new(PartKind::Index);
+        now.name = title.into();
+        now.unique = unique;
+        now.columns.extend(columns.iter().map(|&name| Sorted {
+            name: name.into(),
+            descending: false,
+        }));
+        order.draft.parts.push(Drafted { was: None, now });
+    }
+    let done = rowdeo_testkit::reshape(&MongoDriver, "mongodb", &*writer, &order).await;
+    assert!(done.unwrap().1.error.is_none());
+    let sql = format!("db.{name}.find({{ f: 1 }})");
+    run(&mut execution, &sql).await.unwrap();
+    let parent = path(&name)[..1].to_vec();
+    let find = async || {
+        let checked = indexes::check(reader.indexes(&parent).await.unwrap());
+        assert!(matches!(checked.counters, Counters::Known { .. }));
+        let own = checked.findings.into_iter().filter(|f| f.path[1] == name);
+        own.collect::<Vec<_>>()
+    };
+    let found = find().await;
+    let names: Vec<_> = found.iter().map(|finding| &*finding.name).collect();
+    assert_eq!(names, ["a", "ab", "b"]);
+    assert!(matches!(&found[0].why, Why::Repeats { other, .. } if other == "ab"));
+    assert!(found[1..].iter().all(|finding| finding.why == Why::Unused));
+    let since = found[1].since.as_ref().unwrap();
+    assert!(since.len() == 23 && since.ends_with(" UTC"), "{since}");
+    let fix = Fix::Drop { name: "a".into() };
+    let work = indexes::plan(&*reader, None, &path(&name), fix)
+        .await
+        .unwrap();
+    assert!(work.statements[0].contains("dropIndex"), "{work:?}");
+    // Its rights do not go that far.
+    let mut config = config(port, true);
+    config.user = "reader".into();
+    let reader = connect(&MongoDriver, "mongodb", config).await.unwrap();
+    let checked = indexes::check(reader.indexes(&parent).await.unwrap());
+    assert!(
+        matches!(&checked.counters, Counters::Unknown { reason } if reason.contains("clusterMonitor"))
+    );
+    assert!(
+        checked
+            .findings
+            .iter()
+            .any(|f| f.path[1] == name && f.name == "a")
+    );
+    writer.act(&path(&name), &Action::Drop, "").await.unwrap();
+}
+
+#[tokio::test]
+async fn checks_the_indexes() {
+    check_indexes(REPLICA_SET).await;
+}
+
+#[tokio::test]
+async fn mongodb_7_checks_the_indexes() {
+    check_indexes(MONGODB_7).await;
+}
+
+#[tokio::test]
+async fn mongodb_8_checks_the_indexes() {
+    check_indexes(MONGODB_8).await;
+}
+
+#[tokio::test]
+async fn percona_checks_the_indexes() {
+    check_indexes(PERCONA).await;
+}
+
 async fn check_design(port: u16) {
     use rowdeo_core::{
         PartKind,

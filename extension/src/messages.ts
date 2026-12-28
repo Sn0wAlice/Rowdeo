@@ -40,8 +40,12 @@ export interface Product {
     transactions: boolean;
     /** The kinds of nodes that accept each action. */
     actions: Record<Action["type"], Node["kind"][]>;
+    /** The indexes can be checked, in what `newTable` says. */
+    indexes: boolean;
     /** What the form of a table offers, or null when Rowdeo cannot change the tables. */
     editor: TableEditor | null;
+    /** What holds the tables that `diagram` reads. */
+    diagram: "connection" | "database" | "schema" | null;
   };
   syntax: Syntax;
   /** The DNS records that list the servers of a host. Null when a connection has only one. */
@@ -912,17 +916,101 @@ export interface PlanStep {
   /** From 0 to 1. */
   share: number | null;
   heaviest: boolean;
+  reads: PlanReads | null;
   facts: [string, string][];
   steps: PlanStep[];
 }
 
+/** How a step reads a table, with the names of the server (`Reads` in rowdeo-core). */
+export interface PlanReads {
+  table: string;
+  how: { type: "table" | "wholeIndex" | "index" } | { type: "part"; of: string };
+  index: string | null;
+}
+
+/** A plan as its tab shows it. */
+export interface PlanTab {
+  connection: string;
+  sql: string;
+  /** When it was made, for the user. */
+  time: string;
+  plan: Plan;
+}
+
+/** Two plans of the same database product, the older one on the left. */
+export interface PlanPair {
+  product: string;
+  left: PlanTab;
+  right: PlanTab;
+  sameConnection: boolean;
+  /** Of the parameters. */
+  sameValues: boolean;
+}
+
+export type ToPlans = { type: "plans" } & PlanPair;
+export type FromPlans = { type: "ready" };
+
 export type ToPlan =
+  /** Whether there is another plan to compare this one with. */
+  | { type: "others"; some: boolean; product: string }
   | { type: "explaining"; product: string; connection: string; sql: string; measure: boolean }
   | { type: "plan"; plan: Plan; canMeasure: boolean }
   | { type: "failed"; message: string }
   | { type: "cancelled" };
 
-export type FromPlan = { type: "ready" } | { type: "cancel" } | { type: "measure" };
+export type FromPlan =
+  { type: "ready" } | { type: "cancel" } | { type: "measure" } | { type: "compare" };
+
+/** The tables of a schema and their links (`Diagram` in rowdeo-core). */
+export interface Diagram {
+  tables: DiagramTable[];
+  links: DiagramLink[];
+  /** Nothing declares the columns: they are those of the first documents. */
+  sampled: boolean;
+  /** Tables whose columns could not be read. */
+  unread: string[];
+}
+
+export interface DiagramTable {
+  path: string[];
+  columns: DiagramField[];
+  /** In another schema: only the columns of its links are here. */
+  outside: boolean;
+}
+
+export interface DiagramField {
+  name: string;
+  typeName: string;
+  /** In the primary key. */
+  key: boolean;
+}
+
+/** `from` and `to` are places in the tables. */
+export interface DiagramLink {
+  from: number;
+  columns: string[];
+  to: number;
+  others: string[];
+  guessed: boolean;
+}
+
+export type DiagramFormat = "pdf" | "png" | "page";
+
+export type ToDiagram =
+  | { type: "reading" }
+  | { type: "diagram"; title: string; connection: string; language: Language; diagram: Diagram }
+  | { type: "failed"; message: string }
+  /** The file is chosen: only its content is missing. */
+  | { type: "draw"; format: DiagramFormat };
+
+export type FromDiagram =
+  | { type: "ready" }
+  | { type: "refresh" }
+  | { type: "openTable"; path: string[] }
+  | { type: "export" }
+  /** `reduced`: the size of a picture that had to be smaller, from 0 to 1. */
+  | { type: "drawn"; content: Uint8Array; reduced: number | null }
+  | { type: "undrawn"; message: string };
 
 /** What can be done to a whole table or view (`Action` in rowdeo-core). */
 export type Action = { type: "rename"; name: string } | { type: "empty" } | { type: "drop" };
@@ -1015,6 +1103,61 @@ export interface Reshaped {
   lost: boolean;
 }
 
+/** What to do about an index (`Fix` in rowdeo-core). */
+export type IndexFix =
+  { type: "drop"; name: string } | { type: "add"; name: string; columns: string[] };
+
+/** `Counters` in rowdeo-core. Dates are the server's. */
+export type IndexCounters =
+  { type: "known"; since: string | null; notes: string[] } | { type: "unknown"; reason: string };
+
+/** `Finding` in rowdeo-core. */
+export interface IndexFinding {
+  why:
+    | { type: "repeats"; other: string; columns: string[] }
+    | { type: "unused" }
+    /** `index`: a free name for one. */
+    | { type: "key"; index: string };
+  /** Of the table. */
+  path: string[];
+  /** Of the index or the foreign key. Empty when the database does not say it. */
+  name: string;
+  columns: string[];
+  /** In bytes. */
+  size: number | null;
+  uses: number | null;
+  since: string | null;
+  last: string | null;
+}
+
+export interface IndexCheck {
+  indexes: number;
+  /** Those without a counter, though others have one. */
+  uncounted: number;
+  /** A foreign key can be without an index here. */
+  keys: boolean;
+  findings: IndexFinding[];
+  counters: IndexCounters;
+}
+
+export type ToIndexes =
+  | { type: "checking" }
+  | {
+      type: "checked";
+      connection: string;
+      path: string[];
+      language: Language;
+      writable: boolean;
+      checked: IndexCheck;
+    }
+  | { type: "failed"; message: string }
+  /** `finding`: its place among them. */
+  | { type: "sql"; finding: number; statements: string[]; notes: string[] }
+  | { type: "noSql"; finding: number; message: string };
+
+export type FromIndexes =
+  { type: "ready" } | { type: "again" } | { type: "sql" | "review"; finding: number };
+
 export type ToDesign =
   | {
       type: "open";
@@ -1025,6 +1168,8 @@ export type ToDesign =
       /** Of the table, or of what will hold the new one. */
       path: string[];
       design: Design;
+      /** A change to begin with, to review at once. */
+      start: IndexFix | null;
       /** What just happened, if anything did. */
       message: { text: string; failed: boolean } | null;
     }

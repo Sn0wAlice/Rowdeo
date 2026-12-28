@@ -51,6 +51,7 @@ Opening a file never queries anything: you decide when it runs. The file holds n
 In the table itself:
 
 - [Filter](https://github.com/Sn0wAlice/Rowdeo/wiki/Filters) a column by value or by period, write your own `WHERE`, and save the filters you use often.
+- [See the tables of a schema as a diagram](https://github.com/Sn0wAlice/Rowdeo/wiki/Diagrams), with their columns and links, and export it as a PDF, an image or a web page.
 - [Follow a row](https://github.com/Sn0wAlice/Rowdeo/wiki/Follow-Relations) to the ones it is linked to, in both directions. Links that no foreign key declares are guessed from the names, and shown as guesses.
 - [Open a row](https://github.com/Sn0wAlice/Rowdeo/wiki/Row-Panel) on the side, as a form or as JSON.
 - [Format](https://github.com/Sn0wAlice/Rowdeo/wiki/Display-Formats) a column as amounts, percentages, links or indented JSON. Only the display changes.
@@ -85,7 +86,9 @@ Join tables with the mouse or the keyboard, pick columns, conditions and totals,
 
 ### Slow query? See why
 
-The [execution plan](https://github.com/Sn0wAlice/Rowdeo/wiki/Execution-Plans) shows how the server runs a statement, with the heaviest step in words. An estimate does not run the statement. Measuring it does, so Rowdeo asks first where it could write.
+The [execution plan](https://github.com/Sn0wAlice/Rowdeo/wiki/Execution-Plans) shows how the server runs a statement, with the heaviest step in words. An estimate does not run the statement. Measuring it does, so Rowdeo asks first where it could write. Two plans can be compared side by side.
+
+[Check the indexes](https://github.com/Sn0wAlice/Rowdeo/wiki/Check-Indexes) of a schema to find those that repeat another or were never read, and the foreign keys without one.
 
 ![A query, and its measured plan with the step that takes the most time](https://raw.githubusercontent.com/Sn0wAlice/Rowdeo/main/wiki/images/plan.webp)
 

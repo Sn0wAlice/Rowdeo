@@ -23,7 +23,9 @@ const NOTHING: Can = {
   newTable: null,
   transactions: false,
   actions: { rename: [], empty: [], drop: [] },
+  indexes: false,
   editor: null,
+  diagram: null,
 };
 
 export type Element =
@@ -115,14 +117,17 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
       const item = new vscode.TreeItem(connection.name, Collapsed);
       // A new id after each disconnection folds the item. Left open, it would reconnect.
       item.id = `${connection.id}:${String(this.#connections.timesClosed(connection.id))}`;
-      const { search, builder, backup, restore, newTable, editor } = await this.#can(connection);
+      const { search, builder, backup, restore, newTable, indexes, editor, diagram } =
+        await this.#can(connection);
       item.contextValue = [
         `connection:${connected ? "on" : "off"}`,
         ...(search ? ["search"] : []),
         ...(builder ? ["builder"] : []),
+        ...(indexes && newTable === "connection" ? ["indexes"] : []),
         ...(backup && connection.file ? ["backup"] : []),
         // Into a new file, or a new database of the server.
         ...(restore && (connection.file || !connection.readOnly) ? ["restore"] : []),
+        ...(diagram === "connection" ? ["diagram"] : []),
         ...(connected && !connection.readOnly && newTable === "connection"
           ? ["newTable", ...(editor ? ["create"] : [])]
           : []),
@@ -146,7 +151,9 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
       backup,
       newTable,
       actions,
+      indexes,
       editor,
+      diagram,
     } = element.can;
     const writable = !element.connection.readOnly;
     // The menu shows what each word allows.
@@ -155,10 +162,12 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
       ...(explore && node.kind in GROUPS ? ["explore"] : []),
       ...(builder && node.kind in GROUPS ? ["builder"] : []),
       ...(search && (node.kind === "database" || node.kind === "schema") ? ["search"] : []),
+      ...(diagram === node.kind ? ["diagram"] : []),
       ...(listen && node.kind === "database" ? ["listen"] : []),
       ...(node.kind === "database" && isAccount(element.connection) ? ["query"] : []),
       ...(backup && !element.connection.file && node.kind === "database" ? ["backup"] : []),
       ...(canImport && writable && node.kind === "table" ? ["import"] : []),
+      ...(indexes && newTable === node.kind ? ["indexes"] : []),
       ...(newTable === node.kind && writable ? ["newTable"] : []),
       ...(newTable === node.kind && writable && editor ? ["create"] : []),
       ...(editor && writable && node.kind === "table" ? ["design"] : []),

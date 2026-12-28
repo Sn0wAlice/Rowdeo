@@ -12,6 +12,8 @@ import { chooseButtons } from "./gridTools.ts";
 import { askGrid } from "./copy.ts";
 import { connectionBehind, Definitions } from "./definitions.ts";
 import { openDesign } from "./design.ts";
+import { openIndexes } from "./indexes.ts";
+import { openDiagram } from "./diagram.ts";
 import { Documents } from "./documents.ts";
 import { exportQuery, exportTable } from "./export.ts";
 import { Formatting } from "./formatting.ts";
@@ -314,6 +316,43 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     );
   };
 
+  const checkIndexes = (element: Element | undefined): Promise<void> | undefined => {
+    if (element?.type !== "node" && element?.type !== "connection") {
+      return undefined;
+    }
+    const { connection } = element;
+    const path = element.type === "node" ? element.path : [];
+    const all = { extensionUri, sidecar: started, connections };
+    return openIndexes(all, { connection, path }, (path, start, changed) =>
+      openDesign(
+        all,
+        { connection, path, create: false, start },
+        {
+          openTable: (path) => {
+            tables.show(connection, path, ICONS.table);
+          },
+          changed,
+        },
+      ),
+    );
+  };
+
+  const diagram = (element?: Element): Promise<void> | undefined => {
+    if (element?.type !== "node" && element?.type !== "connection") {
+      return undefined;
+    }
+    const { connection } = element;
+    const path = element.type === "node" ? element.path : [];
+    return openDiagram(
+      { extensionUri, sidecar: started, connections },
+      connection,
+      path,
+      (path) => {
+        tables.show(connection, path, ICONS.table);
+      },
+    );
+  };
+
   const testConnection = async (connection: Connection): Promise<void> => {
     const { serverVersion, gap } = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `Testing ${connection.name}…` },
@@ -604,8 +643,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         ? newQuery(at(element.connection, element.path), sql)
         : undefined;
     }),
+    command("showDiagram", diagram),
     command("newTable", (element?: Element) => design(element, true)),
     command("editTable", (element?: Element) => design(element, false)),
+    command("checkIndexes", checkIndexes),
     onTable("renameTable", "rename"),
     onTable("emptyTable", "empty"),
     onTable("dropTable", "drop"),

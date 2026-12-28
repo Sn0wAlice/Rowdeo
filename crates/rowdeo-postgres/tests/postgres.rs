@@ -4,8 +4,9 @@ use std::{sync::Arc, time::Duration};
 
 use rowdeo_core::{
     Action, Batch, Cell, Change, Column, ConnectConfig, Editing, Error, Execution, ExploreQuery,
-    NodeKind, READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls, action, explore::Scope,
-    plan::Weight,
+    NodeKind, READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls, action,
+    explore::Scope,
+    plan::{How, Reads, Weight},
 };
 use rowdeo_postgres::PostgresDriver;
 use rowdeo_testkit::{check_filters, check_listen, part, read_exploration, run_with};
@@ -1235,6 +1236,50 @@ async fn renames_empties_and_drops() {
     rowdeo_testkit::check_actions(&PostgresDriver, "postgres", site).await;
 }
 
+/// Nothing was read yet: all that can be is unused.
+#[tokio::test]
+async fn checks_the_indexes() {
+    let (session, reader) = (connect(false).await, connect(true).await);
+    rowdeo_testkit::check_indexes(
+        &PostgresDriver,
+        "postgres",
+        [&*session, &*reader],
+        &["rowdeo", "public"],
+        [&[
+            "CREATE TABLE public.parent_$ (id int PRIMARY KEY, other int UNIQUE)",
+            "CREATE TABLE public.child_$ (id int PRIMARY KEY, a int, b int, c int REFERENCES public.parent_$ (id), d int REFERENCES public.parent_$ (other))",
+            "CREATE INDEX a1_$ ON public.child_$ (a)",
+            "CREATE INDEX a2_$ ON public.child_$ (a)",
+            "CREATE INDEX ab_$ ON public.child_$ (a, b)",
+            "CREATE INDEX ad_$ ON public.child_$ (a DESC)",
+            "CREATE INDEX part_$ ON public.child_$ (b) WHERE a > 0",
+            "CREATE INDEX expr_$ ON public.child_$ ((a + b))",
+            "CREATE UNIQUE INDEX uniq_$ ON public.child_$ (b)",
+            "CREATE INDEX b1_$ ON public.child_$ (b)",
+            "CREATE INDEX incl_$ ON public.child_$ (b) INCLUDE (a)",
+            "CREATE INDEX cc_$ ON public.child_$ (c, a)",
+            "CREATE TABLE public.many_$ (id int, k int) PARTITION BY RANGE (id)",
+            "CREATE TABLE public.many_1_$ PARTITION OF public.many_$ FOR VALUES FROM (0) TO (9)",
+            "CREATE INDEX many_k_$ ON public.many_$ (k)",
+        ], &[
+            "DROP TABLE public.child_$, public.parent_$, public.many_$",
+        ]],
+        &[
+            "a1_$: repeats ab_$",
+            "a2_$: repeats ab_$",
+            "ab_$: unused",
+            "ad_$: unused",
+            "b1_$: repeats uniq_$",
+            "expr_$: unused",
+            "incl_$: unused",
+            "part_$: unused",
+            "many_k_$: unused",
+            "child_$ (d): needs child_$_d_idx",
+        ],
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn changes_and_makes_tables() {
     let site = rowdeo_testkit::Site {
@@ -1415,4 +1460,32 @@ async fn keeps_what_the_form_does_not_show() {
     run(&mut execution, &format!("DROP SCHEMA {schema} CASCADE"))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn a_plan_says_how_a_table_is_read() {
+    let (session, _) = scratch("reads", "id int PRIMARY KEY, x int, y int").await;
+    let mut execution = session.open().await.unwrap();
+    let table = r#""edit ""reads""#;
+    for sql in [
+        format!("INSERT INTO {table} SELECT n, n, n FROM generate_series(1, 5000) n"),
+        format!("CREATE INDEX by_x ON {table} (x)"),
+        format!("ANALYZE {table}"),
+    ] {
+        run(&mut execution, &sql).await.unwrap();
+    }
+    for (condition, how, index) in [
+        ("y = 5", How::Table, None),
+        ("x = 5", How::Index, Some("by_x")),
+        (
+            "x IN (5, 900, 4000) OR id = 7",
+            How::Index,
+            Some("by_x, edit \"reads_pkey"),
+        ),
+    ] {
+        let sql = format!("SELECT * FROM {table} WHERE {condition}");
+        let reads = rowdeo_testkit::reads(&*session, &sql, false).await;
+        let wanted = Reads::new("edit \"reads", how, index.map(str::to_owned));
+        assert_eq!(Some(reads), wanted, "{condition}");
+    }
 }

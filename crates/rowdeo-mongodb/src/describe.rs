@@ -2,7 +2,11 @@
 //! those of the others say of their links.
 
 use bson::{Bson, Document, doc};
-use rowdeo_core::{Error, Result, relations::Identifier};
+use rowdeo_core::{
+    Error, Result,
+    diagram::{self, Field, Overview},
+    relations::Identifier,
+};
 
 use crate::{
     client::{Catalog, Client, opened},
@@ -22,15 +26,73 @@ pub async fn identifiers(
     database: &str,
     collections: &[&str],
 ) -> Result<Vec<Identifier>> {
-    let mut found: Vec<Identifier> = vec![];
+    let wanted = doc! { "$or": [
+        { "$regexMatch": { "input": "$$this.k", "regex": "id$", "options": "i" } },
+        { "$eq": [{ "$type": "$$this.v" }, "objectId"] },
+    ] };
+    let (rows, _) = fields(client, database, collections, &wanted.into()).await?;
+    Ok(rows.iter().filter_map(identifier).collect())
+}
+
+/// Every field of the first documents of each collection, in their order.
+pub async fn overview(
+    client: &mut Client,
+    database: &str,
+    collections: &[&str],
+) -> Result<Overview> {
+    let (rows, unread) = fields(client, database, collections, &true.into()).await?;
+    // An empty collection, or one that cannot be read, is there all the same.
+    let mut found: Vec<_> = collections
+        .iter()
+        .map(|name| ((*name).to_owned(), vec![Field::default()]))
+        .collect();
+    for row in &rows {
+        let Ok(name) = row.get_str("collection") else {
+            continue;
+        };
+        let types = row.get_array("types").into_iter().flatten();
+        let mut types: Vec<_> = types.filter_map(Bson::as_str).collect();
+        types.sort_unstable();
+        if types.len() > 1 {
+            types.retain(|name| *name != "null");
+        }
+        let field = Field {
+            name: row.get_str("_id").unwrap_or_default().into(),
+            type_name: types.join(" or "),
+            key: matches!(row.get_str("_id"), Ok("_id")),
+        };
+        if let Some((_, fields)) = found.iter_mut().find(|(own, _)| own == name) {
+            fields.push(field);
+        }
+    }
+    let drawn = found
+        .into_iter()
+        .flat_map(|(name, fields)| fields.into_iter().map(move |field| (name.clone(), field)));
+    Ok(Overview {
+        tables: diagram::tables(&[database.to_owned()], drawn),
+        keys: vec![],
+        identifiers: Some(rows.iter().filter_map(identifier).collect()),
+        sampled: true,
+        unread,
+    })
+}
+
+/// The fields that `wanted` keeps, with the types each one has. Then the collections that could not
+/// be read.
+async fn fields(
+    client: &mut Client,
+    database: &str,
+    collections: &[&str],
+    wanted: &Bson,
+) -> Result<(Vec<Document>, Vec<String>)> {
+    let mut found = vec![];
+    let mut unread = vec![];
     for some in collections.chunks(AT_ONCE) {
-        let mut pipeline = names(some[0]);
+        let mut pipeline = names(some[0], wanted);
         let others = some[1..].iter();
-        pipeline.extend(
-            others.map(|name| {
-                doc! { "$unionWith": { "coll": *name, "pipeline": names(name) } }.into()
-            }),
-        );
+        pipeline.extend(others.map(|name| {
+            doc! { "$unionWith": { "coll": *name, "pipeline": names(name, wanted) } }.into()
+        }));
         let command = doc! {
             "aggregate": some[0],
             "pipeline": pipeline,
@@ -40,24 +102,25 @@ pub async fn identifiers(
         let (mut cursor, mut rows) = match client.run(database, command).await {
             Ok(answer) => opened(answer)?,
             // Too slow, or a collection that cannot be read: there is less to guess from.
-            Err(Error::Server { .. }) => continue,
+            Err(Error::Server { .. }) => {
+                // ponytail: loses the others of this command, ask one by one if it happens in practice.
+                unread.extend(some.iter().map(ToString::to_string));
+                continue;
+            }
             Err(error) => return Err(error),
         };
         while cursor.id != 0 {
             rows.extend(client.more(&mut cursor, 10_000).await?);
         }
-        found.extend(rows.iter().filter_map(identifier));
+        found.extend(rows);
     }
-    Ok(found)
+    Ok((found, unread))
 }
 
 /// For each field, the types it has.
-fn names(collection: &str) -> Vec<Bson> {
-    let wanted = doc! { "$or": [
-        { "$regexMatch": { "input": "$$this.k", "regex": "id$", "options": "i" } },
-        { "$eq": [{ "$type": "$$this.v" }, "objectId"] },
-    ] };
-    let fields = doc! { "$filter": { "input": { "$objectToArray": "$$ROOT" }, "cond": wanted } };
+fn names(collection: &str, wanted: &Bson) -> Vec<Bson> {
+    let fields =
+        doc! { "$filter": { "input": { "$objectToArray": "$$ROOT" }, "cond": wanted.clone() } };
     let types = doc! { "$map": {
         "input": fields,
         "in": { "k": "$$this.k", "t": { "$type": "$$this.v" } },
@@ -65,9 +128,13 @@ fn names(collection: &str) -> Vec<Bson> {
     let stages = [
         doc! { "$limit": SAMPLE },
         doc! { "$project": { "_id": 0, "field": types } },
-        doc! { "$unwind": "$field" },
-        doc! { "$group": { "_id": "$field.k", "types": { "$addToSet": "$field.t" } } },
-        doc! { "$sort": { "_id": 1 } },
+        doc! { "$unwind": { "path": "$field", "includeArrayIndex": "at" } },
+        doc! { "$group": {
+            "_id": "$field.k",
+            "types": { "$addToSet": "$field.t" },
+            "at": { "$min": "$at" },
+        } },
+        doc! { "$sort": { "at": 1, "_id": 1 } },
         doc! { "$set": { "collection": { "$literal": collection } } },
     ];
     stages.map(Bson::from).into()

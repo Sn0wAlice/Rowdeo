@@ -5,6 +5,7 @@ import type {
   Design,
   DesignReview,
   FromDesign,
+  IndexFix,
   Node,
   Reshaped,
   ToDesign,
@@ -19,6 +20,8 @@ interface Place {
   /** The table, or what will hold the new one. */
   path: string[];
   create: boolean;
+  /** A change to begin with. */
+  start?: IndexFix;
 }
 
 interface Uses {
@@ -39,7 +42,7 @@ export async function openDesign(
     throw new Error("Rowdeo cannot change the tables of this database.");
   }
   const { language } = product.syntax;
-  let { path, create } = place;
+  let { path, create, start = null } = place;
   const root = webviewRoot(extensionUri);
   const title = (): string =>
     create
@@ -79,7 +82,9 @@ export async function openDesign(
       design = { columns: read.columns, parts: read.parts };
     }
     const { name } = connection;
-    post({ type: "open", connection: name, language, editor, create, path, design, message });
+    const opened = { connection: name, language, editor, create, path, design, start, message };
+    start = null;
+    post({ type: "open", ...opened });
   };
 
   const apply = async (): Promise<void> => {

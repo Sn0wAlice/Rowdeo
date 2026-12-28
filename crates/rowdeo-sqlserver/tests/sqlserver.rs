@@ -1245,6 +1245,43 @@ async fn renames_empties_and_drops() {
     rowdeo_testkit::check_actions(&SqlServerDriver, "sqlserver", site).await;
 }
 
+/// Nothing was read yet: all that can be is unused.
+#[tokio::test]
+async fn checks_the_indexes() {
+    let (session, reader) = (connect(false).await, connect(true).await);
+    rowdeo_testkit::check_indexes(
+        &SqlServerDriver,
+        "sqlserver",
+        [&*session, &*reader],
+        &["demo", "scratch"],
+        [&[
+            "CREATE TABLE scratch.parent_$ (id int PRIMARY KEY, other int UNIQUE)",
+            "CREATE TABLE scratch.child_$ (id int PRIMARY KEY, a int, b int, c int REFERENCES scratch.parent_$ (id), d int REFERENCES scratch.parent_$ (other))",
+            "CREATE INDEX a1_$ ON scratch.child_$ (a)",
+            "CREATE INDEX ab_$ ON scratch.child_$ (a, b)",
+            "CREATE INDEX part_$ ON scratch.child_$ (b) WHERE a > 0",
+            "CREATE UNIQUE INDEX uniq_$ ON scratch.child_$ (b)",
+            "CREATE INDEX b1_$ ON scratch.child_$ (b)",
+            "CREATE INDEX incl_$ ON scratch.child_$ (b) INCLUDE (a)",
+            "CREATE INDEX i1_$ ON scratch.child_$ (id)",
+        ], &[
+            "DROP TABLE scratch.child_$",
+            "DROP TABLE scratch.parent_$",
+        ]],
+        &[
+            "a1_$: repeats ab_$",
+            "ab_$: unused",
+            "b1_$: repeats uniq_$",
+            "i1_$: unused",
+            "incl_$: unused",
+            "part_$: unused",
+            "child_$ (c): needs child_$_c_idx",
+            "child_$ (d): needs child_$_d_idx",
+        ],
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn changes_and_makes_tables() {
     let site = rowdeo_testkit::Site {

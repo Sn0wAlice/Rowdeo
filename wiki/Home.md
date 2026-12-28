@@ -17,6 +17,7 @@ Rowdeo is in beta. [Install it](Getting-Started#install) from the VS Code Market
 | [Browse tables](Browse-Tables) | The tree, the table tab, filters, sorting and search. |
 | [Filter rows](Filters) | By column, by period, with your own `WHERE`, and saved filters. |
 | [Search a database](Search) | Find a value, a table or a column anywhere in a connection. |
+| [See tables as a diagram](Diagrams) | The tables of a schema and their links, to read or to export as a PDF, an image or a web page. |
 | [Follow relations](Follow-Relations) | From a row to the ones it is linked to, in other tables. |
 | [Explore a table](Explore-Tables) | A table as a dashboard: totals, charts, and filters in a click. |
 | [Edit rows](Edit-Rows) | Change, add and delete rows, and review the SQL before it runs. |
@@ -33,6 +34,7 @@ Rowdeo is in beta. [Install it](Getting-Started#install) from the VS Code Market
 | [Export rows](Export-Rows) | Write a table or a query to CSV, Excel, JSON, Parquet, SQL or a web page. |
 | [Import rows](Import-Rows) | Read a file or another table into a table, new or not. |
 | [Edit the structure of a table](Edit-Structure) | Change or make a table in a form: columns, keys, checks and indexes. |
+| [Check the indexes](Check-Indexes) | Those that repeat another or were never read, and foreign keys without one. |
 | [Actions on tables](Table-Actions) | Rename, empty or drop a table, or write a script from it. |
 | [Compare tables](Compare-Tables) | Find what differs between two tables or queries, and make one like the other. |
 | [Join or stack](Join-or-Stack) | Put the rows of tables, queries and files together, even from different databases. |

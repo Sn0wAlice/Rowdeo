@@ -16,7 +16,7 @@ use rowdeo_core::{
     ExploreQuery, NodeKind, READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls, action,
     backup::{Copied, Copying},
     explore::{Measure, Scope},
-    plan::Weight,
+    plan::{How, Weight},
 };
 use rowdeo_duckdb::DuckDbDriver;
 use rowdeo_testkit::{Sample, check_filters, part, read_exploration};
@@ -915,6 +915,35 @@ async fn renames_empties_and_drops() {
     rowdeo_testkit::check_actions(&DuckDbDriver, "duckdb", site).await;
 }
 
+/// DuckDB makes the indexes of the foreign keys itself.
+#[tokio::test]
+async fn checks_the_indexes() {
+    let folder = Folder::new();
+    let session = folder.connect(false).await;
+    rowdeo_testkit::check_indexes(
+        &DuckDbDriver,
+        "duckdb",
+        [&*session, &*session],
+        &["main"],
+        [&[
+            "CREATE TABLE parent_$ (id int PRIMARY KEY, other int UNIQUE)",
+            "CREATE TABLE child_$ (id int PRIMARY KEY, a int, b int, c int REFERENCES parent_$ (id), d int REFERENCES parent_$ (other))",
+            "CREATE INDEX a1_$ ON child_$ (a)",
+            "CREATE INDEX a2_$ ON child_$ (a)",
+            "CREATE INDEX ab_$ ON child_$ (a, b)",
+            "CREATE INDEX i1_$ ON child_$ (id)",
+            "CREATE INDEX c1_$ ON child_$ (c)",
+        ], &[
+            "DROP TABLE child_$",
+            "DROP TABLE parent_$",
+        ]],
+        &[
+            "a2_$: repeats a1_$", "c1_$: repeats child_$_c_id_fkey", "i1_$: repeats child_$_id_pkey",
+        ],
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn changes_and_makes_tables() {
     let folder = Folder::new();
@@ -978,4 +1007,26 @@ async fn an_action_never_reaches_other_tables() {
     .unwrap();
     let seen = rowdeo_testkit::run(&mut execution, "SELECT * FROM act_seen").await;
     seen.unwrap_err();
+}
+
+#[tokio::test]
+async fn a_plan_says_how_a_table_is_read() {
+    let folder = Folder::new();
+    let session = folder.connect(false).await;
+    for sql in [
+        "CREATE TABLE reads (id BIGINT PRIMARY KEY, x BIGINT)",
+        "INSERT INTO reads SELECT n, n FROM range(500000) r(n)",
+    ] {
+        once(&session, sql).await.unwrap();
+    }
+    for (condition, how) in [
+        ("x + id != 1", How::Table),
+        // The server knows the least and the most of each group.
+        ("x = 5", How::Part("1 of 5 row groups".into())),
+        ("id = 5", How::Index),
+    ] {
+        let sql = format!("SELECT * FROM reads WHERE {condition}");
+        let reads = rowdeo_testkit::reads(&*session, &sql, true).await;
+        assert_eq!((reads.how, reads.index), (how, None), "{condition}");
+    }
 }

@@ -59,6 +59,8 @@ pub struct Step {
     pub share: Option<f64>,
     /// No step has a larger share.
     pub heaviest: bool,
+    /// How it reads a table. `None` when it reads none, or when the server does not say.
+    pub reads: Option<Reads>,
     pub facts: Vec<Fact>,
     pub steps: Vec<Step>,
     /// What this step weighs without those below.
@@ -70,6 +72,36 @@ pub struct Step {
     /// How many times it is expected to run each time the one above does.
     #[serde(skip)]
     pub repeats: Option<f64>,
+}
+
+/// The names are those of the server, which often writes the alias of a table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reads {
+    pub table: String,
+    pub how: How,
+    /// The names of the indexes, when there are some.
+    pub index: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase", tag = "type", content = "of")]
+pub enum How {
+    /// Its rows, one after the other. A `LIMIT` may stop it early.
+    Table,
+    /// The same with the entries of an index.
+    WholeIndex,
+    /// It looks for some rows with an index.
+    Index,
+    /// What is left once the server left out what it could: `69 of 85 granules`.
+    Part(String),
+}
+
+impl Reads {
+    pub fn new(table: impl Into<String>, how: How, index: Option<String>) -> Option<Self> {
+        let table = table.into();
+        Some(Self { table, how, index })
+    }
 }
 
 impl Plan {

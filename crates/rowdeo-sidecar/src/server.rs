@@ -21,9 +21,9 @@ use rowdeo_core::{
     Execution, ExploreQuery, NodeKind, Product, READ_ONLY_REFUSAL, Session, TableQuery, Target,
     Transaction, Values, action, async_trait,
     backup::{Copying, Place},
-    compose, design, filter,
+    compose, design, diagram, filter,
     import::is_bytes,
-    keep, layout,
+    indexes, keep, layout,
     lex::{self, Control, Token},
     list, plan, relations, script,
 };
@@ -281,6 +281,15 @@ struct SessionParams {
 struct IntrospectParams {
     session_id: String,
     path: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FixParams {
+    session_id: String,
+    /// Of the table.
+    path: Vec<String>,
+    fix: indexes::Fix,
 }
 
 #[derive(Deserialize)]
@@ -701,12 +710,15 @@ impl Server {
             "preview" => rpc::params(params).and_then(|p| self.preview(p)),
             "apply" => rpc::params(params).and_then(|p| self.apply(p)),
             "search" => rpc::params(params).and_then(|p| self.search(p)),
+            "diagram" => rpc::params(params).and_then(|p| self.diagram(p)),
             "relations" => rpc::params(params).and_then(|p| self.relations(p)),
             "definition" => rpc::params(params).and_then(|p| self.definition(p)),
             "scripts" => rpc::params(params).and_then(|p| self.scripts(p)),
             "reviewAction" => rpc::params(params).and_then(|p| self.review_action(p)),
             "act" => rpc::params(params).and_then(|p| self.act(p)),
             "design" => rpc::params(params).and_then(|p| self.design(p)),
+            "indexes" => rpc::params(params).and_then(|p| self.indexes(p)),
+            "fixIndex" => rpc::params(params).and_then(|p| self.fix_index(p)),
             "reviewDesign" => rpc::params(params).and_then(|p| self.review_design(p)),
             "reshape" => rpc::params(params).and_then(|p| self.reshape(p)),
             "remember" => rpc::params(params).and_then(|p| self.remember(&p)),
@@ -1144,6 +1156,33 @@ impl Server {
         Ok(open.session)
     }
 
+    /// What the indexes of the tables next to each other say of themselves.
+    fn indexes(&self, params: IntrospectParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let session = self.checking(&params.session_id)?.session;
+        Ok(async move { Ok(json!(indexes::check(session.indexes(&params.path).await?))) }.boxed())
+    }
+
+    /// The statements for one finding, to read. Also on a read-only connection: only the form of the
+    /// table runs them.
+    fn fix_index(&self, params: FixParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let open = self.checking(&params.session_id)?;
+        Ok(async move {
+            let editor = open.product.capabilities.editor.as_ref();
+            let work = indexes::plan(&*open.session, editor, &params.path, params.fix).await?;
+            Ok(json!(work))
+        }
+        .boxed())
+    }
+
+    fn checking(&self, session: &str) -> Result<OpenSession, RpcError> {
+        let open = self.session(session)?;
+        if !open.product.capabilities.indexes {
+            let name = open.product.name;
+            return Err(Error::Unsupported(format!("Rowdeo cannot do this on {name}.")).into());
+        }
+        Ok(open)
+    }
+
     /// The table that the form shows.
     fn design(&self, params: IntrospectParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
         let (open, _) = self.designing(&params.session_id, false)?;
@@ -1222,6 +1261,16 @@ impl Server {
             async move { Ok(json!({ "relations": session.relations(&params.path).await? })) }
                 .boxed(),
         )
+    }
+
+    /// The tables of a schema and their links, declared or guessed.
+    fn diagram(&self, params: IntrospectParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let session = self.session(&params.session_id)?.session;
+        Ok(async move {
+            let overview = session.overview(&params.path).await?;
+            Ok(json!(diagram::draw(&params.path, overview)))
+        }
+        .boxed())
     }
 
     /// Reads the catalog only: `table` then runs the filter that this returns.
@@ -2517,6 +2566,7 @@ mod tests {
     use rowdeo_core::{
         Actions, Applied, Capabilities, Dialect, Editing, Exploration, Kind, Node, Place, Planned,
         Relation, Result, Way,
+        diagram::{Field, Overview},
         explore::{Explored, Measure, Scope},
         filter::{Filters, Subject},
         split_statements,
@@ -2573,7 +2623,9 @@ mod tests {
                             drop: &[NodeKind::Table],
                             ..Actions::NONE
                         },
+                        indexes: false,
                         editor: None,
+                        diagram: None,
                     },
                 }]
             }
@@ -2647,6 +2699,17 @@ mod tests {
                 columns: vec!["id".into()],
                 others: vec!["a_id".into()],
             }])
+        }
+        async fn overview(&self, path: &[String]) -> Result<Overview> {
+            let field = Field {
+                name: "id".into(),
+                type_name: "int".into(),
+                key: true,
+            };
+            Ok(Overview {
+                tables: diagram::tables(path, [("t".to_owned(), field)]),
+                ..Overview::default()
+            })
         }
         async fn filters(&self, _: &[String]) -> Result<Filters> {
             let subject = |(name, measure): (&str, Measure)| {
@@ -3112,6 +3175,16 @@ mod tests {
             "columns": ["id"], "others": ["a_id"],
         }] });
         assert_eq!(client.ok("relations", table).await, expected);
+        let schema = json!({ "sessionId": "1", "path": ["s"] });
+        let expected = json!({
+            "tables": [{
+                "path": ["s", "t"],
+                "columns": [{ "name": "id", "typeName": "int", "key": true }],
+                "outside": false,
+            }],
+            "links": [], "sampled": false, "unread": [],
+        });
+        assert_eq!(client.ok("diagram", schema).await, expected);
         let column = |name: &str| json!({ "name": name, "typeName": "int" });
         let columns = [column("a"), column("b\"")];
         let mut params = json!({ "sessionId": "1", "columns": columns, "row": ["1", "2"] });

@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use rowdeo_core::plan::{Answer, Plan, Step, Way, facts, number, words};
+use rowdeo_core::plan::{Answer, How, Plan, Reads, Step, Way, facts, number, words};
 use serde_json::Value;
 
 pub fn ways(statement: &str, measure: bool) -> Vec<Way> {
@@ -87,6 +87,26 @@ fn untangle(step: &mut Step, left: &mut HashMap<String, f64>) -> HashMap<String,
     taken
 }
 
+/// Its index, or those that the steps below look in for it.
+fn indexes(node: &Value) -> Option<String> {
+    let mut names: Vec<String> = vec![];
+    let mut left = vec![node];
+    while let Some(node) = left.pop() {
+        if let Some(name) = node.get("Index Name").map(words)
+            && !names.contains(&name)
+        {
+            names.push(name);
+        }
+        let below = node.get("Plans").and_then(Value::as_array);
+        // A subquery of the condition reads something else.
+        left.extend(below.into_iter().flatten().rev().filter(|below| {
+            let kind = below.get("Node Type").and_then(Value::as_str);
+            kind.is_some_and(|kind| kind.starts_with("Bitmap") && kind != "Bitmap Heap Scan")
+        }));
+    }
+    (!names.is_empty()).then(|| names.join(", "))
+}
+
 /// `outer`: the rows of the other side of the loop that this step is inside.
 fn step(node: &Value, measured: bool, outer: Option<f64>) -> Step {
     let get = |name| number(node.get(name));
@@ -125,7 +145,15 @@ fn step(node: &Value, measured: bool, outer: Option<f64>) -> Step {
     };
     // These keep the rows of the first time, so the next ones cost little.
     let keeps = ["Materialize", "Memoize"].contains(&&*kind);
+    let reads = match (&*kind, text("Relation Name")) {
+        ("Seq Scan" | "Sample Scan", Some(table)) => Reads::new(table, How::Table, None),
+        ("Index Scan" | "Index Only Scan" | "Bitmap Heap Scan", Some(table)) => {
+            Reads::new(table, How::Index, indexes(node))
+        }
+        _ => None,
+    };
     Step {
+        reads,
         target: relation.or_else(|| others.iter().find_map(|name| text(name))),
         estimated,
         rows: get("Actual Rows"),
@@ -192,6 +220,9 @@ mod tests {
             panic!("two sides");
         };
         assert_eq!(scan.target.as_deref(), Some("orders o"));
+        assert_eq!(scan.reads, Reads::new("orders", How::Table, None));
+        let index = Some("k".to_owned());
+        assert_eq!(lookup.reads, Reads::new("customers", How::Index, index));
         assert_eq!(scan.facts, [("Filter".into(), "(id > 1)".into())]);
         assert_eq!(lookup.target.as_deref(), Some("customers"));
         assert_eq!((lookup.share, lookup.heaviest), (Some(0.75), true));

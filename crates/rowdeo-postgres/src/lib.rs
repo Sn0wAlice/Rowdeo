@@ -8,6 +8,7 @@ mod edit;
 mod execution;
 mod explore;
 mod import;
+mod indexes;
 mod introspect;
 mod listen;
 mod plan;
@@ -24,6 +25,7 @@ use rowdeo_core::{
     Kind, Node, NodeKind, Place, Planned, Product, READ_ONLY_REFUSAL, Relation, Result, Search,
     Session, Shape, Syntax, TableQuery, Target, Tls, Way, Work, async_trait,
     backup::{Contents, Copied, Copying, Place as Where},
+    diagram::Overview,
     explore::Scope,
     import::hexadecimal,
     lex::parameter_names,
@@ -293,6 +295,20 @@ impl Session for PostgresSession {
         let path = table_path(path)?;
         let browsing = self.browse(&path[0]).await?;
         introspect::relations(&browsing.client, &self.connector.flavor, path).await
+    }
+
+    async fn indexes(&self, path: &[String]) -> Result<rowdeo_core::indexes::Catalog> {
+        let [database, schema] = path else {
+            return Err(Error::Unsupported("this holds no table".into()));
+        };
+        let browsing = self.browse(database).await?;
+        indexes::read(&browsing.client, database, schema).await
+    }
+
+    async fn overview(&self, path: &[String]) -> Result<Overview> {
+        let database = path.first().map_or("", |name| name);
+        let browsing = self.browse(database).await?;
+        introspect::overview(&browsing.client, &self.connector.flavor, path).await
     }
 
     async fn definition(&self, path: &[String]) -> Result<Option<String>> {
