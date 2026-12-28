@@ -57,6 +57,7 @@ pub fn plan(path: Path<'_>, kind: NodeKind, action: &Action) -> Result<Planned> 
 }
 
 pub async fn run(client: &mut Client, sql: &str) -> Result<()> {
-    client.run("SET LOCK_TIMEOUT 10000", &[]).await?;
+    // In a batch: `run` would only set it for its own statement.
+    client.execute("SET LOCK_TIMEOUT 10000").await?;
     client.run(sql, &[]).await.map(drop)
 }

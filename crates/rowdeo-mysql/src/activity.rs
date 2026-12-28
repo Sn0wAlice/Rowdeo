@@ -62,12 +62,12 @@ const MARIADB_LOCKS: &str = "SELECT r.trx_mysql_thread_id, b.trx_mysql_thread_id
     LEFT JOIN information_schema.INNODB_LOCKS l ON l.lock_id = w.requested_lock_id
     ORDER BY 1, 2";
 
-async fn rows(client: &mut Client, sql: &str) -> Result<Vec<Vec<Cell>>> {
+pub async fn rows(client: &mut Client, sql: &str) -> Result<Vec<Vec<Cell>>> {
     Ok(client.run(sql, &[]).await?.0)
 }
 
 /// Each row by the names of its columns, which change between versions.
-async fn named(client: &mut Client, sql: &str) -> Result<Vec<HashMap<String, String>>> {
+pub async fn named(client: &mut Client, sql: &str) -> Result<Vec<HashMap<String, String>>> {
     let Reply::Rows(columns) = client.start_text(sql).await? else {
         return Ok(vec![]);
     };

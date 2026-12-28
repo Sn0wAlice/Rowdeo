@@ -7,8 +7,9 @@ use std::{sync::Arc, time::Duration};
 
 use rowdeo_core::{
     ALL_ROWS, Action, Applied, Cell, Change, Column, ConnectConfig, Driver, Editing, Error, Node,
-    NodeKind, READ_ONLY_REFUSAL, Result, Secret, Session, Sort, TableQuery, Tls, Values, action,
-    diagram,
+    NodeKind, READ_ONLY_REFUSAL, Result, Secret, Session, Sort, TableQuery, Tls, Values,
+    access::{AccountKind, Who},
+    action, diagram,
     filter::{self, Test},
     relations,
 };
@@ -1462,6 +1463,39 @@ async fn mongodb_8_shows_and_ends_what_runs() {
 #[tokio::test]
 async fn percona_shows_and_ends_what_runs() {
     check_activity(PERCONA).await;
+}
+
+async fn check_access(port: u16) {
+    rowdeo_testkit::check_access(rowdeo_testkit::Door {
+        driver: &MongoDriver,
+        product: "mongodb",
+        config: config(port, false),
+        place: Some("admin"),
+        select: "db.contract.find()",
+        table: &["demo", "contract"],
+        role: Some(Who::new(AccountKind::Role, "read", Some("demo".into()))),
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn makes_and_drops_accounts() {
+    check_access(REPLICA_SET).await;
+}
+
+#[tokio::test]
+async fn mongodb_7_makes_and_drops_accounts() {
+    check_access(MONGODB_7).await;
+}
+
+#[tokio::test]
+async fn mongodb_8_makes_and_drops_accounts() {
+    check_access(MONGODB_8).await;
+}
+
+#[tokio::test]
+async fn percona_makes_and_drops_accounts() {
+    check_access(PERCONA).await;
 }
 
 #[tokio::test]

@@ -1,5 +1,6 @@
 //! PostgreSQL, and the databases that speak its protocol.
 
+mod access;
 mod action;
 mod activity;
 mod backup;
@@ -27,6 +28,7 @@ use rowdeo_core::{
     ImportTable, Kind, Node, NodeKind, Place, Planned, Product, READ_ONLY_REFUSAL, Relation,
     Replacement, Result, Routine, Search, Session, Shape, Syntax, TableQuery, Target, Tls, Way,
     Work,
+    access::{Account, Accounts, Change as AccessChange, Rights, Who},
     activity::End,
     async_trait,
     backup::{Contents, Copied, Copying, Place as Where},
@@ -309,6 +311,23 @@ impl Session for PostgresSession {
         introspect::relations(&browsing.client, &self.connector.flavor, path).await
     }
 
+    async fn accounts(&self) -> Result<Accounts> {
+        access::accounts(&self.browse(&self.location[0]).await?.client).await
+    }
+    async fn rights(&self, who: &Who) -> Result<Rights> {
+        access::rights(&self.browse(&self.location[0]).await?.client, who).await
+    }
+    async fn plan_access(
+        &self,
+        change: &AccessChange,
+        _account: Option<&Account>,
+    ) -> Result<Planned> {
+        access::plan(change, &self.location[0])
+    }
+    async fn change_access(&self, change: &AccessChange, _account: Option<&Account>) -> Result<()> {
+        let sql = access::statement(change)?;
+        action::run(&self.connector, &self.location[0], &sql).await
+    }
     async fn activity(&self) -> Result<rowdeo_core::activity::Activity> {
         activity::read(&self.browse(&self.location[0]).await?.client).await
     }

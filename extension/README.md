@@ -71,6 +71,8 @@ Right-click a table in the tree to [change its columns, keys and indexes](https:
 
 [See what the server does](https://github.com/Sn0wAlice/Rowdeo/wiki/Activity): sessions, locks, figures and replication, and stop what holds up the others.
 
+[See who can do what](https://github.com/Sn0wAlice/Rowdeo/wiki/Users-and-Roles): users, roles and rights, and change them after you read the SQL.
+
 ## Query, then draw the result
 
 Run a whole `.sql` file or just the selection. Tables, columns, keywords and enum values are suggested as you type, and any result becomes a [chart](https://github.com/Sn0wAlice/Rowdeo/wiki/Charts).

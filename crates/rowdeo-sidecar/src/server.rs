@@ -19,7 +19,7 @@ use futures_util::{
 use rowdeo_core::{
     Action, Address, Batch, Canceller, Cell, Change, Column, ConnectConfig, Driver, Editor, Error,
     Execution, ExploreQuery, NodeKind, Product, READ_ONLY_REFUSAL, Session, TableQuery, Target,
-    Transaction, Values, action, activity, async_trait,
+    Transaction, Values, access, action, activity, async_trait,
     backup::{Copying, Place},
     compose, design, diagram, filter,
     import::is_bytes,
@@ -281,6 +281,29 @@ struct SessionParams {
 struct IntrospectParams {
     session_id: String,
     path: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RightsParams {
+    session_id: String,
+    who: access::Who,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AccessParams {
+    session_id: String,
+    change: access::Change,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewedAccess {
+    #[serde(flatten)]
+    what: AccessParams,
+    sql: String,
+    state: String,
 }
 
 #[derive(Deserialize)]
@@ -802,6 +825,10 @@ impl Server {
             "indexes" => rpc::params(params).and_then(|p| self.indexes(p)),
             "migrations" => rpc::params(params).and_then(|p| self.migrations(p)),
             "activity" => rpc::params(params).and_then(|p| self.activity(p)),
+            "accounts" => rpc::params(params).and_then(|p| self.accounts(p)),
+            "rights" => rpc::params(params).and_then(|p| self.rights(p)),
+            "reviewAccess" => rpc::params(params).and_then(|p| self.review_access(p)),
+            "changeAccess" => rpc::params(params).and_then(|p| self.change_access(p)),
             "reviewEnd" => rpc::params(params).and_then(|p| self.review_end(p)),
             "end" => rpc::params(params).and_then(|p| self.end(p)),
             "fixIndex" => rpc::params(params).and_then(|p| self.fix_index(p)),
@@ -1328,6 +1355,57 @@ impl Server {
             Ok(json!(histories))
         }
         .boxed())
+    }
+
+    fn accounts(&self, params: SessionParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let (open, _) = self.admitting(&params.session_id)?;
+        Ok(async move { Ok(json!(open.session.accounts().await?)) }.boxed())
+    }
+
+    fn rights(&self, params: RightsParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let (open, _) = self.admitting(&params.session_id)?;
+        Ok(async move { Ok(json!(open.session.rights(&params.who).await?)) }.boxed())
+    }
+
+    fn review_access(&self, params: AccessParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let (session, able) = self.governing(&params.session_id)?;
+        Ok(async move {
+            let review = access::review(&*session, able, &params.change).await?;
+            Ok(json!(review))
+        }
+        .boxed())
+    }
+
+    fn change_access(&self, params: ReviewedAccess) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let (session, able) = self.governing(&params.what.session_id)?;
+        Ok(async move {
+            let ReviewedAccess { what, sql, state } = &params;
+            access::run(&*session, able, &what.change, sql, state).await?;
+            Ok(Value::Null)
+        }
+        .boxed())
+    }
+
+    fn admitting(&self, session: &str) -> Result<(OpenSession, &'static access::Access), RpcError> {
+        let open = self.session(session)?;
+        match &open.product.capabilities.access {
+            Some(able) => Ok((open, able)),
+            None => {
+                let name = open.product.name;
+                Err(Error::Unsupported(format!("Rowdeo cannot do this on {name}.")).into())
+            }
+        }
+    }
+
+    fn governing(
+        &self,
+        session: &str,
+    ) -> Result<(Arc<dyn Session>, &'static access::Access), RpcError> {
+        let (open, able) = self.admitting(session)?;
+        if !open.writable {
+            return Err(Error::Unsupported("This connection is read-only.".into()).into());
+        }
+        Ok((open.session, able))
     }
 
     /// What the whole server does now. Nothing of it is kept here.
@@ -2882,6 +2960,7 @@ mod tests {
                         indexes: false,
                         migrations: false,
                         activity: false,
+                        access: None,
                         structure: false,
                         editor: None,
                         diagram: None,

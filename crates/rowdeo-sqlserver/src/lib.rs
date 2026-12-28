@@ -1,5 +1,6 @@
 //! SQL Server driver.
 
+mod access;
 mod action;
 mod activity;
 mod client;
@@ -25,8 +26,12 @@ use rowdeo_core::{
     ALL_ROWS, Action, Address, Applied, Capabilities, Cell, Change, Changes, ConnectConfig,
     Container, Design, Dialect, Driver, Editing, Error, Execution, Exploration, ExploreQuery,
     Filters, Kind, Node, NodeKind, Place, Planned, Product, Relation, Replacement, Result, Routine,
-    Routines, Search, Session, Syntax, TableQuery, Target, Work, activity::End, async_trait,
-    diagram::Overview, import::hexadecimal,
+    Routines, Search, Session, Syntax, TableQuery, Target, Work,
+    access::{Account, Accounts, Change as AccessChange, Rights, Who},
+    activity::End,
+    async_trait,
+    diagram::Overview,
+    import::hexadecimal,
 };
 use tokio::{
     sync::{Mutex, MutexGuard},
@@ -78,6 +83,7 @@ const PRODUCTS: &[Product] = &[Product {
         indexes: true,
         migrations: true,
         activity: true,
+        access: Some(access::ACCESS),
         structure: true,
         editor: design::EDITOR,
         diagram: Some(Container::Schema),
@@ -343,6 +349,28 @@ impl Session for SqlServerSession {
         introspect::relations(&mut *self.browse().await?, path).await
     }
 
+    async fn accounts(&self) -> Result<Accounts> {
+        access::accounts(&mut *self.browse().await?).await
+    }
+    async fn rights(&self, who: &Who) -> Result<Rights> {
+        access::rights(&mut *self.browse().await?, who).await
+    }
+    async fn plan_access(
+        &self,
+        change: &AccessChange,
+        _account: Option<&Account>,
+    ) -> Result<Planned> {
+        let encrypted = self.connector.config.tls == rowdeo_core::Tls::Verify;
+        access::plan(change, &self.location[0], encrypted)
+    }
+    async fn change_access(&self, change: &AccessChange, _account: Option<&Account>) -> Result<()> {
+        // Only a cursor is held to reading, and this is none.
+        if self.connector.config.read_only {
+            return Err(Error::Unsupported("this connection is read-only".into()));
+        }
+        let mut client = self.connector.connect(Some(&self.location[0])).await?;
+        access::run(&mut client, change).await
+    }
     async fn activity(&self) -> Result<rowdeo_core::activity::Activity> {
         activity::read(&mut *self.browse().await?).await
     }

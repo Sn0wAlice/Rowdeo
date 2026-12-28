@@ -299,6 +299,10 @@ impl Connector {
         }
     }
 
+    pub fn is_encrypted(&self) -> bool {
+        self.tls.is_some()
+    }
+
     /// The accounts are usually in `admin`, and sometimes in the database that they can read.
     async fn log_in(&self, client: &mut Client, server: &Server) -> Result<()> {
         let own = &*self.database;

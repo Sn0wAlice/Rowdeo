@@ -1473,6 +1473,22 @@ async fn shows_and_ends_what_runs(server: Server) {
     rowdeo_testkit::run(&mut execution, &drop).await.unwrap();
 }
 
+async fn makes_and_drops_accounts(server: Server) {
+    // The usual one may not give the rights that it has.
+    let mut config = server.config(false);
+    config.user = "root".into();
+    rowdeo_testkit::check_access(rowdeo_testkit::Door {
+        driver: &MysqlDriver,
+        product: server.product,
+        config,
+        place: Some("%"),
+        select: "SELECT id FROM demo.contract",
+        table: &["demo", "contract"],
+        role: None,
+    })
+    .await;
+}
+
 async fn reads_the_migrations(server: Server) {
     let (session, reader) = (server.connect(false).await, server.connect(true).await);
     rowdeo_testkit::check_migrations(
@@ -1724,6 +1740,7 @@ server! { mysql, 55500, heavy: any(),
     a_plan_says_how_a_table_is_read()
     reads_the_migrations()
     shows_and_ends_what_runs()
+    makes_and_drops_accounts()
     checks_the_indexes()
     compares_two_databases()
     values_are_never_part_of_the_sql()
@@ -1768,6 +1785,7 @@ server! { mariadb, 55501, heavy: any(),
     a_plan_says_how_a_table_is_read()
     reads_the_migrations()
     shows_and_ends_what_runs()
+    makes_and_drops_accounts()
     checks_the_indexes()
     compares_two_databases()
     values_are_never_part_of_the_sql()

@@ -28,6 +28,7 @@
 - **The key of a [client certificate](MongoDB#accounts) stays where you put it.** Rowdeo keeps the path of the file and does not protect it: give the key a passphrase.
 - **Encryption set to None hides nothing** from whoever is on the network.
 - **The [activity of a server](Activity) shows the statements of other people.** They may hold personal data. Rowdeo writes them nowhere and stops reading when the tab is hidden, but whoever sees your screen sees them.
+- **The password of an account you make or change is never shown or kept.** Where the server would write it in its logs, Rowdeo sends [a hash instead](Users-and-Roles#passwords).
 - **The history may hold a secret or personal data.** It keeps the text of your queries, not encrypted, but not the values of parameters. Rowdeo leaves out the statements that look like they hold a password or a key, but [misses some](History-and-Library#what-is-not-written). The gear of the **History** view turns it off, and the button next to it clears it.
 - **[Comparing](Compare-Tables#limits) or [joining](Join-or-Stack#limits) big tables writes temporary files.** They hold rows of the sources, in a folder that only your account can read. They are not encrypted, and go away with the page or the result. If Rowdeo is killed, the next comparison or join removes them.
 

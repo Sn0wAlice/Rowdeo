@@ -87,7 +87,7 @@ const SOURCE: &str = "SELECT 'From ' || coalesce(r.sender_host, 'another server'
         CASE WHEN r.pid IS NULL THEN 'It receives nothing now.' END
     FROM (SELECT) one LEFT JOIN pg_catalog.pg_stat_wal_receiver r ON true";
 
-async fn rows(client: &Client, sql: &str) -> Result<Vec<Vec<Cell>>> {
+pub async fn rows(client: &Client, sql: &str) -> Result<Vec<Vec<Cell>>> {
     let rows = client.query(sql, &[]).await.map_err(error)?;
     let cells = rows.iter().map(|row| (0..row.len()).map(|at| row.get(at)));
     Ok(cells.map(Iterator::collect).collect())
