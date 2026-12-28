@@ -7,9 +7,14 @@ import type { ButtonName } from "./buttons.ts";
 export interface Product {
   id: string;
   name: string;
-  /** `tlsPort` is null when the server cannot do TLS. `user`: a user name is always needed. */
+  /**
+   * `tlsPort` is null when the server cannot do TLS. `user`: a user name is always needed.
+   * `account`: of a service that the driver finds alone, with a token.
+   */
   address:
-    { type: "server"; port: number; tlsPort: number | null; user: boolean } | { type: "file" };
+    | { type: "server"; port: number; tlsPort: number | null; user: boolean }
+    | { type: "file" }
+    | { type: "account" };
   /** Otherwise nothing can keep the connection from writing. */
   readOnly: boolean;
   hint: string | null;
@@ -78,6 +83,7 @@ export interface Connection {
   driver: string;
   /** Path of the database when it is a file. Then the host and user are empty and the port is 0. */
   file?: string;
+  /** Empty for an account too. Its id is then the user, if the token is not enough. */
   host: string;
   port: number;
   user: string;

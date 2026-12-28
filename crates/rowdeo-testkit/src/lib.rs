@@ -134,7 +134,7 @@ pub async fn check(sample: Sample<'_>) {
     let names: Vec<_> = columns.iter().map(|column| &*column.name).collect();
     assert_eq!(names, ["id", "name"]);
     assert!(columns.iter().all(|column| !column.type_name.is_empty()));
-    assert_eq!(rows, contract());
+    assert_eq!(rows, answers(session.as_ref()).await);
 
     // How it runs that query, for the databases that Rowdeo knows how to ask.
     let can = product.capabilities;
@@ -182,6 +182,21 @@ fn contract() -> Vec<Vec<Cell>> {
     CONTRACT.into_iter().map(row).collect()
 }
 
+/// The same rows from a query of the user. A server may round the largest integer on the way, only if
+/// the grid says so: D1 does. The table tab never may.
+async fn answers(session: &dyn Session) -> Vec<Vec<Cell>> {
+    let large = CONTRACT[2].0;
+    let mut execution = session.open().await.unwrap();
+    let (_, rows) = run(&mut execution, &format!("SELECT {large}"))
+        .await
+        .unwrap();
+    let given = rows[0][0].clone().unwrap();
+    assert!(given == large || given.starts_with('≈'), "{given}");
+    let mut rows = contract();
+    rows[2][0] = Some(given);
+    rows
+}
+
 /// Values given apart from the SQL: they find what the grid shows, and never mean anything else.
 async fn parameters(session: &dyn Session, select: &str) {
     // ClickHouse has marks of its own.
@@ -200,7 +215,7 @@ async fn parameters(session: &dyn Session, select: &str) {
     );
     assert_eq!(session.parameters(&sql), ["name", "id"]);
     let mut execution = session.open().await.unwrap();
-    let all = contract();
+    let all = answers(session).await;
     let [ada, _, odd] = CONTRACT;
     for (name, id, expected) in [
         (ada.1, None, vec![0]),
@@ -236,7 +251,7 @@ async fn list_of_ids(driver: &dyn Driver, session: &dyn Session, select: &str) {
     let (sql, values) = list::spread(session, driver.dialect(), &sql, &[ids]).unwrap();
     let mut execution = session.open().await.unwrap();
     execution.start_with(&sql, &values).await.unwrap();
-    let all = contract();
+    let all = answers(session).await;
     let expected = [all[0].clone(), all[2].clone()];
     assert_eq!(rest(&mut execution).await.unwrap(), expected);
 }
@@ -457,7 +472,9 @@ async fn composes(driver: &dyn Driver, session: &dyn Session, path: &[String]) {
     };
     let (_, names, rows) = composed(driver, session, &draft).await;
     assert_eq!(names, ["id", "name"]);
-    assert_eq!(rows, contract()[2..]);
+    let answers = answers(session).await;
+    assert_eq!(rows, answers[2..]);
+    let large = answers[2][0].as_deref();
 
     let all = [
         (Summary::Count, "2"),
@@ -479,13 +496,7 @@ async fn composes(driver: &dyn Driver, session: &dyn Session, path: &[String]) {
     // Where `<` comes before letters, as nearly everywhere.
     let smallest = rows[0][2].clone();
     assert!(smallest.as_deref() == Some("Ada") || smallest.as_deref() == Some(odd));
-    let expected = [
-        Some("2"),
-        Some("2"),
-        smallest.as_deref(),
-        Some("3"),
-        Some(CONTRACT[2].0),
-    ];
+    let expected = [Some("2"), Some("2"), smallest.as_deref(), Some("3"), large];
     assert_eq!(rows, [cells(&expected)]);
 
     // Each row with itself, and the text that has all there is to escape in a condition.
@@ -519,7 +530,8 @@ async fn composes(driver: &dyn Driver, session: &dyn Session, path: &[String]) {
     assert!(names[2].ends_with("name"), "{names:?}");
     assert_eq!(names[3..], ["rows", "sum_id", "avg_id"]);
     let start: Vec<_> = rows.iter().map(|row| row[..4].to_vec()).collect();
-    let expected = CONTRACT.map(|(id, name)| cells(&[Some(id), Some(id), name, Some("1")]));
+    let ids = [Some(CONTRACT[0].0), Some(CONTRACT[1].0), large];
+    let expected = [0, 1, 2].map(|at| cells(&[ids[at], ids[at], CONTRACT[at].1, Some("1")]));
     assert_eq!(start, expected.into_iter().rev().collect::<Vec<_>>());
     let tests = [
         (Test::Equal { value: odd.into() }, 1),
@@ -915,7 +927,8 @@ async fn copy(driver: &dyn Driver, session: &dyn Session, path: &[String], colum
             target.name
         );
         let found = run(&mut execution, &sql).await.unwrap().1;
-        let expected = rows.into_iter().filter(|row| row[index].is_some());
+        let expected = answers(session).await;
+        let expected = expected.into_iter().filter(|row| row[index].is_some());
         assert_eq!(found, expected.collect::<Vec<_>>(), "{sql}");
     }
 

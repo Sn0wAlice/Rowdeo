@@ -179,7 +179,7 @@ impl Execution for FileConnection {
     }
 
     async fn start_with(&mut self, statement: &str, values: &Values) -> Result<Vec<Column>> {
-        let (sql, values) = value::bound(statement, values)?;
+        let (sql, values) = value::bound(statement, values, value::numbered)?;
         self.ask(|reply| Request::Start(sql, values, reply)).await
     }
 

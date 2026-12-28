@@ -1,0 +1,18 @@
+// The emulator of Cloudflare, for the tests of D1. It has no accounts, tokens or quotas.
+{
+  "name": "rowdeo-test",
+  "main": "worker.js",
+  "compatibility_date": "2026-01-01",
+  "d1_databases": [
+    {
+      "binding": "main",
+      "database_name": "main",
+      "database_id": "00000000-0000-0000-0000-000000000001"
+    },
+    {
+      "binding": "other",
+      "database_name": "other",
+      "database_id": "00000000-0000-0000-0000-000000000002"
+    }
+  ]
+}

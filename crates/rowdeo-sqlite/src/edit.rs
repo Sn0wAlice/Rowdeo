@@ -6,15 +6,15 @@ use rusqlite::types::Value;
 use crate::{
     Connection,
     introspect::Table,
-    value::{candidates, check_stored, literal, text, typed},
+    value::{candidates, check_stored, literal, numbered, text, typed},
 };
 
 /// The row a change is about, with the type of each value.
-type Found = Vec<(String, Value)>;
+pub type Found = Vec<(String, Value)>;
 
 /// The statement of a change. `value` writes a value, as a literal or as a parameter: what the
 /// user reviews and what runs come from the same code.
-fn statement(
+pub fn statement(
     table: &Table,
     change: &Change,
     found: &Found,
@@ -52,7 +52,7 @@ fn statement(
     })
 }
 
-fn this_row(
+pub fn this_row(
     table: &Table,
     found: &Found,
     mut value: impl FnMut(Value) -> String,
@@ -85,6 +85,16 @@ async fn find(
     table: &Table,
     row: &Values,
 ) -> Result<Option<Found>> {
+    let (sql, params) = finding(table, row, numbered)?;
+    Ok(the_same(connection.query(&sql, params).await?, row))
+}
+
+/// The statement that reads what may be this row, column by column.
+pub fn finding(
+    table: &Table,
+    row: &Values,
+    place: fn(usize, &Value) -> String,
+) -> Result<(String, Vec<Value>)> {
     if table.key.is_empty() {
         return Err(no_key());
     }
@@ -96,7 +106,9 @@ async fn find(
             None => format!("{column} IS NULL"),
             Some(shown) => {
                 let candidates = candidates(shown).into_iter();
-                let places: Vec<_> = candidates.map(|v| parameter(&mut params, v)).collect();
+                let places: Vec<_> = candidates
+                    .map(|v| parameter(&mut params, v, place))
+                    .collect();
                 format!("{column} IN ({})", places.join(", "))
             }
         });
@@ -108,22 +120,30 @@ async fn find(
         table.name,
         conditions.join(" AND ")
     );
+    Ok((sql, params))
+}
+
+pub fn the_same(mut rows: Vec<Vec<Value>>, row: &Values) -> Option<Found> {
     let same = |values: &Vec<Value>| {
         values
             .iter()
             .map(text)
             .eq(row.iter().map(|(_, v)| v.clone()))
     };
-    let mut rows = connection.query(&sql, params).await?;
     rows.retain(same);
     let values = if rows.len() == 1 { rows.pop() } else { None };
     let names = row.iter().map(|(name, _)| name.clone());
-    Ok(values.map(|values| names.zip(values).collect()))
+    values.map(|values| names.zip(values).collect())
 }
 
-fn parameter(params: &mut Vec<Value>, value: Value) -> String {
+pub fn parameter(
+    params: &mut Vec<Value>,
+    value: Value,
+    place: fn(usize, &Value) -> String,
+) -> String {
+    let text = place(params.len() + 1, &value);
     params.push(value);
-    format!("?{}", params.len())
+    text
 }
 
 pub async fn preview(
@@ -139,15 +159,7 @@ pub async fn preview(
                 match find(connection, table, row).await? {
                     Some(found) => found,
                     // Changed meanwhile: `apply` will say so.
-                    None => row
-                        .iter()
-                        .map(|(name, cell)| {
-                            // For the review, a text the grid cannot write is shown as it is.
-                            let shown = cell.clone().map_or(Value::Null, Value::Text);
-                            let value = typed(cell, table.affinity(name), None);
-                            (name.clone(), value.unwrap_or(shown))
-                        })
-                        .collect(),
+                    None => as_shown(table, row),
                 }
             }
         };
@@ -156,6 +168,17 @@ pub async fn preview(
         script.push_str(";\n");
     }
     Ok(script + "COMMIT;\n")
+}
+
+/// For the review of a row that is not there any more.
+pub fn as_shown(table: &Table, row: &Values) -> Found {
+    let typed = |(name, cell): &(String, Cell)| {
+        // A text the grid cannot write is shown as it is.
+        let shown = cell.clone().map_or(Value::Null, Value::Text);
+        let value = typed(cell, table.affinity(name), None);
+        (name.clone(), value.unwrap_or(shown))
+    };
+    row.iter().map(typed).collect()
 }
 
 /// All the changes, or none.
@@ -204,7 +227,9 @@ async fn apply_one(connection: &mut dyn Connection, table: &Table, change: &Chan
             .ok_or_else(row_changed)?,
     };
     let mut params = vec![];
-    let mut sql = statement(table, change, &found, |v| parameter(&mut params, v))?;
+    let mut sql = statement(table, change, &found, |v| {
+        parameter(&mut params, v, numbered)
+    })?;
     let values: &[_] = match change {
         Change::Insert { values } | Change::Update { values, .. } => values,
         Change::Delete { .. } => &[],
@@ -228,7 +253,7 @@ async fn apply_one(connection: &mut dyn Connection, table: &Table, change: &Chan
     Ok(())
 }
 
-fn row_changed() -> Error {
+pub fn row_changed() -> Error {
     Error::Unsupported(
         "This row was changed or deleted since it was loaded. Nothing was written: refresh to see it as it is now.".into(),
     )

@@ -25,6 +25,8 @@ The other databases start one at a time, by their name in the `compose.yml` of `
 
 The backups of PostgreSQL need no tool on your computer: set `rowdeo.postgres.toolsFolder` to the full path of `testdata/postgres/tools`, whose scripts run those of the test image. `testdata/postgres/linux.sh 16 17 18` tests them on Linux with these versions, with TLS and settings that must be ignored. For MySQL and MariaDB, use `testdata/mysql/tools` the same way, and `testdata/mysql/linux.sh mysql:8.4.13 mariadb:11.4`.
 
+The tests of Cloudflare D1 need `wrangler`, the tool of Cloudflare, and no account: run `wrangler dev --ip 127.0.0.1 --port 55609` in `testdata/sqlite/d1`, then `cargo test -p rowdeo-sqlite --test d1 -- --include-ignored`. The real service keeps a table `_cf_KV` in each database, and refuses to describe it: to have it too, create it with `sqlite3` in the files of `.wrangler/state/v3/d1` while `wrangler` is stopped. It has no tokens and no quotas, so what depends on them must be tried on the real service.
+
 `testdata/mongodb/linux.sh` tests MongoDB on Linux with a replica set of three members, TLS, client certificates and elections. It takes 2.5 GB of memory, and removes everything at the end.
 
 ## Check

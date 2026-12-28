@@ -1,6 +1,7 @@
 // Suggestions of the editor: feeds `complete.ts` and `completeMongodb.ts` with what the servers say.
 
 import * as vscode from "vscode";
+import { isAccount } from "./account.ts";
 import { complete, type Catalog, type Suggestion } from "./complete.ts";
 import { completeMongodb } from "./completeMongodb.ts";
 import type { Connections } from "./connections.ts";
@@ -102,7 +103,12 @@ export class Completion implements vscode.CompletionItemProvider {
       const { sessionId, location } = await this.#connections.open(connection.id);
       const products = await this.#sidecar.products();
       const syntax = products.find(({ id }) => id === connection.driver)?.syntax ?? STANDARD;
-      return { syntax, location, children: (path) => this.#children(sessionId, path) };
+      // A query cannot name the databases of an account.
+      const children = (path: string[]): Promise<Node[]> =>
+        isAccount(connection) && path.length === 0
+          ? Promise.resolve([])
+          : this.#children(sessionId, path);
+      return { syntax, location, children };
     } catch {
       // Running the file says why it cannot connect.
       return nothing;

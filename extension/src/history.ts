@@ -2,6 +2,7 @@
 // (`keep.rs`). Nothing here needs an editor.
 
 import { randomUUID } from "node:crypto";
+import { isPartOf } from "./account.ts";
 import { Shelf, type Kept } from "./shelf.ts";
 
 /** What the sidecar lets the history keep of a script. */
@@ -76,7 +77,7 @@ export class History {
    */
   async forget(connection: string): Promise<void> {
     for (const run of await this.#shelf.list()) {
-      if (run.connection === connection) {
+      if (isPartOf(run.connection, connection)) {
         await this.#shelf.remove(run.id);
       }
     }

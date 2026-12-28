@@ -33,6 +33,7 @@
   <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/MySQL"><img src="extension/media/drivers/starrocks.svg" height="28" alt="StarRocks" title="StarRocks"></a>&nbsp;
   <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/SQLite"><img src="extension/media/drivers/pocketbase.svg" height="28" alt="PocketBase" title="PocketBase"></a>&nbsp;
   <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/SQLite"><img src="extension/media/drivers/libsql.svg" height="28" alt="libSQL" title="libSQL"></a>&nbsp;
+  <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/Cloudflare-D1"><img src="extension/media/drivers/d1.svg" height="28" alt="Cloudflare D1" title="Cloudflare D1"></a>&nbsp;
   <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/DuckDB"><img src="extension/media/drivers/duckdb.svg" height="28" alt="DuckDB" title="DuckDB"></a>&nbsp;
   <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/DuckDB"><img src="extension/media/drivers/csv.svg" height="28" alt="CSV" title="CSV"></a>&nbsp;
   <a href="https://github.com/Sn0wAlice/Rowdeo/wiki/DuckDB"><img src="extension/media/drivers/parquet.svg" height="28" alt="Parquet" title="Parquet"></a>&nbsp;

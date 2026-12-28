@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
+import { byId, byName, isAccount, isPartOf, savedPart } from "./account.ts";
 import { keysOf } from "./byTable.ts";
 import { lookUp } from "./lookup.ts";
 import type { Cluster, Connection, Pasted, Product } from "./messages.ts";
@@ -57,7 +58,12 @@ export class Connections {
   }
 
   get(id: string): Connection | undefined {
-    return this.list().find((connection) => connection.id === id);
+    return byId(this.list(), id);
+  }
+
+  /** Several may have the same name. */
+  named(name: string): Connection[] {
+    return byName(this.list(), name);
   }
 
   /** An empty password keeps the saved one. */
@@ -90,8 +96,9 @@ export class Connections {
     await this.#close(id);
   }
 
+  /** Or to one of its databases, for an account. */
   isConnected(id: string): boolean {
-    return this.#sessions.has(id);
+    return [...this.#sessions.keys()].some((open) => isPartOf(open, id));
   }
 
   /** How many times it was disconnected. */
@@ -175,15 +182,21 @@ export class Connections {
   }
 
   async #close(id: string): Promise<void> {
-    const session = this.#sessions.get(id);
     this.#gaps.delete(id);
-    if (this.#sessions.delete(id)) {
+    const open = [...this.#sessions].filter(([other]) => isPartOf(other, id));
+    if (open.length > 0) {
       this.#closed.set(id, this.timesClosed(id) + 1);
     }
+    for (const [other] of open) {
+      this.#sessions.delete(other);
+      this.#gaps.delete(other);
+    }
     this.#changed.fire();
-    const connected = await session?.catch(() => undefined);
-    if (connected) {
-      await this.#sidecar.request("disconnect", { sessionId: connected.sessionId });
+    for (const [, session] of open) {
+      const connected = await session.catch(() => undefined);
+      if (connected) {
+        await this.#sidecar.request("disconnect", { sessionId: connected.sessionId });
+      }
     }
   }
 
@@ -247,7 +260,11 @@ export class Connections {
 }
 
 /** Where a connection goes, to show it. */
-export function addressOf({ file, user, host, port, cluster }: Connection): string {
+export function addressOf(connection: Connection): string {
+  const { file, user, host, port, cluster } = connection;
+  if (isAccount(connection)) {
+    return user === "" ? "the account of the token" : `account ${user}`;
+  }
   // Several servers have their own ports, and the DNS gives those of a name.
   const isWhole = cluster?.srv === true || host.includes(",");
   const server = isWhole ? host : `${host}:${String(port)}`;
@@ -255,5 +272,5 @@ export function addressOf({ file, user, host, port, cluster }: Connection): stri
 }
 
 function secretKey(id: string): string {
-  return `password:${id}`;
+  return `password:${savedPart(id)}`;
 }

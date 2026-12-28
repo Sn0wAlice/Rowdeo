@@ -115,7 +115,7 @@ It asks again as soon as one of these queries, the link or one of the connection
 
 ### Which databases
 
-PostgreSQL, MySQL, MariaDB, ClickHouse, SQLite, PocketBase, libSQL, DuckDB and the data files can take values. Any database can give them. The others, such as MongoDB, SQL Server or TiDB, cannot take any yet: their block says so.
+PostgreSQL, MySQL, MariaDB, ClickHouse, SQLite, PocketBase, libSQL, DuckDB and the data files can take values. Any database can give them. The others, such as MongoDB, SQL Server, TiDB or Cloudflare D1, cannot take any yet: their block says so.
 
 - On ClickHouse, write the type of one value, as for its other parameters: `IN ({ids:UInt64})`.
 - MySQL and MariaDB read any text as a number when they compare it with one: `abc` finds the rows with 0. Take a column of the same type.
@@ -137,7 +137,7 @@ A document that you rename or move starts without results. One that was never sa
 
 ## Read-only
 
-A document reads, whatever its connection allows. On a connection marked read-write, Rowdeo opens a separate read-only session, and the server refuses to change anything.
+A document reads, whatever its connection allows. On a connection marked read-write, Rowdeo opens a separate read-only session, and the server refuses to change anything. On [Cloudflare D1](Cloudflare-D1#read-only), only the token decides: the blocks need a connection with a **D1 Read** token, and fail on a read-write one.
 
 Some databases [cannot enforce read-only](Security#what-rowdeo-guarantees). Their blocks say **Read-write**, and Rowdeo shows you the connection and asks before it runs them. It also asks on ClickHouse when the user has rights that [read-only does not stop](ClickHouse#what-read-only-lets-through).
 

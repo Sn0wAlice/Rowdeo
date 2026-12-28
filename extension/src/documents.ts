@@ -216,7 +216,7 @@ class Page {
   /** Where a block runs. The name must leave no doubt. */
   #target(block: Block): Target {
     const { connection: name } = block;
-    const found = this.#services.connections.list().filter((one) => one.name === name);
+    const found = this.#services.connections.named(name);
     const [connection] = found;
     if (!connection) {
       return {

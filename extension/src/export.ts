@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import * as vscode from "vscode";
+import { agreeToRead } from "./billed.ts";
 import type { Connections } from "./connections.ts";
 import { showError } from "./form.ts";
 import { prepare, type Source } from "./launch.ts";
@@ -221,6 +222,9 @@ export async function exportTable(
   view: Pick<TableRequest, "filter" | "sort"> = { filter: "", sort: null },
 ): Promise<void> {
   const name = path.at(-1) ?? "";
+  if (!(await agreeToRead(connection, `all of ${name}`))) {
+    return;
+  }
   await exportRows(sidecar, {
     product: connection.driver,
     what: `${view.filter.trim() === "" ? "" : "the filtered rows of "}${name}`,

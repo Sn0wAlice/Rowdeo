@@ -45,7 +45,7 @@ Some columns are never read, and the line says how many:
 
 A few values can hide from a search:
 
-- In SQLite, PocketBase and libSQL, only the letters `A` to `Z` are the same in both cases: `é` does not find `É`.
+- In SQLite, PocketBase, libSQL and D1, only the letters `A` to `Z` are the same in both cases: `é` does not find `É`.
 - MariaDB writes very small numbers without an exponent, and TiDB all of them: `1.5e-10` is found as `0.00000000015`.
 
 ## What each database allows

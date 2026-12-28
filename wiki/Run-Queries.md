@@ -46,7 +46,7 @@ Tables need the connection of the file to be open. As for suggestions, this neve
 | Database | Where the definition of a table comes from |
 |---|---|
 | MySQL, MariaDB, TiDB, ClickHouse, DuckDB | The server writes it |
-| SQLite, libSQL, PocketBase | The text that made it, with its indexes and triggers |
+| SQLite, libSQL, PocketBase, D1 | The text that made it, with its indexes and triggers |
 | PostgreSQL | Rowdeo writes it from the catalog: columns, constraints, indexes, triggers. Comments, privileges, policies and other options are not in it |
 | SQL Server | Rowdeo writes it from the catalog: columns, constraints, indexes. Triggers, permissions, partitions and other options are not in it |
 | The others, data files | Not yet |
@@ -96,6 +96,7 @@ What was not committed is never saved:
 | SQLite, PocketBase | Yes. Once a transaction has written, no other program can write in the file, PocketBase included |
 | CockroachDB, YugabyteDB, Greenplum, SingleStore | Not checked yet, so not offered |
 | libSQL | No: its server forgets a transaction after a few seconds |
+| Cloudflare D1 | No: it refuses transactions |
 | ClickHouse and the others | No |
 
 A [read-only connection](Security) has nothing to commit, and keeps its protection as it is.
@@ -124,7 +125,7 @@ SELECT * FROM orders WHERE customer_id = :customer AND created_at > :since
 |---|---|
 | PostgreSQL | `:name`. The server guesses the type from its place. When it cannot, or when one name goes to columns of different types, say it: `:name::int`. |
 | MySQL, MariaDB, TiDB | `:name`. TiDB refuses one after `LIMIT`. |
-| SQLite, libSQL, PocketBase, DuckDB and data files | `:name` |
+| SQLite, libSQL, PocketBase, D1, DuckDB and data files | `:name` |
 | ClickHouse | [Its own way](ClickHouse#parameters), with a type: `{name:UInt64}` |
 | The others | Not yet: `:name` goes to the server as it is |
 

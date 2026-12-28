@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
+import { agreeToRead } from "./billed.ts";
 import type { Connections } from "./connections.ts";
 import { pickDataFile } from "./dataFile.ts";
 import { count } from "./export.ts";
@@ -114,6 +115,9 @@ export class Imports {
     const isItself = !into.create && path.join("\0") === into.path.join("\0");
     if (isItself && connection.id === into.connection.id) {
       throw new Error("Choose another table: this one would be copied into itself.");
+    }
+    if (!(await agreeToRead(connection, `all of ${path.at(-1) ?? ""}`))) {
+      return undefined;
     }
     return {
       name: path.at(-1) ?? "",
@@ -379,7 +383,7 @@ function outcome({ rows, error, cancelled, undone, exact }: Written, name: strin
   } else if (!undone) {
     kept =
       rows === 0
-        ? "Some rows may have been written before that: look at the table."
+        ? "A new, empty table or some rows may have been left: look before you import again."
         : `The rows written before that stay in the table: ${rows.toLocaleString("en-US")} at least.`;
   }
   return `${cancelled ? "Import cancelled." : error}\n${kept}`;

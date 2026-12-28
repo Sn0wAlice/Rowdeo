@@ -56,14 +56,17 @@ pub async fn plan(
 /// Dropping a table deletes its rows first, and a foreign key can then delete or change those of
 /// another table.
 async fn keep_others(connection: &mut dyn Connection, relation: &str) -> Result<()> {
-    let sql = r#"SELECT DISTINCT s.name FROM pragma_table_list s
+    let described = connection.describes("s.name");
+    let sql = format!(
+        r#"SELECT DISTINCT s.name FROM pragma_table_list s
         JOIN pragma_foreign_key_list(s.name) f
-        WHERE s.schema = 'main' AND s.type = 'table'
+        WHERE s.schema = 'main' AND s.type = 'table' AND {described}
             AND f."table" = ?1 COLLATE NOCASE AND s.name <> ?1 COLLATE NOCASE
             AND f.on_delete IN ('CASCADE', 'SET NULL', 'SET DEFAULT')
-        ORDER BY 1"#;
+        ORDER BY 1"#
+    );
     let rows = connection
-        .query(sql, vec![Value::Text(relation.into())])
+        .query(&sql, vec![Value::Text(relation.into())])
         .await?;
     if rows.is_empty() {
         return Ok(());

@@ -27,7 +27,7 @@ A question mark means that nothing declares it. Rowdeo guessed it from the names
 | --- | --- |
 | PostgreSQL, TimescaleDB, CockroachDB, YugabyteDB, Greenplum, H2 | declared and guessed |
 | MySQL, MariaDB | declared and guessed |
-| SQLite, PocketBase, libSQL | declared and guessed |
+| SQLite, PocketBase, libSQL, Cloudflare D1 | declared and guessed |
 | SQL Server, DuckDB | declared and guessed |
 | TiDB, ClickHouse, QuestDB, RisingWave, data files | guessed only |
 | MongoDB, Percona Server for MongoDB | guessed only, [also from the type `objectId`](MongoDB#relations) |

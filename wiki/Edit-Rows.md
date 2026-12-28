@@ -35,7 +35,7 @@ If something fails where changes are not all or nothing, Rowdeo says what was wr
 | MySQL, MariaDB, TiDB, SingleStore | yes | with a primary key | nothing is written, if the table [has transactions](MySQL#editing) |
 | Apache Doris | yes | on `UNIQUE KEY` tables | rows written before the failure stay |
 | SQL Server | yes | with a primary key | nothing is written |
-| SQLite, PocketBase, libSQL | yes | yes | nothing is written |
+| SQLite, PocketBase, libSQL, Cloudflare D1 | yes | yes | nothing is written |
 | DuckDB | yes | yes | nothing is written |
 | ClickHouse | yes | no | rows written before the failure stay |
 | MongoDB, Percona Server for MongoDB | yes, except in views | [most values](MongoDB#editing), except in time series | nothing is written on a replica set. On a server alone, what was written before the failure stays |

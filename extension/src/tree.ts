@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { isAccount } from "./account.ts";
 import { addressOf, type Connections } from "./connections.ts";
 import { errorMessage } from "./form.ts";
 import { connectionUri, driverIcon } from "./icons.ts";
@@ -163,6 +164,7 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
       ...(search && (node.kind === "database" || node.kind === "schema") ? ["search"] : []),
       ...(diagram === node.kind ? ["diagram"] : []),
       ...(listen && node.kind === "database" ? ["listen"] : []),
+      ...(node.kind === "database" && isAccount(element.connection) ? ["query"] : []),
       ...(backup && !element.connection.file && node.kind === "database" ? ["backup"] : []),
       ...(canImport && writable && node.kind === "table" ? ["import"] : []),
       ...(indexes && newTable === node.kind ? ["indexes"] : []),

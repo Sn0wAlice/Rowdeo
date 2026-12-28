@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { at } from "./account.ts";
 import { errorMessage } from "./form.ts";
 import type {
   BuilderJoin,
@@ -55,11 +56,12 @@ export class Builder {
     if (!chosen) {
       return;
     }
+    const on = at(chosen.connection, chosen.path);
     const table = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Window, title: "Reading the columns…" },
-      () => this.#describe(chosen.connection, chosen.path),
+      () => this.#describe(on, chosen.path),
     );
-    this.#open(chosen.connection, table);
+    this.#open(on, table);
   }
 
   async #describe(connection: Connection, path: string[]): Promise<BuilderTable> {
