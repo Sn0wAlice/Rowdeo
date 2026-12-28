@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { keptId } from "./account.ts";
 import type { Connections } from "./connections.ts";
 import { errorMessage } from "./form.ts";
 import type { Remembered } from "./history.ts";
@@ -87,7 +88,7 @@ export class LibraryView implements vscode.TreeDataProvider<LibraryItem>, vscode
   async saveDraft(connection: Connection, sql: string, known?: Kept<Item>): Promise<void> {
     if (await this.#mayKeep(connection.driver, sql)) {
       const id = known?.type === "draft" ? known.id : undefined;
-      const draft = { type: "draft" as const, sql, connection: connection.id, at: Date.now() };
+      const draft = { type: "draft" as const, sql, connection: keptId(connection), at: Date.now() };
       await this.#library.save(draft, id);
       this.#show();
     }

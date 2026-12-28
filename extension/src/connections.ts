@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
-import { byId, byName, isAccount, isPartOf, savedPart } from "./account.ts";
+import { at, byId, byName, isAccount, isPartOf, savedPart } from "./account.ts";
 import { keysOf } from "./byTable.ts";
 import { lookUp } from "./lookup.ts";
 import type { Cluster, Connection, Pasted, Product } from "./messages.ts";
@@ -32,6 +32,8 @@ export class Connections {
   readonly #closed = new Map<string, number>();
   /** By connection, once a read-only session was opened on it. */
   readonly #gaps = new Map<string, Gap | null>();
+  /** The database where the server puts a connection that names none, once it opened. */
+  readonly #defaults = new Map<string, string | undefined>();
   readonly #changed = new vscode.EventEmitter<void>();
   readonly onDidChange = this.#changed.event;
   /** Asked before a connection closes: it may have something to lose. */
@@ -59,6 +61,21 @@ export class Connections {
 
   get(id: string): Connection | undefined {
     return byId(this.list(), id);
+  }
+
+  /** For what runs in the database where `path` leads, when there are several. */
+  async at(connection: Connection, path: readonly string[]): Promise<Connection> {
+    return (await this.databases(connection)) ? at(connection, path) : connection;
+  }
+
+  async databases({ driver }: Connection): Promise<Product["capabilities"]["databases"]> {
+    const products = await this.products();
+    return products.find(({ id }) => id === driver)?.capabilities.databases ?? null;
+  }
+
+  /** Null when queries start in none, undefined when that is not known yet. */
+  databaseOf({ id, database }: Connection): string | null | undefined {
+    return database ?? (this.#defaults.has(id) ? (this.#defaults.get(id) ?? null) : undefined);
   }
 
   /** Several may have the same name. */
@@ -96,7 +113,7 @@ export class Connections {
     await this.#close(id);
   }
 
-  /** Or to one of its databases, for an account. */
+  /** Or to one of its databases. */
   isConnected(id: string): boolean {
     return [...this.#sessions.keys()].some((open) => isPartOf(open, id));
   }
@@ -121,10 +138,14 @@ export class Connections {
       session = this.#connect(connection, "", id);
       this.#sessions.set(id, session);
       session.then(
-        ({ gap }) => {
+        async ({ gap, location }) => {
           // It may have been edited meanwhile, for another user.
           if (connection.readOnly && this.#sessions.get(id) === session) {
             this.#gaps.set(id, gap);
+          }
+          const several = await this.databases(connection).catch(() => null);
+          if (several && this.#sessions.get(id) === session) {
+            this.#defaults.set(id, location[0]);
           }
           this.#changed.fire();
         },
@@ -171,7 +192,9 @@ export class Connections {
 
   /** How to say whether a connection can write, with what is known now. */
   mode({ id, readOnly }: Connection): { label: string; reason?: string } {
-    return readOnly ? (this.#gaps.get(id) ?? { label: "read-only" }) : { label: "read-write" };
+    // A database that is not open yet is like the rest of its connection.
+    const gap = this.#gaps.has(id) ? this.#gaps.get(id) : this.#gaps.get(savedPart(id));
+    return readOnly ? (gap ?? { label: "read-only" }) : { label: "read-write" };
   }
 
   /** Running queries are cancelled. */
@@ -183,6 +206,7 @@ export class Connections {
 
   async #close(id: string): Promise<void> {
     this.#gaps.delete(id);
+    this.#defaults.delete(id);
     const open = [...this.#sessions].filter(([other]) => isPartOf(other, id));
     if (open.length > 0) {
       this.#closed.set(id, this.timesClosed(id) + 1);

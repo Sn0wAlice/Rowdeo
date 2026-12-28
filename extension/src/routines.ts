@@ -122,7 +122,7 @@ export class Routines implements vscode.TextDocumentContentProvider, vscode.Disp
       return;
     }
     const text = await this.#ask<Text>("routine", target.id);
-    const document = await this.#services.newQuery(target.connection, text.sql);
+    const document = await this.#newQuery(target, text.sql);
     this.#bases.set(document.uri.toString(), text);
     await this.#services.storage.update(keyOf(document.uri), target.id);
   }
@@ -132,8 +132,17 @@ export class Routines implements vscode.TextDocumentContentProvider, vscode.Disp
     const target = targetOf(element);
     if (target) {
       const { sql } = await this.#ask<{ sql: string }>("callRoutine", target.id);
-      await this.#services.newQuery(target.connection, sql);
+      await this.#newQuery(target, sql);
     }
+  }
+
+  /** In the database of the routine. */
+  async #newQuery(
+    { connection, id }: { connection: Connection; id: Target },
+    sql: string,
+  ): Promise<vscode.TextDocument> {
+    const { connections, newQuery } = this.#services;
+    return newQuery(await connections.at(connection, id.path), sql);
   }
 
   async review(document: vscode.TextDocument): Promise<void> {

@@ -202,7 +202,7 @@ export async function openStructure(
       const found = tables[table];
       return found ? [{ ...found, refers: found.gap?.refers ?? [], chosen }] : [];
     });
-    const { connection } = target;
+    const { connection, path } = target;
     const names = [source, target].map((side) => wordsOf(side).join(" › "));
     const [model = "", changed = ""] = names;
     let left = absent();
@@ -222,7 +222,7 @@ export async function openStructure(
       }
     }
     const intro = `Brings ${changed} to the structure of ${model}.\nWritten by Rowdeo. Nothing ran: read it first.`;
-    await openSql(connection, scriptOf(intro, pieces, language));
+    await openSql(await connections.at(connection, path), scriptOf(intro, pieces, language));
     const failed = pieces.filter(({ made }) => typeof made === "string").length;
     const message =
       failed === 0

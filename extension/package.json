@@ -136,7 +136,7 @@
       },
       {
         "command": "rowdeo.selectConnection",
-        "title": "Select Connection for This File",
+        "title": "Select Connection and Database for This File",
         "category": "Rowdeo"
       },
       {
@@ -612,7 +612,7 @@
         },
         {
           "command": "rowdeo.newQuery",
-          "when": "view == rowdeo.connections && viewItem =~ /^connection:|:query\\b/",
+          "when": "view == rowdeo.connections && viewItem =~ /^connection:|^(database|schema)\\b.*:query\\b/",
           "group": "inline@1"
         },
         {

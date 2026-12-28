@@ -9,7 +9,7 @@
 | File | For databases that are a file, such as [SQLite](SQLite#opening-a-file) or [DuckDB](DuckDB#opening-a-database), and for data files. It replaces the fields of a server. |
 | Host, Port | Where the server is. The port follows the database type and the encryption until you type your own. |
 | User, Password | The password goes to your system's secret storage. When you edit a connection, leave it empty to keep the saved one. |
-| Database | Where queries run. Left empty, the server decides. |
+| Database | Where queries run, unless [a file chooses another one](Run-Queries#which-connection-and-database). Left empty, the server decides, and Rowdeo asks when it has none. |
 | Servers from the DNS, replica set, database of the account, client certificate | Only for [MongoDB](MongoDB#connecting), where you can also paste a whole address as the host. |
 | Encryption | TLS with a verified certificate, or none. |
 | Read-only | On by default, where the database can enforce it. |

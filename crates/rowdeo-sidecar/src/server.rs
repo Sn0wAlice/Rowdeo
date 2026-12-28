@@ -2862,6 +2862,7 @@ mod tests {
                     hint: None,
                     capabilities: Capabilities {
                         foreign_keys: false,
+                        databases: None,
                         explain: true,
                         measure: true,
                         planning_runs: false,

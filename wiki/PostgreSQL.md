@@ -24,7 +24,7 @@ A statement cannot leave that transaction either: the server refuses several sta
 - Partitions are not listed: their parent table shows their rows. It shows no size, which would not count them.
 - The number of rows is the estimate of the server, and is missing until its first `ANALYZE`.
 
-Queries run on the database of the connection. For another database, make another connection.
+Queries run in the database of the connection, or in [the one that the file chooses](Run-Queries#which-connection-and-database). One query cannot read two databases: [join them](Join-or-Stack) instead.
 
 ## Exploring
 

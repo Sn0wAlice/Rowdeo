@@ -1,5 +1,4 @@
 import * as vscode from "vscode";
-import { isAccount } from "./account.ts";
 import { addressOf, type Connections } from "./connections.ts";
 import { errorMessage } from "./form.ts";
 import { connectionUri, driverIcon } from "./icons.ts";
@@ -9,6 +8,7 @@ import type { Sidecar } from "./sidecar.ts";
 type NodeKind = Node["kind"];
 type Can = Product["capabilities"];
 const NOTHING: Can = {
+  databases: null,
   explain: false,
   measure: false,
   planningRuns: false,
@@ -172,6 +172,7 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
       node.kind === "column" || node.kind in ROUTINES ? None : Collapsed,
     );
     const {
+      databases,
       explore,
       search,
       builder,
@@ -196,7 +197,9 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
       ...(search && (node.kind === "database" || node.kind === "schema") ? ["search"] : []),
       ...(diagram === node.kind ? ["diagram"] : []),
       ...(listen && node.kind === "database" ? ["listen"] : []),
-      ...(node.kind === "database" && isAccount(element.connection) ? ["query"] : []),
+      ...(databases && (node.kind === "database" || node.kind === "schema" || node.kind in GROUPS)
+        ? ["query"]
+        : []),
       ...(backup && !element.connection.file && node.kind === "database" ? ["backup"] : []),
       ...(canImport && writable && node.kind === "table" ? ["import"] : []),
       ...(indexes && newTable === node.kind ? ["indexes"] : []),

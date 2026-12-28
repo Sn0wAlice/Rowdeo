@@ -1,7 +1,9 @@
 //! The databases that speak the PostgreSQL protocol, and all that sets them apart. The rest of the
 //! driver never asks which one it talks to.
 
-use rowdeo_core::{Actions, Address, Capabilities, Container, Product, Routines, filter::shifted};
+use rowdeo_core::{
+    Actions, Address, Capabilities, Container, Databases, Product, Routines, filter::shifted,
+};
 
 use crate::{
     action::ACTIONS,
@@ -29,6 +31,7 @@ pub const PRODUCTS: &[Product] = &[
         hint: None,
         capabilities: Capabilities {
             foreign_keys: true,
+            databases: Some(Databases::Apart),
             explain: true,
             measure: true,
             planning_runs: false,
@@ -64,6 +67,7 @@ pub const PRODUCTS: &[Product] = &[
         hint: None,
         capabilities: Capabilities {
             foreign_keys: true,
+            databases: None,
             explain: false,
             measure: false,
             planning_runs: false,
@@ -95,6 +99,7 @@ pub const PRODUCTS: &[Product] = &[
         hint: None,
         capabilities: Capabilities {
             foreign_keys: true,
+            databases: None,
             explain: false,
             measure: false,
             planning_runs: false,
@@ -128,6 +133,7 @@ pub const PRODUCTS: &[Product] = &[
         hint: None,
         capabilities: Capabilities {
             foreign_keys: true,
+            databases: None,
             explain: false,
             measure: false,
             planning_runs: false,
@@ -161,6 +167,7 @@ pub const PRODUCTS: &[Product] = &[
         capabilities: Capabilities {
             // Accepted, and never enforced.
             foreign_keys: false,
+            databases: None,
             explain: false,
             measure: false,
             planning_runs: false,
@@ -195,6 +202,7 @@ pub const PRODUCTS: &[Product] = &[
         hint: None,
         capabilities: Capabilities {
             foreign_keys: false,
+            databases: None,
             explain: false,
             measure: false,
             planning_runs: false,
@@ -229,6 +237,7 @@ pub const PRODUCTS: &[Product] = &[
         ),
         capabilities: Capabilities {
             foreign_keys: false,
+            databases: None,
             explain: false,
             measure: false,
             planning_runs: false,
@@ -261,6 +270,7 @@ pub const PRODUCTS: &[Product] = &[
         hint: Some("H2 must be running its PostgreSQL server (the -pg option)."),
         capabilities: Capabilities {
             foreign_keys: true,
+            databases: None,
             explain: false,
             measure: false,
             planning_runs: false,

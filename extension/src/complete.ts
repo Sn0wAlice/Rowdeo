@@ -309,9 +309,12 @@ const find = (nodes: Node[], name: string): Node | undefined =>
 
 /** The tables that can be named alone, what holds the others, and how to find any of them. */
 async function places({ location, children }: Catalog): Promise<{
-  root: string[];
   tables: Node[];
   containers: Node[];
+  /** Other databases, whose tables need their three names. */
+  databases: Node[];
+  /** Path of the schema or the database that a name leads to. */
+  enter: (path: string[]) => Promise<string[] | undefined>;
   locate: (path: string[]) => Promise<string[] | undefined>;
 }> {
   // Schemas or databases are next to the place where tables are looked for, or right there when
@@ -322,25 +325,40 @@ async function places({ location, children }: Catalog): Promise<{
   const root = here.some(isContainer) ? location : location.slice(0, -1);
   const containers =
     location.length === 0 && tables.length > 0 ? [] : (await children(root)).filter(isContainer);
+  // Where there are schemas, a query may also name what is in the other databases.
+  const databases =
+    root.length > 0
+      ? (await children([])).filter(({ kind, name }) => kind === "database" && name !== root[0])
+      : [];
+
+  const enter = async (path: string[]): Promise<string[] | undefined> => {
+    const [last = "", first] = [path.at(-1), path.at(-2)];
+    const other = find(databases, first ?? last);
+    if (first !== undefined && other) {
+      const schema = find(await children([other.name]), last);
+      return schema && [other.name, schema.name];
+    }
+    const own = find(containers, last);
+    return own ? [...root, own.name] : other && first === undefined ? [other.name] : undefined;
+  };
 
   /** Path of a table in the tree, from the way it is written. */
   const locate = async (path: string[]): Promise<string[] | undefined> => {
     const name = path.at(-1) ?? "";
     // The database may be written too, where there are schemas.
     const [parent, extra] = [path.at(-2), path.at(-3)];
-    if (extra !== undefined && !same(extra, root.at(-1) ?? "")) {
+    if (extra !== undefined && !same(extra, root.at(-1) ?? "") && !find(databases, extra)) {
       return undefined;
     }
     if (parent === undefined) {
       const table = find(tables, name);
       return table && [...location, table.name];
     }
-    const container = find(containers, parent);
-    const inside = container && [...root, container.name];
+    const inside = await enter(extra === undefined ? [parent] : [extra, parent]);
     const table = inside && find(await children(inside), name);
     return table && [...inside, table.name];
   };
-  return { root, tables, containers, locate };
+  return { tables, containers, databases, enter, locate };
 }
 
 export async function complete(sql: string, at: number, catalog: Catalog): Promise<Suggestions> {
@@ -380,7 +398,7 @@ export async function complete(sql: string, at: number, catalog: Catalog): Promi
       : syntax.quote + name.replaceAll(last, last + last) + last;
   };
 
-  const { root, tables, containers, locate } = await places(catalog);
+  const { tables, containers, databases, enter, locate } = await places(catalog);
   const withs = named(others).map(({ text }) => text);
   const columnsOf = async (path: string[]): Promise<Node[]> => {
     if (path.length === 1 && withs.some((name) => same(name, path[0] ?? ""))) {
@@ -403,6 +421,11 @@ export async function complete(sql: string, at: number, catalog: Catalog): Promi
     kind: kind === "table" ? "table" : "view",
     label: name,
     insert: quote(name),
+  });
+  const container = ({ name }: Node): Suggestion => ({
+    kind: "container",
+    label: name,
+    insert: `${quote(name)}.`,
   });
   const reply = (items: Suggestion[]): Suggestions => ({ start, end, items });
 
@@ -440,10 +463,11 @@ export async function complete(sql: string, at: number, catalog: Catalog): Promi
         return reply(nodes.map((node) => column(node)));
       }
     }
-    const container = find(containers, owner.at(-1) ?? "");
-    if (container && owner.length <= 2) {
-      const nodes = await children([...root, container.name]);
-      return reply(nodes.filter(({ kind }) => RELATIONS.has(kind)).map(relation));
+    const inside = owner.length <= 2 ? await enter(owner) : undefined;
+    if (inside) {
+      const nodes = await children(inside);
+      const schemas = nodes.filter(({ kind }) => kind === "schema").map(container);
+      return reply([...nodes.filter(({ kind }) => RELATIONS.has(kind)).map(relation), ...schemas]);
     }
     return reply(forTable ? [] : (await columnsOf(owner)).map((node) => column(node)));
   }
@@ -452,18 +476,17 @@ export async function complete(sql: string, at: number, catalog: Catalog): Promi
     return nothing;
   }
 
-  const inContainers = containers.map(({ name }) => ({
-    kind: "container" as const,
-    label: name,
-    insert: `${quote(name)}.`,
-  }));
   if (forTable) {
     const common = withs.map((name) => ({
       kind: "alias" as const,
       label: name,
       insert: quote(name),
     }));
-    return reply([...common, ...tables.map(relation), ...inContainers]);
+    return reply([
+      ...common,
+      ...tables.map(relation),
+      ...[...containers, ...databases].map(container),
+    ]);
   }
 
   const known = await Promise.all(used.map(({ path }) => columnsOf(path)));

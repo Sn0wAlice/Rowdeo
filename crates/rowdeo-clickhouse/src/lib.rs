@@ -24,8 +24,8 @@ use futures_util::StreamExt;
 use nativeclick::{Client, ClientOptions, NativeclickError, block::Block};
 use rowdeo_core::{
     Action, Address, Applied, Capabilities, Cell, Change, Changes, ConnectConfig, Container,
-    Design, Dialect, Driver, Editing, Error, Execution, Exploration, ExploreQuery, Filters, Gap,
-    Import, ImportPlan, ImportTable, Kind, Node, NodeKind, Place, Planned, Product,
+    Databases, Design, Dialect, Driver, Editing, Error, Execution, Exploration, ExploreQuery,
+    Filters, Gap, Import, ImportPlan, ImportTable, Kind, Node, NodeKind, Place, Planned, Product,
     READ_ONLY_REFUSAL, Relation, Replacement, Result, Routine, Routines, Search, Session, Shape,
     Syntax, TableQuery, Target, Tls, Way, Work, activity::End, async_trait, design::carry_out,
     diagram::Overview, finish, layout::layout, number_after, search::Holds, split_statements,
@@ -61,6 +61,7 @@ const PRODUCTS: &[Product] = &[Product {
     hint: Some("The port of the native protocol, not the HTTP one (8123 or 8443)."),
     capabilities: Capabilities {
         foreign_keys: false,
+        databases: Some(Databases::Together),
         explain: true,
         measure: false,
         planning_runs: false,

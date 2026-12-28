@@ -43,7 +43,7 @@ pub use import::{Container, Import, ImportPlan, ImportTable, Left, Shape};
 pub use lex::Dialect;
 pub use place::Place;
 pub use plan::{Plan, Way};
-pub use product::{Address, Capabilities, Product};
+pub use product::{Address, Capabilities, Databases, Product};
 pub use relations::Relation;
 pub use routine::{Replacement, Routine, Routines};
 pub use script::{Kind, Target};

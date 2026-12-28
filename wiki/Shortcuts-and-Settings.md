@@ -70,7 +70,7 @@ In a table tab, `Cmd+Z` or `Ctrl+Z` undoes a change, and with `Shift` does it ag
 
 ## Commands
 
-From the command palette: **Rowdeo: Add Connection**, **New Query**, **Refresh**, **Cancel Query**, [**Choose Grid Buttons…**](Browse-Tables#choose-the-buttons) [**Clear the Results of All Documents**](Documents#the-last-results-stay) and [**Clear History…**](History-and-Library#turn-it-off-or-clear-it). In a SQL file, also **Run Query**, [**Show Estimated Plan**, **Run and Measure Plan…**](Execution-Plans), [**Export Query to File…**](Export-Rows), **Select Connection for This File**, [**Save Query to Library…**](History-and-Library#the-library), [**Keep Query as Draft**](History-and-Library#the-library) and [**Turn Auto-Commit On or Off**](Run-Queries#transactions). While a transaction is open, also **Commit** and **Roll Back**.
+From the command palette: **Rowdeo: Add Connection**, **New Query**, **Refresh**, **Cancel Query**, [**Choose Grid Buttons…**](Browse-Tables#choose-the-buttons) [**Clear the Results of All Documents**](Documents#the-last-results-stay) and [**Clear History…**](History-and-Library#turn-it-off-or-clear-it). In a SQL file, also **Run Query**, [**Show Estimated Plan**, **Run and Measure Plan…**](Execution-Plans), [**Export Query to File…**](Export-Rows), [**Select Connection and Database for This File**](Run-Queries#which-connection-and-database), [**Save Query to Library…**](History-and-Library#the-library), [**Keep Query as Draft**](History-and-Library#the-library) and [**Turn Auto-Commit On or Off**](Run-Queries#transactions). While a transaction is open, also **Commit** and **Roll Back**.
 
 ## Settings
 

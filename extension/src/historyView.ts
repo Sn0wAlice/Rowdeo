@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { keptId } from "./account.ts";
 import type { Connections } from "./connections.ts";
 import { errorMessage } from "./form.ts";
 import {
@@ -91,7 +92,7 @@ export class HistoryView implements vscode.TreeDataProvider<HistoryItem>, vscode
         const { text, whole } = await this.#sidecar.request<Remembered>("remember", params);
         // It may have been deleted, or the history turned off, meanwhile.
         if (isOn() && this.#connections.get(connection.id)) {
-          await this.#history.add({ connection: connection.id, at, text, whole, ...ended });
+          await this.#history.add({ connection: keptId(connection), at, text, whole, ...ended });
         }
       }
       this.#problem = undefined;

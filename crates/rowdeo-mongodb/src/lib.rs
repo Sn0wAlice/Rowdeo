@@ -28,10 +28,10 @@ use std::sync::Arc;
 use bson::{Document, doc};
 use rowdeo_core::{
     ALL_ROWS, Action, Address, Applied, Capabilities, Cell, Change, Changes, Column, ConnectConfig,
-    Container, Design, Driver, Editing, Effect, Error, Execution, Exploration, ExploreQuery,
-    Filters, Import, ImportPlan, ImportTable, Kind, Language, Node, NodeKind, Planned, Product,
-    Relation, Result, Search, Session, Shape as Held, Syntax, TableQuery, Target, Work,
-    activity::End, async_trait, cluster::Pasted, diagram::Overview, filter::Test, keep::Kept,
+    Container, Databases, Design, Driver, Editing, Effect, Error, Execution, Exploration,
+    ExploreQuery, Filters, Import, ImportPlan, ImportTable, Kind, Language, Node, NodeKind,
+    Planned, Product, Relation, Result, Search, Session, Shape as Held, Syntax, TableQuery, Target,
+    Work, activity::End, async_trait, cluster::Pasted, diagram::Overview, filter::Test, keep::Kept,
     relations,
 };
 use tokio::sync::Mutex;
@@ -63,6 +63,7 @@ const fn product(id: &'static str, name: &'static str) -> Product {
         ),
         capabilities: Capabilities {
             foreign_keys: false,
+            databases: Some(Databases::Together),
             explain: false,
             measure: false,
             planning_runs: false,

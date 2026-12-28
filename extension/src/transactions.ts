@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { isPartOf, savedPart } from "./account.ts";
 import { manualKey } from "./byTable.ts";
 import type { Connections } from "./connections.ts";
 import { showError } from "./form.ts";
@@ -8,7 +9,10 @@ import type { Sidecar } from "./sidecar.ts";
 
 const MARKS = "transactions";
 
-/** The connections whose auto-commit is off, and their open transactions: one for each. */
+/**
+ * The connections whose auto-commit is off, and their open transactions: one for each database where
+ * something runs.
+ */
 export class Transactions {
   readonly #sidecar: Sidecar;
   readonly #connections: Connections;
@@ -55,7 +59,7 @@ export class Transactions {
 
   /** Nothing is saved before a commit. A read-only connection has nothing to save. */
   isManual({ id, readOnly }: Connection): boolean {
-    return !readOnly && this.#settings.get(manualKey(id), false);
+    return !readOnly && this.#settings.get(manualKey(savedPart(id)), false);
   }
 
   isOpen(id: string): boolean {
@@ -91,27 +95,34 @@ export class Transactions {
     }
   }
 
+  /** For the whole connection, whatever the database. */
   async toggle(connection: Connection): Promise<void> {
+    const saved = savedPart(connection.id);
     if (this.isManual(connection)) {
-      if (await this.settle(connection.id)) {
-        await this.#settings.update(manualKey(connection.id), undefined);
+      if (await this.settle(saved)) {
+        await this.#settings.update(manualKey(saved), undefined);
       }
     } else if (connection.readOnly) {
       throw new Error(`${connection.name} is read-only: there is nothing to commit.`);
     } else if (await this.#isAble(connection)) {
-      await this.#settings.update(manualKey(connection.id), true);
+      await this.#settings.update(manualKey(saved), true);
     } else {
       throw new Error(`Rowdeo cannot keep a transaction open on ${connection.name}.`);
     }
     this.#changed();
   }
 
-  /** Before a connection closes, asks what to do with its transaction. False to keep it open. */
+  /** Before a connection closes, asks what to do with its transactions. False to keep it open. */
   async settle(id: string): Promise<boolean> {
-    const open = this.#open.get(id);
-    if (!open) {
-      return true;
+    for (const open of [...this.#open.values()]) {
+      if (isPartOf(open.connection, id) && !(await this.#settle(open))) {
+        return false;
+      }
     }
+    return true;
+  }
+
+  async #settle(open: Open): Promise<boolean> {
     const failed = open.state === "failed";
     const answer = await vscode.window.showWarningMessage(
       `A transaction is ${failed ? "waiting for a rollback" : "open"} on ${open.name}.`,
@@ -128,7 +139,7 @@ export class Transactions {
       return false;
     }
     await this.#end(open, answer === "Commit");
-    return !this.#open.has(id);
+    return !this.#open.has(open.connection);
   }
 
   /** The sidecar died. To call before its sessions are forgotten. */

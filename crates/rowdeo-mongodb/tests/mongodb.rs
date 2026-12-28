@@ -248,6 +248,19 @@ async fn read_only(port: u16) {
     );
     browse(&session).await;
     tables(&session).await;
+    // The same holds in another database, which `db` then stands for.
+    let elsewhere = ConnectConfig {
+        database: Some("other".into()),
+        ..config(port, true)
+    };
+    let session = connect(&MongoDriver, "mongodb", elsewhere).await.unwrap();
+    assert_eq!(session.location(), ["other"]);
+    let write = read(&session, "db.written.insertOne({})").await;
+    assert!(
+        matches!(write, Err(Error::Server { message, .. }) if message.starts_with(READ_ONLY_REFUSAL))
+    );
+    let demo = "db.getSiblingDB('demo').contract.find().sort({ _id: 1 })";
+    assert_eq!(read(&session, demo).await.unwrap().1, contract());
 }
 
 /// Each one is sent, and refused by the server.

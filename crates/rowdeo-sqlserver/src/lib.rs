@@ -23,10 +23,10 @@ use client::Client;
 use execution::SqlServerExecution;
 use rowdeo_core::{
     ALL_ROWS, Action, Address, Applied, Capabilities, Cell, Change, Changes, ConnectConfig,
-    Container, Design, Dialect, Driver, Editing, Error, Execution, Exploration, ExploreQuery,
-    Filters, Kind, Node, NodeKind, Place, Planned, Product, Relation, Replacement, Result, Routine,
-    Routines, Search, Session, Syntax, TableQuery, Target, Work, activity::End, async_trait,
-    diagram::Overview, import::hexadecimal,
+    Container, Databases, Design, Dialect, Driver, Editing, Error, Execution, Exploration,
+    ExploreQuery, Filters, Kind, Node, NodeKind, Place, Planned, Product, Relation, Replacement,
+    Result, Routine, Routines, Search, Session, Syntax, TableQuery, Target, Work, activity::End,
+    async_trait, diagram::Overview, import::hexadecimal,
 };
 use tokio::{
     sync::{Mutex, MutexGuard},
@@ -61,6 +61,7 @@ const PRODUCTS: &[Product] = &[Product {
     ),
     capabilities: Capabilities {
         foreign_keys: true,
+        databases: Some(Databases::Together),
         explain: false,
         measure: false,
         planning_runs: false,

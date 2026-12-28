@@ -19,6 +19,11 @@ export interface Product {
   readOnly: boolean;
   hint: string | null;
   capabilities: {
+    /**
+     * The first level of the tree is databases, and a connection can start in any of them. A query
+     * can name what is in the others when they are `together`. Null when there is only one.
+     */
+    databases: "apart" | "together" | null;
     /** It says how it would run a statement, and with `measure`, how it did. */
     explain: boolean;
     measure: boolean;

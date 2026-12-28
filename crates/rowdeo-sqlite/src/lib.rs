@@ -20,9 +20,10 @@ use std::{path::Path, sync::Arc, time::Duration};
 
 use rowdeo_core::{
     ALL_ROWS, Action, Actions, Address, Applied, Capabilities, Cell, Change, Changes, Column,
-    ConnectConfig, Container, Design, Dialect, Driver, Editing, Error, Execution, Exploration,
-    ExploreQuery, Filters, Import, ImportPlan, ImportTable, Kind, Node, NodeKind, Planned, Product,
-    Relation, Result, Search, Session, Shape, TableQuery, Target, Way, Work, async_trait,
+    ConnectConfig, Container, Databases, Design, Dialect, Driver, Editing, Error, Execution,
+    Exploration, ExploreQuery, Filters, Import, ImportPlan, ImportTable, Kind, Node, NodeKind,
+    Planned, Product, Relation, Result, Search, Session, Shape, TableQuery, Target, Way, Work,
+    async_trait,
     backup::{Contents, Copied, Copying, Place as Where},
     diagram::Overview,
     import::hexadecimal,
@@ -36,6 +37,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 const CAPABILITIES: Capabilities = Capabilities {
     foreign_keys: true,
+    databases: None,
     explain: true,
     measure: false,
     planning_runs: false,
@@ -124,6 +126,7 @@ const PRODUCTS: &[Product] = &[
             "A token for one account, with \"D1 Read\", or \"D1 Edit\" to write. Rowdeo finds the databases.",
         ),
         capabilities: Capabilities {
+            databases: Some(Databases::Apart),
             new_table: Some(Container::Database),
             // It takes 100 values at most.
             lists: false,
