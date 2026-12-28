@@ -9,6 +9,7 @@ mod import;
 mod indexes;
 mod introspect;
 mod plan;
+mod routine;
 mod script;
 mod text;
 
@@ -24,9 +25,9 @@ use rowdeo_core::{
     Action, Address, Applied, Capabilities, Cell, Change, Changes, ConnectConfig, Container,
     Design, Dialect, Driver, Editing, Error, Execution, Exploration, ExploreQuery, Filters, Gap,
     Import, ImportPlan, ImportTable, Kind, Node, NodeKind, Place, Planned, Product,
-    READ_ONLY_REFUSAL, Relation, Result, Search, Session, Shape, Syntax, TableQuery, Target, Tls,
-    Way, Work, async_trait, design::carry_out, diagram::Overview, finish, layout::layout,
-    number_after, search::Holds, split_statements, tls_config,
+    READ_ONLY_REFUSAL, Relation, Replacement, Result, Routine, Routines, Search, Session, Shape,
+    Syntax, TableQuery, Target, Tls, Way, Work, async_trait, design::carry_out, diagram::Overview,
+    finish, layout::layout, number_after, search::Holds, split_statements, tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{net::TcpStream, sync::Mutex, time::timeout};
@@ -77,6 +78,10 @@ const PRODUCTS: &[Product] = &[Product {
         indexes: true,
         editor: design::EDITOR,
         diagram: Some(Container::Database),
+        routines: Some(Routines {
+            within: Container::Connection,
+            edit: true,
+        }),
     },
 }];
 
@@ -324,6 +329,49 @@ impl Session for ClickHouseSession {
 
     async fn reshape(&self, _path: &[String], _changes: &Changes, work: &Work) -> Result<Applied> {
         carry_out(&mut *self.open().await?, work).await
+    }
+
+    async fn routines(&self, path: &[String]) -> Result<Vec<Node>> {
+        match path {
+            [] => routine::list(&self.browse().await?.client).await,
+            _ => Err(Error::Unsupported(
+                "functions belong to the whole server".into(),
+            )),
+        }
+    }
+
+    async fn routine(&self, path: &[String], _kind: NodeKind) -> Result<Routine> {
+        routine::read(&self.browse().await?.client, routine::name(path)?).await
+    }
+
+    async fn call(&self, path: &[String], _kind: NodeKind) -> Result<String> {
+        routine::call(&self.browse().await?.client, routine::name(path)?).await
+    }
+
+    async fn plan_routine(
+        &self,
+        path: &[String],
+        kind: NodeKind,
+        sql: &str,
+        _known: &Routine,
+    ) -> Result<Replacement> {
+        routine::plan(path, kind, sql)
+    }
+
+    async fn replace(
+        &self,
+        path: &[String],
+        _kind: NodeKind,
+        _sql: &str,
+        _known: &Routine,
+        statements: &[String],
+    ) -> Result<()> {
+        routine::name(path)?;
+        let mut execution = self.open().await?;
+        for statement in statements {
+            finish(&mut *execution, statement).await?;
+        }
+        Ok(())
     }
 
     async fn filters(&self, path: &[String]) -> Result<Filters> {

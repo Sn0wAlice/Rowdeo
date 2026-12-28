@@ -39,7 +39,7 @@ Only spaces and line breaks change. The case, the quotes, the texts and the comm
 - on a name of `WITH`, goes to its query;
 - on a table or a view, opens the statements that make it, in a tab that cannot be edited. `F12` works there too.
 
-`Alt+F12` shows them without leaving the file. Columns and functions have no definition yet.
+`Alt+F12` shows them without leaving the file. Columns and functions have no definition yet: click a function [in the tree](Procedures-and-Functions).
 
 Tables need the connection of the file to be open. As for suggestions, this never opens one.
 

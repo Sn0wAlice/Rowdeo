@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Duration};
 
 use rowdeo_clickhouse::ClickHouseDriver;
 use rowdeo_core::{
-    Cell, Change, Column, ConnectConfig, Editing, Error, Execution, ExploreQuery, NodeKind,
+    Cell, Change, Column, ConnectConfig, Driver, Editing, Error, Execution, ExploreQuery, NodeKind,
     READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls, explore::Scope, plan::How,
 };
 use rowdeo_testkit::{check_filters, part, read_exploration, run_with};
@@ -973,6 +973,21 @@ async fn explains_statements() {
         .iter()
         .find(|(name, _)| name == "Index PrimaryKey");
     assert!(index.unwrap().1.contains("Granules: 1 of 1"), "{step:?}");
+}
+
+/// Functions belong to the whole server.
+#[tokio::test]
+async fn edits_and_calls_routines() {
+    let name = format!("rou é'\"`]( {}", std::process::id());
+    let quoted = |text: &str| text.replace('$', &ClickHouseDriver.quote(&name));
+    let made = rowdeo_testkit::Made {
+        kind: NodeKind::Function,
+        path: &[&name],
+        create: &quoted("CREATE FUNCTION $ AS (a, `b c`) -> if(a = `b c`, 'no', 'one')"),
+        drop: &quoted("DROP FUNCTION $"),
+        call: &quoted("SELECT $(NULL /* a */, NULL /* b c */);\n"),
+    };
+    rowdeo_testkit::check_routines(&ClickHouseDriver, "clickhouse", config(false), made).await;
 }
 
 #[tokio::test]

@@ -54,6 +54,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     indexes: true,
     editor: design::EDITOR,
     diagram: Some(Container::Connection),
+    routines: None,
 };
 
 const POCKETBASE: &str = "pocketbase";
@@ -84,6 +85,7 @@ const PRODUCTS: &[Product] = &[
             indexes: false,
             editor: None,
             diagram: None,
+            routines: None,
             ..CAPABILITIES
         },
     },

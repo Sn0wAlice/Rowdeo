@@ -27,6 +27,7 @@
 - [Edit the structure of a table](Edit-Structure)
 - [Check the indexes](Check-Indexes)
 - [Actions on tables](Table-Actions)
+- [Procedures and functions](Procedures-and-Functions)
 - [Compare tables](Compare-Tables)
 - [Join or stack](Join-or-Stack)
 - [Back up and restore](Backups)

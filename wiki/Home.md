@@ -36,6 +36,7 @@ Rowdeo is in beta. [Install it](Getting-Started#install) from the VS Code Market
 | [Edit the structure of a table](Edit-Structure) | Change or make a table in a form: columns, keys, checks and indexes. |
 | [Check the indexes](Check-Indexes) | Those that repeat another or were never read, and foreign keys without one. |
 | [Actions on tables](Table-Actions) | Rename, empty or drop a table, or write a script from it. |
+| [Procedures and functions](Procedures-and-Functions) | Read, run and edit them, without writing over the change of somebody else. |
 | [Compare tables](Compare-Tables) | Find what differs between two tables or queries, and make one like the other. |
 | [Join or stack](Join-or-Stack) | Put the rows of tables, queries and files together, even from different databases. |
 | [Back up and restore](Backups) | Copy a SQLite, PocketBase, DuckDB or PostgreSQL database into a new file, and bring it back. MySQL and MariaDB: copy only. |

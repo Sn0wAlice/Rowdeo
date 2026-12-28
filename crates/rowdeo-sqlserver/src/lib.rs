@@ -9,6 +9,7 @@ mod execution;
 mod explore;
 mod indexes;
 mod introspect;
+mod routine;
 mod script;
 mod search;
 mod split;
@@ -22,8 +23,9 @@ use execution::SqlServerExecution;
 use rowdeo_core::{
     ALL_ROWS, Action, Address, Applied, Capabilities, Cell, Change, Changes, ConnectConfig,
     Container, Design, Dialect, Driver, Editing, Error, Execution, Exploration, ExploreQuery,
-    Filters, Kind, Node, NodeKind, Place, Planned, Product, Relation, Result, Search, Session,
-    Syntax, TableQuery, Target, Work, async_trait, diagram::Overview, import::hexadecimal,
+    Filters, Kind, Node, NodeKind, Place, Planned, Product, Relation, Replacement, Result, Routine,
+    Routines, Search, Session, Syntax, TableQuery, Target, Work, async_trait, diagram::Overview,
+    import::hexadecimal,
 };
 use tokio::{
     sync::{Mutex, MutexGuard},
@@ -77,6 +79,10 @@ const PRODUCTS: &[Product] = &[Product {
         indexes: true,
         editor: design::EDITOR,
         diagram: Some(Container::Schema),
+        routines: Some(Routines {
+            within: Container::Schema,
+            edit: true,
+        }),
     },
 }];
 
@@ -273,6 +279,48 @@ impl Session for SqlServerSession {
         }
         let database = Path::of(path)?.database;
         design::run(self.connector.connect(Some(database)).await?, work).await
+    }
+
+    async fn routines(&self, path: &[String]) -> Result<Vec<Node>> {
+        let [database, schema] = path else {
+            return Err(Error::Unsupported("this is not a schema".into()));
+        };
+        routine::list(&mut *self.browse().await?, database, schema).await
+    }
+
+    async fn routine(&self, path: &[String], kind: NodeKind) -> Result<Routine> {
+        routine::read(&mut *self.browse().await?, Path::of(path)?, kind).await
+    }
+
+    async fn call(&self, path: &[String], kind: NodeKind) -> Result<String> {
+        routine::call(&mut *self.browse().await?, Path::of(path)?, kind).await
+    }
+
+    async fn plan_routine(
+        &self,
+        path: &[String],
+        kind: NodeKind,
+        sql: &str,
+        known: &Routine,
+    ) -> Result<Replacement> {
+        routine::plan(path, kind, sql, known)
+    }
+
+    async fn replace(
+        &self,
+        path: &[String],
+        kind: NodeKind,
+        _sql: &str,
+        _known: &Routine,
+        statements: &[String],
+    ) -> Result<()> {
+        // As in `act`.
+        if self.connector.config.read_only {
+            return Err(Error::Unsupported("this connection is read-only".into()));
+        }
+        let path = Path::of(path)?;
+        let mut client = self.connector.connect(Some(path.database)).await?;
+        routine::replace(&mut client, path, kind, statements).await
     }
 
     async fn filters(&self, path: &[String]) -> Result<Filters> {

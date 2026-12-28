@@ -284,6 +284,33 @@
         "category": "Rowdeo"
       },
       {
+        "command": "rowdeo.openRoutine",
+        "title": "Open Definition",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.editRoutine",
+        "title": "Edit…",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.callRoutine",
+        "title": "Run…",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.reviewRoutine",
+        "title": "Review Changes…",
+        "category": "Rowdeo",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "rowdeo.replaceRoutine",
+        "title": "Replace on the Server…",
+        "category": "Rowdeo",
+        "icon": "$(check)"
+      },
+      {
         "command": "rowdeo.renameTable",
         "title": "Rename…",
         "category": "Rowdeo"
@@ -683,6 +710,21 @@
           "group": "3_change@0"
         },
         {
+          "command": "rowdeo.openRoutine",
+          "when": "view == rowdeo.connections && viewItem =~ /^(procedure|function)\\b/",
+          "group": "1_query@1"
+        },
+        {
+          "command": "rowdeo.callRoutine",
+          "when": "view == rowdeo.connections && viewItem =~ /^(procedure|function)\\b/",
+          "group": "1_query@2"
+        },
+        {
+          "command": "rowdeo.editRoutine",
+          "when": "view == rowdeo.connections && viewItem =~ /:editRoutine\\b/",
+          "group": "3_change@0"
+        },
+        {
           "command": "rowdeo.renameTable",
           "when": "view == rowdeo.connections && viewItem =~ /:rename\\b/",
           "group": "3_change@1"
@@ -770,6 +812,16 @@
       ],
       "editor/title": [
         {
+          "command": "rowdeo.reviewRoutine",
+          "when": "editorLangId == sql && rowdeo.routine && resourceScheme == untitled",
+          "group": "navigation@1"
+        },
+        {
+          "command": "rowdeo.replaceRoutine",
+          "when": "resourceScheme == rowdeo-review && isInDiffEditor",
+          "group": "navigation@1"
+        },
+        {
           "command": "rowdeo.previewDocument",
           "when": "editorLangId == rdeo && activeEditor == workbench.editors.files.textFileEditor",
           "group": "navigation@1"
@@ -783,32 +835,32 @@
       "editor/title/run": [
         {
           "command": "rowdeo.runQuery",
-          "when": "editorLangId =~ /^(sql|rowdeo-mongodb)$/",
+          "when": "editorLangId =~ /^(sql|rowdeo-mongodb)$/ && !rowdeo.routine",
           "group": "navigation@1"
         },
         {
           "command": "rowdeo.explainQuery",
-          "when": "editorLangId == sql && !rowdeo.noPlan",
+          "when": "editorLangId == sql && !rowdeo.noPlan && !rowdeo.routine",
           "group": "navigation@2"
         },
         {
           "command": "rowdeo.measureQuery",
-          "when": "editorLangId == sql && !rowdeo.noMeasure",
+          "when": "editorLangId == sql && !rowdeo.noMeasure && !rowdeo.routine",
           "group": "navigation@3"
         },
         {
           "command": "rowdeo.exportQuery",
-          "when": "editorLangId =~ /^(sql|rowdeo-mongodb)$/",
+          "when": "editorLangId =~ /^(sql|rowdeo-mongodb)$/ && !rowdeo.routine",
           "group": "navigation@4"
         },
         {
           "command": "rowdeo.compareQuery",
-          "when": "editorLangId =~ /^(sql|rowdeo-mongodb)$/",
+          "when": "editorLangId =~ /^(sql|rowdeo-mongodb)$/ && !rowdeo.routine",
           "group": "navigation@5"
         },
         {
           "command": "rowdeo.combineQuery",
-          "when": "editorLangId =~ /^(sql|rowdeo-mongodb)$/",
+          "when": "editorLangId =~ /^(sql|rowdeo-mongodb)$/ && !rowdeo.routine",
           "group": "navigation@6"
         }
       ],
@@ -1008,6 +1060,26 @@
         {
           "command": "rowdeo.editTable",
           "when": "false"
+        },
+        {
+          "command": "rowdeo.openRoutine",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.editRoutine",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.callRoutine",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.replaceRoutine",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.reviewRoutine",
+          "when": "rowdeo.routine && resourceScheme == untitled"
         },
         {
           "command": "rowdeo.renameTable",

@@ -8,6 +8,7 @@ use rowdeo_core::{
     ExploreQuery, NodeKind, READ_ONLY_REFUSAL, Secret, Session, Sort, TableQuery, Tls, Transaction,
     explore::Scope,
     plan::{self, How, Reads, Weight},
+    routine,
 };
 use rowdeo_mysql::MysqlDriver;
 use rowdeo_testkit::{Parts, check_filters, part, read_exploration, run_with};
@@ -1337,6 +1338,112 @@ async fn shows_definitions(server: Server) {
     }
 }
 
+async fn edits_and_calls_routines(server: Server) {
+    let id = std::process::id();
+    for (kind, create, call) in [
+        (
+            NodeKind::Function,
+            "CREATE FUNCTION scratch.$() RETURNS varchar(20) CHARACTER SET utf8mb4 DETERMINISTIC
+            BEGIN DECLARE a int; SET a = 1; RETURN 'one'; END",
+            "SELECT `scratch`.$();\n",
+        ),
+        (
+            NodeKind::Procedure,
+            "CREATE PROCEDURE scratch.$(OUT `a b` varchar(20) CHARACTER SET utf8mb4)
+            BEGIN SET `a b` = 'one'; END",
+            "CALL `scratch`.$(@`p1`);\nSELECT @`p1` AS `p1`;\n",
+        ),
+    ] {
+        // Both have the same name.
+        let name = format!("rou é'\"`]( {id}");
+        let quoted = |text: &str| text.replace('$', &MysqlDriver.quote(&name));
+        let word = if kind == NodeKind::Function {
+            "FUNCTION"
+        } else {
+            "PROCEDURE"
+        };
+        let made = rowdeo_testkit::Made {
+            kind,
+            path: &["scratch", &name],
+            create: &quoted(create),
+            drop: &quoted(&format!("DROP {word} scratch.$")),
+            call: &quoted(call),
+        };
+        let config = server.config(false);
+        rowdeo_testkit::check_routines(&MysqlDriver, server.product, config, made).await;
+    }
+}
+
+/// The server runs a routine with the settings of the session that made it.
+async fn keeps_the_settings_of_a_routine(server: Server) {
+    let session = server.connect(false).await;
+    let session = &*session;
+    let name = format!("settings_{}", std::process::id());
+    let path = ["scratch".to_owned(), name.clone()];
+    let kind = NodeKind::Procedure;
+    let mut execution = session.open().await.unwrap();
+    for sql in [
+        "SET SESSION sql_mode = 'ANSI_QUOTES', collation_connection = utf8mb4_bin".to_owned(),
+        format!("CREATE PROCEDURE scratch.{name}(IN a int, INOUT b int) SET b = a + b"),
+    ] {
+        rowdeo_core::finish(&mut *execution, &sql).await.unwrap();
+    }
+    let first = session.routine(&path, kind).await.unwrap();
+    assert!(
+        first
+            .state
+            .starts_with("SET SESSION sql_mode = 'ANSI_QUOTES'")
+    );
+    let sql = first.sql.replace("a + b", "a - b");
+    let plan = session.plan_routine(&path, kind, &sql, &first).await;
+    let statements = plan.unwrap().statements;
+    let done = routine::run(session, &path, kind, &sql, &first.state, &statements);
+    let second = done.await.unwrap();
+    assert_eq!(second.state.lines().next(), first.state.lines().next());
+    assert!(second.state.contains("a - b"));
+
+    // MySQL drops the old one first. If the last step then fails, it comes back as it was.
+    if server.product == "mysql" {
+        let mut failing = statements[..4].to_vec();
+        failing.push("CREATE PROCEDURE nonsense".into());
+        let failed = session.replace(&path, kind, &sql, &second, &failing).await;
+        let failed = failed.unwrap_err().to_string();
+        assert!(failed.contains("put it back"), "{failed}");
+        assert_eq!(session.routine(&path, kind).await.unwrap(), second);
+    }
+
+    let script = session.call(&path, kind).await.unwrap();
+    let written =
+        format!("SET @`b` = :b;\nCALL `scratch`.`{name}`(:a, @`b`);\nSELECT @`b` AS `b`;\n");
+    assert_eq!(script, written);
+    let values = vec![
+        ("a".to_owned(), Some("9".to_owned())),
+        ("b".to_owned(), Some("2".to_owned())),
+    ];
+    let mut last = vec![];
+    for statement in MysqlDriver.split(&script) {
+        if session.parameters(statement).is_empty() {
+            execution.start(statement).await.unwrap();
+        } else {
+            execution.start_with(statement, &values).await.unwrap();
+        }
+        loop {
+            let batch = execution.next_batch(9).await.unwrap();
+            last = if batch.rows.is_empty() {
+                last
+            } else {
+                batch.rows
+            };
+            if batch.done {
+                break;
+            }
+        }
+    }
+    assert_eq!(last, [[Some("7".to_owned())]]);
+    let drop = format!("DROP PROCEDURE scratch.{name}");
+    rowdeo_core::finish(&mut *execution, &drop).await.unwrap();
+}
+
 async fn renames_empties_and_drops(server: Server) {
     let site = rowdeo_testkit::Site {
         config: server.config(false),
@@ -1553,6 +1660,8 @@ server! { mysql, 55500, heavy: any(),
     keeps_the_common_contract()
     a_query_laid_out_gives_the_same_rows()
     shows_definitions()
+    edits_and_calls_routines()
+    keeps_the_settings_of_a_routine()
     renames_empties_and_drops()
     changes_and_makes_tables()
     keeps_what_the_form_does_not_show()
@@ -1592,6 +1701,8 @@ server! { mariadb, 55501, heavy: any(),
     keeps_the_common_contract()
     a_query_laid_out_gives_the_same_rows()
     shows_definitions()
+    edits_and_calls_routines()
+    keeps_the_settings_of_a_routine()
     renames_empties_and_drops()
     changes_and_makes_tables()
     keeps_what_the_form_does_not_show()

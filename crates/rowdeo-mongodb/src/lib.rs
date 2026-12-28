@@ -80,6 +80,7 @@ const fn product(id: &'static str, name: &'static str) -> Product {
             indexes: true,
             editor: design::EDITOR,
             diagram: Some(Container::Database),
+            routines: None,
         },
     }
 }

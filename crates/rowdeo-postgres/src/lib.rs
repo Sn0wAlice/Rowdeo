@@ -14,6 +14,7 @@ mod listen;
 mod plan;
 mod products;
 mod questdb;
+mod routine;
 mod script;
 mod search;
 
@@ -22,8 +23,9 @@ use std::{collections::HashMap, error::Error as _, path::Path, sync::Arc, time::
 use rowdeo_core::{
     ALL_ROWS, Action, Applied, Cell, Change, Changes, ConnectConfig, Design, Dialect, Driver,
     Editing, Error, Execution, Exploration, ExploreQuery, Filters, Import, ImportPlan, ImportTable,
-    Kind, Node, NodeKind, Place, Planned, Product, READ_ONLY_REFUSAL, Relation, Result, Search,
-    Session, Shape, Syntax, TableQuery, Target, Tls, Way, Work, async_trait,
+    Kind, Node, NodeKind, Place, Planned, Product, READ_ONLY_REFUSAL, Relation, Replacement,
+    Result, Routine, Search, Session, Shape, Syntax, TableQuery, Target, Tls, Way, Work,
+    async_trait,
     backup::{Contents, Copied, Copying, Place as Where},
     diagram::Overview,
     explore::Scope,
@@ -354,6 +356,45 @@ impl Session for PostgresSession {
     async fn reshape(&self, path: &[String], _changes: &Changes, work: &Work) -> Result<Applied> {
         let [database, ..] = table_path(path)?;
         design::run(&self.connector, database, work).await
+    }
+
+    async fn routines(&self, path: &[String]) -> Result<Vec<Node>> {
+        let [database, schema] = path else {
+            return Err(Error::Unsupported("this is not a schema".into()));
+        };
+        routine::list(&self.browse(database).await?.client, schema).await
+    }
+
+    async fn routine(&self, path: &[String], kind: NodeKind) -> Result<Routine> {
+        let [database, schema, named] = table_path(path)?;
+        routine::read(&self.browse(database).await?.client, schema, named, kind).await
+    }
+
+    async fn call(&self, path: &[String], kind: NodeKind) -> Result<String> {
+        let [database, schema, named] = table_path(path)?;
+        routine::call(&self.browse(database).await?.client, schema, named, kind).await
+    }
+
+    async fn plan_routine(
+        &self,
+        path: &[String],
+        kind: NodeKind,
+        sql: &str,
+        _known: &Routine,
+    ) -> Result<Replacement> {
+        let [_, schema, named] = table_path(path)?;
+        routine::plan(schema, named, kind, sql)
+    }
+
+    async fn replace(
+        &self,
+        path: &[String],
+        kind: NodeKind,
+        _sql: &str,
+        _known: &Routine,
+        statements: &[String],
+    ) -> Result<()> {
+        routine::replace(&self.connector, table_path(path)?, kind, statements).await
     }
 
     async fn filters(&self, path: &[String]) -> Result<Filters> {

@@ -178,7 +178,7 @@ pub async fn fields(client: &mut Client, path: Path<'_>) -> Result<Vec<Field>> {
 }
 
 /// `length` is in bytes, -1 without a limit.
-fn type_name(base: &str, length: i32, precision: i32, scale: i32) -> String {
+pub fn type_name(base: &str, length: i32, precision: i32, scale: i32) -> String {
     let argument = match base {
         "char" | "varchar" | "binary" | "varbinary" | "nchar" | "nvarchar" if length < 0 => {
             "max".into()
