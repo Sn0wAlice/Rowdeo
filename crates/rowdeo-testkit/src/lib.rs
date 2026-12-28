@@ -1672,7 +1672,9 @@ pub async fn check_activity(
 
     let is_ours = |one: &Running| {
         let statement = one.statement.as_deref();
-        one.state == State::Running && statement.is_some_and(|text| text.contains(&word))
+        // ClickHouse is asked for the columns first: that one is gone at once.
+        let ours = |text: &str| text.contains(&word) && !text.starts_with("DESCRIBE");
+        one.state == State::Running && statement.is_some_and(ours)
     };
     let mut found = None;
     for _ in 0..100 {
@@ -1983,6 +1985,60 @@ pub async fn check_access(door: Door<'_>) {
         who: me.who.clone(),
     };
     assert!(access::review(session, &able, &drop).await.is_err());
+}
+
+/// What ran is counted, `before` aside: `statement` lasts two seconds or more, and holds `NAME`
+/// where the server keeps it. `off`: words of the note of a server that counts nothing, which must
+/// then say so.
+pub async fn check_heaviest(
+    driver: &dyn Driver,
+    product: &str,
+    [writer, reader]: [&dyn Session; 2],
+    before: &[&str],
+    statement: &str,
+    off: Option<&str>,
+) {
+    assert!(find(driver, product).capabilities.activity);
+    // ClickHouse takes a name with digits for a value.
+    let letter = |digit: char| (digit as u8 - b'0' + b'a') as char;
+    let id = std::process::id().to_string();
+    let word = format!("heavy_{}", id.chars().map(letter).collect::<String>());
+    let mut execution = writer.open().await.unwrap();
+    for statement in [before, &[statement; 2]].concat() {
+        let statement = statement.replace("NAME", &word);
+        run(&mut execution, &statement).await.unwrap();
+    }
+    for _ in 0..60 {
+        let found = reader.heaviest().await.unwrap();
+        if off.is_some_and(|off| found.notes.iter().any(|note| note.contains(off))) {
+            assert!(found.statements.is_empty(), "{found:?}");
+            println!("{product} counts nothing: {:?}", found.notes);
+            return;
+        }
+        let ours = found
+            .statements
+            .iter()
+            .find(|one| one.statement.contains(&word));
+        let Some(ours) = ours.filter(|ours| ours.runs >= 2.0) else {
+            // Some write it down a few seconds late, and a server used for long has heavier ones.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if found.statements.len() == activity::HEAVIEST {
+                let statement = statement.replace("NAME", &word);
+                run(&mut execution, &statement).await.unwrap();
+            }
+            continue;
+        };
+        assert!(ours.seconds >= 2.0 * ours.runs, "{ours:?}");
+        let slowest = ours.slowest.unwrap();
+        assert!(slowest >= 2.0 && slowest < ours.seconds, "{ours:?}");
+        assert!(ours.returned.is_some(), "{ours:?}");
+        assert!(!found.covers.is_empty());
+        let all = &found.statements;
+        assert!(all.is_sorted_by(|a, b| a.seconds >= b.seconds));
+        assert!(all.len() <= activity::HEAVIEST);
+        return;
+    }
+    panic!("not counted: {:?}", reader.heaviest().await);
 }
 
 /// The tables of Flyway, Prisma and Rails, as each makes them, next to files. `types`: of a text, a

@@ -1,19 +1,27 @@
-// What a server does now: who waits, what runs, its figures and its replication. The statements are
-// those of other people, and this page only holds the last answer.
+// What a server does now: who blocks whom, what runs, its figures and its replication. And, when it
+// is opened, what cost the server the most. The statements are those of other people, and this page
+// only holds the last answer.
 
 import type {
   Activity,
   ActivityEnd,
   ActivitySession,
   FromActivity,
+  Heaviest,
+  HeavyStatement,
+  Language,
   ToActivity,
 } from "../src/messages.ts";
 import { find, icon, showFacts, showMessage } from "./ui.ts";
 import {
+  blockers,
+  costOf,
   doing,
   figureText,
   grouped,
   GROUPS,
+  heavyFacts,
+  holding,
   linkFacts,
   nameOf,
   nounOf,
@@ -21,7 +29,7 @@ import {
   titleOf,
   waiting,
   whoOf,
-  type Group,
+  type Blocker,
 } from "./watching.ts";
 
 declare function acquireVsCodeApi(): { postMessage(message: FromActivity): void };
@@ -42,6 +50,7 @@ document.body.innerHTML = `
 <main>
   <div class="message" role="alert" hidden></div>
   <div class="lists"></div>
+  <div class="heaviest lists" hidden></div>
 </main>`;
 
 const again = find<HTMLButtonElement>(".again");
@@ -88,7 +97,26 @@ function endButton(session: ActivitySession, end: ActivityEnd, noun: string): HT
   return button;
 }
 
-function row(session: ActivitySession, group: Group, data: Read): HTMLElement {
+const oneLine = (statement: string): HTMLElement =>
+  element("span", statement.replaceAll(/\s+/g, " "), "sql-line");
+
+function whole(statement: string): HTMLElement {
+  const code = element("pre", statement);
+  code.tabIndex = 0;
+  return code;
+}
+
+function factsOf(all: [string, string | null][]): HTMLElement {
+  const facts = element("dl");
+  for (const [name, value] of all) {
+    if (value !== null) {
+      facts.append(element("dt", name), element("dd", value));
+    }
+  }
+  return facts;
+}
+
+function row(session: ActivitySession, data: Read): HTMLElement {
   const { activity, language, writable } = data;
   const noun = nounOf(language, session.ends);
   const words = element("span", "", "words");
@@ -96,28 +124,22 @@ function row(session: ActivitySession, group: Group, data: Read): HTMLElement {
   for (const line of waiting(session, activity)) {
     words.append(element("span", line, "waits"));
   }
-  if (session.statement !== null && group !== "idle") {
-    words.append(element("span", session.statement.replaceAll(/\s+/g, " "), "sql-line"));
+  if (session.statement !== null && session.state !== "idle") {
+    words.append(oneLine(session.statement));
   }
   const box = foldable(`session:${session.id}:${session.began}`, false, words);
-  const facts = element("dl");
-  for (const [name, value] of [
-    ["Who", whoOf(session)],
-    ["From", session.client],
-    ["Since", session.began === "" ? null : session.began],
-    ["Waits for", session.waits],
-  ] as const) {
-    if (value !== null) {
-      facts.append(element("dt", name), element("dd", value));
-    }
-  }
   const inside = element("div", "", "inside");
-  inside.append(facts);
+  inside.append(
+    factsOf([
+      ["Who", whoOf(session)],
+      ["From", session.client],
+      ["Since", session.began === "" ? null : session.began],
+      ["Waits for", session.waits],
+    ]),
+  );
   if (session.statement !== null) {
     inside.append(element("p", session.state === "running" ? "It runs:" : "Its last statement:"));
-    const code = element("pre", session.statement);
-    code.tabIndex = 0;
-    inside.append(code);
+    inside.append(whole(session.statement));
   }
   const ends = session.ends.filter((end) => end === "session" || session.state === "running");
   if (writable && ends.length > 0) {
@@ -128,6 +150,23 @@ function row(session: ActivitySession, group: Group, data: Read): HTMLElement {
   box.append(inside);
   const item = element("li");
   item.append(box);
+  return item;
+}
+
+/** Those behind it are always in sight, even when its own details are closed. */
+function branch({ id, session, behind }: Blocker, data: Read): HTMLElement {
+  const item = session ? row(session, data) : element("li");
+  if (!session) {
+    const words = element("div", "", "words unlisted");
+    words.append(element("b", /^\d+$/.test(id) ? `${id}: not in the list` : id));
+    words.append(...holding(id, data.activity).map((line) => element("span", line, "waits")));
+    item.append(words);
+  }
+  if (behind.length > 0) {
+    const items = element("ul", "", "behind");
+    items.append(...behind.map((one) => branch(one, data)));
+    item.append(items);
+  }
   return item;
 }
 
@@ -174,13 +213,31 @@ function show(data: Read): void {
   if (activity.figures.length > 0) {
     parts.push(figures(activity));
   }
-  for (const [group, sessions] of grouped(activity)) {
+  const tree = blockers(activity);
+  const inTree = new Set<string>();
+  const note = (all: Blocker[]): void => {
+    for (const { id, behind } of all) {
+      inTree.add(id);
+      note(behind);
+    }
+  };
+  note(tree);
+  for (const [group, found] of grouped(activity)) {
+    // The one that holds a lock is shown above those that wait for it, and only there.
+    const sessions = group === "waiting" ? found : found.filter(({ id }) => !inTree.has(id));
+    if (sessions.length === 0) {
+      continue;
+    }
     const { title, open } = GROUPS[group];
     const count = sessions.length.toLocaleString("en-US");
     const box = foldable(`group:${group}`, open, element("b", `${title} (${count})`));
     box.classList.add("group");
     const items = element("ul");
-    items.append(...sessions.map((session) => row(session, group, data)));
+    items.append(
+      ...(group === "waiting"
+        ? tree.map((one) => branch(one, data))
+        : sessions.map((session) => row(session, data))),
+    );
     box.append(items);
     parts.push(box);
   }
@@ -204,11 +261,66 @@ function show(data: Read): void {
     same.find(({ dataset }) => dataset["key"] === focused)?.focus();
   }
   every.value = String(data.every);
+  heaviest.hidden = false;
+  ({ language: spoken } = data);
+  heavyTitle.textContent = `Heaviest ${language === "mongodb" ? "operations" : "statements"}`;
   before = { activity, at: performance.now() };
 }
 
+const heaviest = find(".heaviest");
+const heavyTitle = element("b");
+const heavyBox = foldable("heaviest", false, heavyTitle);
+const heavyMessage = element("div", "", "message");
+heavyMessage.hidden = true;
+const heavyList = element("div");
+let spoken: Language = "sql";
+let counting = false;
+heavyBox.classList.add("group");
+heavyBox.append(heavyMessage, heavyList);
+heaviest.append(heavyBox);
+
+function askHeaviest(): void {
+  if (!heavyBox.open || counting) {
+    return;
+  }
+  counting = true;
+  if (heavyList.childElementCount === 0) {
+    showMessage(heavyMessage, "busy", "Reading what the server counted…");
+  }
+  vscode.postMessage({ type: "heaviest" });
+}
+
+function heavyRow(one: HeavyStatement): HTMLElement {
+  const [sum, detail] = costOf(one);
+  const words = element("span", "", "words");
+  words.append(element("b", sum), element("span", ` · ${detail}`), oneLine(one.statement));
+  const key = `heavy:${one.user ?? ""}:${one.database ?? ""}:${one.statement}`;
+  const box = foldable(key, false, words);
+  const inside = element("div", "", "inside");
+  inside.append(factsOf(heavyFacts(one, spoken)), element("p", "What ran:"), whole(one.statement));
+  box.append(inside);
+  const item = element("li");
+  item.append(box);
+  return item;
+}
+
+function showHeaviest({ statements, covers, notes }: Heaviest): void {
+  const parts: HTMLElement[] = [];
+  if (statements.length > 0) {
+    const items = element("ul");
+    items.append(...statements.map(heavyRow));
+    parts.push(element("p", `Those that took the most time in all. ${covers}`, "hint"), items);
+  } else {
+    parts.push(element("p", "The server gave none."));
+  }
+  parts.push(...notes.map((note) => element("p", note, "hint")));
+  heavyList.replaceChildren(...parts);
+}
+
+heavyBox.addEventListener("toggle", askHeaviest);
 again.addEventListener("click", () => {
   vscode.postMessage({ type: "again" });
+  askHeaviest();
 });
 every.addEventListener("change", () => {
   vscode.postMessage({ type: "every", seconds: Number(every.value) });
@@ -230,6 +342,15 @@ window.addEventListener("message", ({ data }: MessageEvent<ToActivity>) => {
       showMessage(message, "error", data.message);
       every.value = "0";
       break;
+    case "heaviest":
+      counting = false;
+      showMessage(heavyMessage, "ok", "");
+      showHeaviest(data.heaviest);
+      return;
+    case "heaviestFailed":
+      counting = false;
+      showMessage(heavyMessage, "error", data.message);
+      return;
   }
   // Not `disabled`: it would take the keyboard away at each refresh.
   again.setAttribute("aria-busy", String(data.type === "reading"));

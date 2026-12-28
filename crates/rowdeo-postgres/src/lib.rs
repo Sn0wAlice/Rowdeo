@@ -333,6 +333,10 @@ impl Session for PostgresSession {
     async fn activity(&self) -> Result<rowdeo_core::activity::Activity> {
         activity::read(&self.browse(&self.location[0]).await?.client).await
     }
+    async fn heaviest(&self) -> Result<rowdeo_core::activity::Heaviest> {
+        let connection = self.connector.connect(Some(&self.location[0])).await?;
+        activity::heaviest(&connection.client).await
+    }
     fn plan_end(&self, id: &str, end: End) -> Result<Planned> {
         activity::plan(id, end)
     }

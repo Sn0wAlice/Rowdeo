@@ -4,11 +4,13 @@
 use bson::{Bson, Document, doc};
 use rowdeo_core::{
     Error, Planned, Result,
-    activity::{Activity, End, Figure, Link, Replication, Running, State, Unit},
+    activity::{
+        Activity, End, Figure, HEAVIEST, Heaviest, Heavy, Link, Replication, Running, State, Unit,
+    },
 };
 
 use crate::{
-    client::{Client, opened},
+    client::{Catalog, Client, opened},
     describe::code,
     value::quoted,
 };
@@ -55,6 +57,18 @@ async fn operations(client: &mut Client, all: bool) -> Result<Vec<Document>> {
     Ok(found)
 }
 
+/// Without what the drivers and the servers add.
+fn written(command: &Document, op: &str, place: &str) -> String {
+    let mut command = command.clone();
+    for name in NOISE {
+        command.remove(name);
+    }
+    match command.is_empty() {
+        true => format!("{op} {place}"),
+        false => code(&Bson::Document(command)),
+    }
+}
+
 /// What a client asked, or `None`: servers also work for themselves, drivers always leave a `hello`
 /// open, replicas read the log, and the operation that reads this list is in it.
 fn running(operation: &Document) -> Option<Running> {
@@ -97,7 +111,6 @@ fn running(operation: &Document) -> Option<Running> {
         .get_document("cursor")
         .and_then(|cursor| cursor.get_document("originatingCommand"))
         .unwrap_or(command);
-    let mut command = command.clone();
     let name = command.keys().next().cloned().unwrap_or_default();
     let reads_this = command.get_array("pipeline").is_ok_and(|stages| {
         let first = stages.first().and_then(Bson::as_document);
@@ -108,9 +121,6 @@ fn running(operation: &Document) -> Option<Running> {
         || reads_this
     {
         return None;
-    }
-    for name in NOISE {
-        command.remove(name);
     }
     found.id = match operation.get("opid")? {
         // Through a router: its server, then its number.
@@ -129,10 +139,7 @@ fn running(operation: &Document) -> Option<Running> {
     found.waits = waits.map(|(_, words)| (*words).into());
     let op = text(operation, "op").unwrap_or_default();
     let place = text(operation, "ns").unwrap_or_default();
-    found.statement = Some(match command.is_empty() {
-        true => format!("{op} {place}"),
-        false => code(&Bson::Document(command)),
-    });
+    found.statement = Some(written(command, &op, &place));
     found.ends = &[End::Statement];
     Some(found)
 }
@@ -231,6 +238,77 @@ async fn replication(client: &mut Client) -> Result<Replication> {
         ),
         links: members.iter().map(|one| member(one, newest)).collect(),
     })
+}
+
+/// What the profiler of one database wrote: the same operation on the same fields goes together.
+async fn profiled(client: &mut Client, database: &str) -> Result<Vec<Heavy>> {
+    let first = doc! { "$first": { "$objectToArray": "$command" } };
+    let name = doc! { "$let": { "vars": { "first": first }, "in": "$$first.k" } };
+    // Renamed in MongoDB 8.
+    let shape = doc! { "$ifNull": ["$planCacheShapeHash", "$queryHash"] };
+    let day = doc! { "$subtract": ["$$NOW", 86_400_000] };
+    let pipeline = [
+        doc! { "$match": {
+            "ns": { "$ne": format!("{database}.system.profile") },
+            "$expr": { "$gte": ["$ts", day] },
+        } },
+        doc! { "$group": {
+            "_id": { "ns": "$ns", "op": "$op", "name": name, "shape": shape },
+            "runs": { "$sum": 1 },
+            "ms": { "$sum": "$millis" },
+            "slowest": { "$max": "$millis" },
+            "read": { "$sum": "$docsExamined" },
+            "returned": { "$sum": "$nreturned" },
+            "user": { "$first": "$user" },
+            "command": { "$first": "$command" },
+        } },
+        doc! { "$sort": { "ms": -1 } },
+        doc! { "$limit": HEAVIEST as i32 },
+    ];
+    let command =
+        doc! { "aggregate": "system.profile", "pipeline": pipeline.to_vec(), "cursor": {} };
+    let (mut cursor, mut all) = opened(client.ask(database, command).await?)?;
+    while cursor.id != 0 {
+        all.extend(client.more(&mut cursor, 1000).await?);
+    }
+    let empty = Document::new();
+    let read = all.iter().map(|one| {
+        let id = one.get_document("_id").unwrap_or(&empty);
+        let [op, place] = ["op", "ns"].map(|name| text(id, name).unwrap_or_default());
+        let command = one.get_document("command").unwrap_or(&empty);
+        let count = |name| number(one, &[name]);
+        Heavy {
+            statement: Heavy::cut(&written(command, &op, &place)),
+            user: text(one, "user"),
+            database: Some(database.into()),
+            runs: count("runs").unwrap_or(0.0),
+            seconds: count("ms").unwrap_or(0.0) / 1000.0,
+            slowest: count("slowest").map(|ms| ms / 1000.0),
+            read: count("read"),
+            returned: count("returned"),
+        }
+    });
+    Ok(read.collect())
+}
+
+pub async fn heaviest(client: &mut Client) -> Result<Heaviest> {
+    let mut found = Heaviest::default();
+    let databases = client.catalog("admin", Catalog::Databases).await?;
+    for database in databases.iter().filter_map(|one| text(one, "name")) {
+        // It has no profiler.
+        if database == "local" {
+            continue;
+        }
+        let read = profiled(client, &database).await;
+        let read = found.part(&database, read)?;
+        found.statements.extend(read);
+    }
+    found.keep_heaviest();
+    found.covers =
+        "The last 24 hours at most, on the server that answers: what its profiler still holds."
+            .into();
+    found.notes.push("MongoDB only writes them down in the databases whose profiler is on, and by default only the slow ones. An administrator turns it on, one database at a time, with db.setProfilingLevel(1). Each text is one of those counted together, with its own values.".into());
+    Ok(found)
 }
 
 pub async fn read(client: &mut Client) -> Result<Activity> {

@@ -32,6 +32,10 @@ fn a_read_only_connection_ends_nothing() {
         ours.map(|one| one["id"].clone())
     });
     let id = id.expect("the statement is not shown");
+    // It only reads, whether this server counts or says why it does not.
+    let heaviest = reader.ok("heaviest", json!({ "sessionId": "1" }));
+    let [statements, notes] = ["statements", "notes"].map(|name| heaviest[name].as_array());
+    assert!(!statements.unwrap().is_empty() || !notes.unwrap().is_empty());
     let mut ask = json!({ "sessionId": "1", "id": id, "end": "session" });
     let refused = reader.refused("reviewEnd", ask.clone());
     assert!(refused.contains("read-only"), "{refused}");

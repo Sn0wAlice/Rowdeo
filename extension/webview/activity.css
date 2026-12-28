@@ -33,6 +33,17 @@ header .select {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.behind {
+  margin: 0 0 8px 20px;
+  border-left: 1px solid var(--line);
+  padding-left: 8px;
+}
+.unlisted {
+  padding: 7px 4px;
+}
+.group > div > .hint {
+  margin-top: 8px;
+}
 .inside {
   padding: 4px 4px 14px 20px;
 }

@@ -69,7 +69,7 @@ Right-click a table in the tree to [change its columns, keys and indexes](https:
 
 [See the migrations](https://github.com/Sn0wAlice/Rowdeo/wiki/Migrations) of Flyway, Prisma or Rails that are applied, pending or failed, next to the files of your project.
 
-[See what the server does](https://github.com/Sn0wAlice/Rowdeo/wiki/Activity): sessions, locks, figures and replication, and stop what holds up the others.
+[See what the server does](https://github.com/Sn0wAlice/Rowdeo/wiki/Activity): sessions, who blocks whom, figures, replication and the heaviest statements, and stop what holds up the others.
 
 [Find your way in a big database](https://github.com/Sn0wAlice/Rowdeo/wiki/Browse-Tables#go-to-a-table): go to a table by its name, filter the tree, and group its tables by type or by prefix.
 

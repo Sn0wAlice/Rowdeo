@@ -374,6 +374,9 @@ impl Session for SqlServerSession {
     async fn activity(&self) -> Result<rowdeo_core::activity::Activity> {
         activity::read(&mut *self.browse().await?).await
     }
+    async fn heaviest(&self) -> Result<rowdeo_core::activity::Heaviest> {
+        activity::heaviest(&mut self.connector.connect(None).await?).await
+    }
     fn plan_end(&self, id: &str, _end: End) -> Result<Planned> {
         activity::plan(id)
     }

@@ -13,6 +13,13 @@ use crate::{
     describe::code,
 };
 
+const NOT_FOUND: &str = "26";
+
+/// Whether the collection went away since it was listed.
+fn is_gone<T>(read: &Result<T>) -> bool {
+    matches!(read, Err(Error::Server { code, .. }) if code.as_deref() == Some(NOT_FOUND))
+}
+
 pub async fn read(client: &mut Client, database: &str) -> Result<Found> {
     let collections = client
         .catalog(database, Catalog::Collections(None))
@@ -25,10 +32,18 @@ pub async fn read(client: &mut Client, database: &str) -> Result<Found> {
     let mut refusal = None;
     for collection in collections.collect::<Vec<_>>() {
         let path = vec![database.to_owned(), collection];
-        let own = client.catalog(database, Catalog::Indexes(&path[1])).await?;
+        let own = client.catalog(database, Catalog::Indexes(&path[1])).await;
+        if is_gone(&own) {
+            continue;
+        }
+        let own = own?;
         let mut uses = HashMap::new();
         if refusal.is_none() {
-            match client.catalog(database, Catalog::Uses(&path[1])).await {
+            let found = client.catalog(database, Catalog::Uses(&path[1])).await;
+            if is_gone(&found) {
+                continue;
+            }
+            match found {
                 Ok(found) => uses = count(&found),
                 Err(Error::Server { message, .. }) => refusal = Some(message),
                 Err(error) => return Err(error),

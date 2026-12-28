@@ -7,9 +7,11 @@ import type {
   ActivityLink,
   ActivitySession,
   EndReview,
+  HeavyStatement,
   Language,
 } from "../src/messages.ts";
 import { sizeOf } from "./indexing.ts";
+import { timeText } from "./planning.ts";
 
 /** What the server lists: some only have statements. */
 export function nounOf(language: Language, ends: ActivityEnd[]): "session" | "query" | "operation" {
@@ -43,7 +45,7 @@ const LOCK = /^(Lock:|Waiting for .*lock|a (row )?lock$)/i;
 export type Group = "waiting" | "running" | "open" | "idle" | "hidden";
 
 export const GROUPS: Record<Group, { title: string; open: boolean }> = {
-  waiting: { title: "Waiting for a lock", open: true },
+  waiting: { title: "Waiting for a lock, under the one that holds it", open: true },
   running: { title: "Running", open: true },
   open: { title: "Doing nothing, with a transaction open", open: true },
   idle: { title: "Idle", open: false },
@@ -67,6 +69,72 @@ export function grouped(activity: Activity): [Group, ActivitySession[]][] {
         .sort((a, b) => (b.seconds ?? -1) - (a.seconds ?? -1)),
     ])
     .filter(([, sessions]) => sessions.length > 0);
+}
+
+/** One that holds a lock or waits for one, and those that wait behind it. */
+export interface Blocker {
+  id: string;
+  /** Null when the server names no session, or one that is not in its list. */
+  session: ActivitySession | null;
+  behind: Blocker[];
+}
+
+/**
+ * Who blocks whom: at the top, those that wait for nobody that the server names. One that waits for
+ * several is shown once, as near to the top as it can be: its own line names them all.
+ */
+export function blockers(activity: Activity): Blocker[] {
+  const sessions = new Map(activity.sessions.map((session) => [session.id, session]));
+  const locks = activity.locks ?? [];
+  const waits = new Set([
+    ...activity.sessions.filter((one) => groupOf(one, activity) === "waiting").map(({ id }) => id),
+    ...locks.map(({ waiting }) => waiting),
+  ]);
+  const held = new Set(locks.filter(({ by }) => by.length > 0).map(({ waiting }) => waiting));
+  const seen = new Set<string>();
+  const place = (id: string): Blocker => {
+    seen.add(id);
+    return { id, session: sessions.get(id) ?? null, behind: [] };
+  };
+  const all = [...new Set([...locks.flatMap(({ by }) => by), ...waits])];
+  const tops = all.filter((id) => !held.has(id)).map(place);
+  const fill = (level: Blocker[]): void => {
+    for (let next = level; next.length > 0; next = next.flatMap(({ behind }) => behind)) {
+      for (const one of next) {
+        for (const { waiting, by } of locks) {
+          if (by.includes(one.id) && !seen.has(waiting)) {
+            one.behind.push(place(waiting));
+          }
+        }
+      }
+    }
+  };
+  fill(tops);
+  // They wait for each other, until the server ends one.
+  for (const id of all) {
+    if (!seen.has(id)) {
+      const top = place(id);
+      tops.push(top);
+      fill([top]);
+    }
+  }
+  const most = new Map(tops.map(({ id }) => [id, heldUp(id, activity).size]));
+  return tops.sort((a, b) => (most.get(b.id) ?? 0) - (most.get(a.id) ?? 0));
+}
+
+/** All those that go on once this one lets go, even behind another. */
+export function heldUp(id: string, { locks }: Activity): Set<string> {
+  const found = new Set([id]);
+  // A set also gives what is added to it on the way.
+  for (const holder of found) {
+    for (const { waiting, by } of locks ?? []) {
+      if (by.includes(holder)) {
+        found.add(waiting);
+      }
+    }
+  }
+  found.delete(id);
+  return found;
 }
 
 /** Who it is, in a few words. */
@@ -101,7 +169,8 @@ function several(count: number, noun: string): string {
 }
 
 /** Who is in its way, then whom it holds up. */
-export function waiting(session: ActivitySession, { locks, sessions }: Activity): string[] {
+export function waiting(session: ActivitySession, activity: Activity): string[] {
+  const { locks, sessions } = activity;
   const said = (locks ?? []).flatMap(({ waiting: id, by, on, mode }) => {
     if (id !== session.id) {
       return [];
@@ -114,14 +183,16 @@ export function waiting(session: ActivitySession, { locks, sessions }: Activity)
     const from = holders.length > 0 ? `, held by ${holders.join(" and ")}` : "";
     return [`Waits for ${what.join(" ") || "a lock"}${from}`];
   });
-  const held = new Set(
-    (locks ?? []).filter(({ by }) => by.includes(session.id)).map(({ waiting: id }) => id),
-  ).size;
   return [
     ...said,
     ...(said.length === 0 && session.waits !== null ? [`Waits: ${session.waits}`] : []),
-    ...(held > 0 ? [`Holds up ${several(held, "other")}`] : []),
+    ...holding(session.id, activity),
   ];
+}
+
+export function holding(id: string, activity: Activity): string[] {
+  const held = heldUp(id, activity).size;
+  return held > 0 ? [`Holds up ${several(held, "other")}`] : [];
 }
 
 export function summary(activity: Activity, noun: string): [string, ...string[]] {
@@ -185,6 +256,32 @@ export function linkFacts({ state, seconds, bytes }: ActivityLink): string {
     ...(seconds === null ? [] : [seconds < 1 ? "up to date" : `${lasting(seconds)} late`]),
     ...(bytes === null || bytes === 0 ? [] : [`${sizeOf(bytes)} behind`]),
   ].join(" · ");
+}
+
+const took = (seconds: number): string =>
+  seconds < 60 ? timeText(seconds * 1000) : lasting(seconds);
+
+/** The sum first: a fast statement that never stops can cost more than a slow one. */
+export function costOf({ runs, seconds, slowest }: HeavyStatement): [string, string] {
+  const each = runs > 1 ? [`${took(seconds / runs)} on average`] : [];
+  const worst = runs > 1 && slowest !== null ? [`${took(slowest)} at most`] : [];
+  return [`${took(seconds)} in all`, [several(runs, "run"), ...each, ...worst].join(" · ")];
+}
+
+export function heavyFacts(
+  { user, database, read, returned }: HeavyStatement,
+  language: Language,
+): [string, string][] {
+  const what = language === "mongodb" ? "Documents" : "Rows";
+  const count = (value: number | null): string | null =>
+    value === null ? null : Math.round(value).toLocaleString("en-US");
+  const facts: [string, string | null][] = [
+    ["User", user],
+    ["Database", database],
+    [`${what} read`, count(read)],
+    [`${what} returned`, count(returned)],
+  ];
+  return facts.filter((fact): fact is [string, string] => fact[1] !== null);
 }
 
 /** In the confirmation, a longer one hides the rest. */

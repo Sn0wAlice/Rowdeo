@@ -1444,6 +1444,47 @@ async fn shows_and_ends_what_runs() {
     rowdeo_testkit::run(&mut execution, &drop).await.unwrap();
 }
 
+/// In a database of its own: an extension puts views where other tests count them.
+#[tokio::test]
+async fn counts_the_heaviest_statements() {
+    let session = connect(false).await;
+    let mut execution = session.open().await.unwrap();
+    let name = format!("heaviest_{}", std::process::id());
+    let make = format!("CREATE DATABASE {name}");
+    rowdeo_testkit::run(&mut execution, &make).await.unwrap();
+    let inside = async |read_only| {
+        let config = ConnectConfig {
+            database: Some(name.clone()),
+            ..config(read_only)
+        };
+        let session = rowdeo_testkit::connect(&PostgresDriver, "postgres", config).await;
+        session.unwrap()
+    };
+    {
+        let (writer, reader) = (inside(false).await, inside(true).await);
+        let found = reader.heaviest().await.unwrap();
+        assert!(found.statements.is_empty() && found.notes[0].contains("CREATE EXTENSION"));
+        let mut own = writer.open().await.unwrap();
+        for sql in [
+            r#"CREATE SCHEMA "odd ""name""#,
+            r#"CREATE EXTENSION pg_stat_statements SCHEMA "odd ""name""#,
+        ] {
+            rowdeo_testkit::run(&mut own, sql).await.unwrap();
+        }
+        rowdeo_testkit::check_heaviest(
+            &PostgresDriver,
+            "postgres",
+            [&*writer, &*reader],
+            &[],
+            "SELECT pg_sleep(2) AS NAME",
+            Some("shared_preload_libraries"),
+        )
+        .await;
+    }
+    let drop = format!("DROP DATABASE {name} WITH (FORCE)");
+    rowdeo_testkit::run(&mut execution, &drop).await.unwrap();
+}
+
 #[tokio::test]
 async fn makes_and_drops_accounts() {
     rowdeo_testkit::check_access(rowdeo_testkit::Door {

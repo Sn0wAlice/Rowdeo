@@ -1427,6 +1427,20 @@ async fn shows_and_ends_what_runs() {
     run(&mut execution, &drop).await.unwrap();
 }
 
+/// The Query Store is on by default since 2022. It leaves out a statement that reads nothing. The
+/// name is that of a table: with another alias, the statement counts as the one of an earlier run.
+#[tokio::test]
+async fn counts_the_heaviest_statements() {
+    let (session, reader) = (connect(false).await, connect(true).await);
+    let sql = "SELECT count_big(*) FROM (SELECT TOP (60000000) 1 AS x
+        FROM sys.all_columns a, sys.all_columns b, sys.all_columns c) t
+        WHERE NOT EXISTS (SELECT 1 FROM #NAME) OPTION (MAXDOP 1)";
+    let sessions = [&*session, &*reader];
+    let before = ["CREATE TABLE #NAME (id int)"];
+    rowdeo_testkit::check_heaviest(&SqlServerDriver, "sqlserver", sessions, &before, sql, None)
+        .await;
+}
+
 #[tokio::test]
 async fn reads_the_migrations() {
     let _changing = CHANGING.lock().await;

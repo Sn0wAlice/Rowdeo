@@ -5,7 +5,9 @@ use std::collections::HashMap;
 
 use rowdeo_core::{
     Cell, Error, Planned, Result,
-    activity::{Activity, End, Figure, Link, Lock, Replication, Running, Unit},
+    activity::{
+        Activity, End, Figure, HEAVIEST, Heaviest, Heavy, Link, Lock, Replication, Running, Unit,
+    },
 };
 
 use crate::client::{Client, Reply};
@@ -228,6 +230,43 @@ async fn replication(client: &mut Client, list: &str, mariadb: bool) -> Result<R
         role: role.into(),
         links: sources.into_iter().map(source).chain(readers).collect(),
     })
+}
+
+/// The server only makes room for so many: the others are counted together, without a text. MariaDB
+/// reads the limit as a comment.
+const DIGESTS: &str = "SELECT /*+ MAX_EXECUTION_TIME(20000) */
+        CASE WHEN DIGEST IS NULL THEN '(all the statements that the server had no more room for)'
+            ELSE DIGEST_TEXT END,
+        NULL, SCHEMA_NAME, COUNT_STAR, SUM_TIMER_WAIT / 1e12, MAX_TIMER_WAIT / 1e12,
+        SUM_ROWS_EXAMINED, SUM_ROWS_SENT
+    FROM performance_schema.events_statements_summary_by_digest
+    ORDER BY SUM_TIMER_WAIT DESC LIMIT";
+
+/// The other table does not count those that a program prepared first. This one forgets them when
+/// they close, and MariaDB did not count those of a text in it.
+const PREPARED: &str = "SELECT /*+ MAX_EXECUTION_TIME(20000) */ SQL_TEXT, NULL, NULL,
+        SUM(COUNT_EXECUTE), SUM(SUM_TIMER_EXECUTE) / 1e12, MAX(MAX_TIMER_EXECUTE) / 1e12,
+        SUM(SUM_ROWS_EXAMINED), SUM(SUM_ROWS_SENT)
+    FROM performance_schema.prepared_statements_instances
+    WHERE COUNT_EXECUTE > 0 GROUP BY SQL_TEXT ORDER BY 5 DESC LIMIT";
+
+pub async fn heaviest(client: &mut Client) -> Result<Heaviest> {
+    let mut found = Heaviest::default();
+    let on = rows(client, "SELECT @@performance_schema").await?;
+    if on.first().and_then(|row| row.first()?.as_deref()) != Some("1") {
+        found.notes.push("The server counts them in performance_schema, which is off. An administrator sets performance_schema=ON in the settings of the server, then restarts it.".into());
+        return Ok(found);
+    }
+    for (what, sql) in [("Statements", DIGESTS), ("Prepared statements", PREPARED)] {
+        let read = rows(client, &format!("{sql} {HEAVIEST}")).await;
+        let read = found.part(what, read)?.into_iter();
+        found.statements.extend(read.map(Heavy::read));
+    }
+    found.keep_heaviest();
+    found.covers =
+        "Since the server started, or since an administrator emptied these counters.".into();
+    found.notes.push("Those that a program prepares can be missing from this list, above all when it closes them after each run.".into());
+    Ok(found)
 }
 
 pub async fn read(client: &mut Client, mariadb: bool) -> Result<Activity> {

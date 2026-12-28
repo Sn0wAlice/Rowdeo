@@ -419,6 +419,9 @@ impl Session for MongoSession {
         // The tree view does not wait for it.
         activity::read(&mut self.connector.connect().await?).await
     }
+    async fn heaviest(&self) -> Result<rowdeo_core::activity::Heaviest> {
+        activity::heaviest(&mut self.connector.connect().await?).await
+    }
     fn plan_end(&self, id: &str, _end: End) -> Result<Planned> {
         Ok(activity::plan(id))
     }
