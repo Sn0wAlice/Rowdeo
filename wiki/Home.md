@@ -17,6 +17,7 @@ Rowdeo is in beta. [Install it](Getting-Started#install) from the VS Code Market
 | [Browse tables](Browse-Tables) | The tree, the table tab, filters, sorting and search. |
 | [Filter rows](Filters) | By column, by period, with your own `WHERE`, and saved filters. |
 | [Search a database](Search) | Find a value, a table or a column anywhere in a connection. |
+| [See tables as a diagram](Diagrams) | The tables of a schema and their links, to read or to export as a PDF, an image or a web page. |
 | [Follow relations](Follow-Relations) | From a row to the ones it is linked to, in other tables. |
 | [Explore a table](Explore-Tables) | A table as a dashboard: totals, charts, and filters in a click. |
 | [Edit rows](Edit-Rows) | Change, add and delete rows, and review the SQL before it runs. |

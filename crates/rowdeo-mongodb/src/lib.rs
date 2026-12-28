@@ -30,7 +30,7 @@ use rowdeo_core::{
     Container, Design, Driver, Editing, Effect, Error, Execution, Exploration, ExploreQuery,
     Filters, Import, ImportPlan, ImportTable, Kind, Language, Node, NodeKind, Planned, Product,
     Relation, Result, Search, Session, Shape as Held, Syntax, TableQuery, Target, Work,
-    async_trait, cluster::Pasted, filter::Test, keep::Kept, relations,
+    async_trait, cluster::Pasted, diagram::Overview, filter::Test, keep::Kept, relations,
 };
 use tokio::sync::Mutex;
 
@@ -79,6 +79,7 @@ const fn product(id: &'static str, name: &'static str) -> Product {
             actions: action::ACTIONS,
             indexes: true,
             editor: design::EDITOR,
+            diagram: Some(Container::Database),
         },
     }
 }
@@ -182,6 +183,19 @@ impl MongoSession {
             *client = self.connector.connect().await?;
         }
         client.catalog(database, catalog).await
+    }
+
+    /// Without the views: one would only repeat its collection, and may be slow to read.
+    async fn collections(&self, database: &str) -> Result<Vec<String>> {
+        let found = self.catalog(database, Catalog::Collections(None)).await?;
+        let names = found
+            .iter()
+            .filter(|one| matches!(one.get_str("type"), Ok("collection")))
+            .filter_map(|one| one.get_str("name").ok())
+            .filter(|name| !name.starts_with("system."));
+        let mut names: Vec<_> = names.map(str::to_owned).collect();
+        names.sort();
+        Ok(names)
     }
 
     /// The first documents: nothing declares the fields of a collection.
@@ -363,13 +377,9 @@ impl Session for MongoSession {
     /// Only guesses: nothing is ever declared.
     async fn relations(&self, path: &[String]) -> Result<Vec<Relation>> {
         let (database, collection) = table_path(path)?;
-        let found = self.catalog(database, Catalog::Collections(None)).await?;
-        // A view would only repeat its collection, and may be slow to read.
-        let others = found
-            .iter()
-            .filter(|one| matches!(one.get_str("type"), Ok("collection")));
-        let others = others.filter_map(|one| one.get_str("name").ok());
-        let others = others.filter(|name| *name != collection && !name.starts_with("system."));
+        let found = self.collections(database).await?;
+        let others = found.iter().map(|name| &**name);
+        let others = others.filter(|name| *name != collection);
         let all: Vec<_> = [collection].into_iter().chain(others).collect();
         // The tree view does not wait for it.
         let mut client = self.connector.connect().await?;
@@ -383,6 +393,16 @@ impl Session for MongoSession {
         };
         // The tree view does not wait for it.
         indexes::read(&mut self.connector.connect().await?, database).await
+    }
+
+    async fn overview(&self, path: &[String]) -> Result<Overview> {
+        let [database] = path else {
+            return Err(Error::Unsupported("this is not a database".into()));
+        };
+        let found = self.collections(database).await?;
+        let all: Vec<_> = found.iter().map(|name| &**name).collect();
+        let mut client = self.connector.connect().await?;
+        describe::overview(&mut client, database, &all).await
     }
 
     async fn definition(&self, path: &[String]) -> Result<Option<String>> {

@@ -1,6 +1,8 @@
 //! Links between tables: the foreign keys that the database declares, and those that the names of
 //! the columns suggest. The drivers read the catalog, and what it means is decided here.
 
+use std::collections::{HashMap, HashSet};
+
 use serde::Serialize;
 
 use crate::{Cell, Column, Driver, Error, Result, filter::Test};
@@ -62,16 +64,18 @@ pub fn relations(
     keys: &[ForeignKey],
     identifiers: &[Identifier],
 ) -> Vec<Relation> {
-    let Some((table, parent)) = path.split_last() else {
+    let Some((_, parent)) = path.split_last() else {
         return vec![];
     };
+    let guesses = guesses(parent, keys, identifiers);
+    let declared = keys.iter().map(|key| (key, false));
     let mut relations = vec![];
-    for key in keys {
+    for (key, guessed) in declared.chain(guesses.iter().map(|key| (key, true))) {
         if key.from == path {
             relations.push(Relation {
                 path: key.to.clone(),
                 incoming: false,
-                guessed: false,
+                guessed,
                 columns: key.columns.clone(),
                 others: key.others.clone(),
             });
@@ -80,56 +84,77 @@ pub fn relations(
             relations.push(Relation {
                 path: key.from.clone(),
                 incoming: true,
-                guessed: false,
+                guessed,
                 columns: key.others.clone(),
                 others: key.columns.clone(),
             });
-        }
-    }
-    let next_to_it = |table: &String| [parent, std::slice::from_ref(table)].concat();
-    // What the database says of a column leaves nothing to guess.
-    let is_free = |id: &Identifier| {
-        let from = next_to_it(&id.table);
-        let mut declared = keys.iter().filter(|key| key.from == from);
-        !declared.any(|key| key.columns.contains(&id.column))
-    };
-    let guess = |incoming: bool, here: &Identifier, there: &Identifier| Relation {
-        path: next_to_it(&there.table),
-        incoming,
-        guessed: true,
-        columns: vec![here.column.clone()],
-        others: vec![there.column.clone()],
-    };
-    for here in identifiers.iter().filter(|id| id.table == *table) {
-        for there in identifiers {
-            if suggests(here, there) && is_free(here) {
-                relations.push(guess(false, here, there));
-            }
-            if suggests(there, here) && is_free(there) {
-                relations.push(guess(true, here, there));
-            }
         }
     }
     relations.sort_by_key(|relation| (relation.guessed, relation.incoming));
     relations
 }
 
-/// `user_id` of any table suggests `id`, `_id` or `user_id`, of `user` or `users`.
-fn suggests(from: &Identifier, to: &Identifier) -> bool {
+/// What the names suggest between the tables of `parent`. What the database says of a column leaves
+/// nothing to guess.
+pub fn guesses(
+    parent: &[String],
+    keys: &[ForeignKey],
+    identifiers: &[Identifier],
+) -> Vec<ForeignKey> {
+    let next_to_it = |table: &String| [parent, std::slice::from_ref(table)].concat();
+    let declared: HashSet<_> = keys
+        .iter()
+        .flat_map(|key| key.columns.iter().map(move |column| (&*key.from, column)))
+        .collect();
+    let mut tables: HashMap<String, Vec<&Identifier>> = HashMap::new();
+    for id in identifiers {
+        tables.entry(plain(&id.table)).or_default().push(id);
+    }
+    let mut guesses = vec![];
+    for from in identifiers {
+        let Some(name) = named(from).map(plain) else {
+            continue;
+        };
+        let path = next_to_it(&from.table);
+        if declared.contains(&(&*path, &from.column)) {
+            continue;
+        }
+        for table in spellings(&name) {
+            for to in tables.get(&table).into_iter().flatten() {
+                if suggests(from, to) {
+                    guesses.push(ForeignKey {
+                        from: path.clone(),
+                        columns: vec![from.column.clone()],
+                        to: next_to_it(&to.table),
+                        others: vec![to.column.clone()],
+                    });
+                }
+            }
+        }
+    }
+    guesses
+}
+
+/// What an identifier calls the table it refers to.
+fn named(from: &Identifier) -> Option<&str> {
     // A type of its own says as much as the end of the name: `author`, of type objectId.
     let whole = from.type_name == "objectId" && from.column != "_id";
-    let Some(name) = without_id(&from.column).or_else(|| whole.then_some(&*from.column)) else {
+    without_id(&from.column).or_else(|| whole.then_some(&*from.column))
+}
+
+/// `category` may be the name of the table `category` or `categories`.
+fn spellings(name: &str) -> Vec<String> {
+    let mut all = vec![name.to_owned(), format!("{name}s"), format!("{name}es")];
+    all.extend(name.strip_suffix('y').map(|start| format!("{start}ies")));
+    all
+}
+
+/// `user_id` of any table suggests `id`, `_id` or `user_id`, of `user` or `users`.
+fn suggests(from: &Identifier, to: &Identifier) -> bool {
+    let Some(name) = named(from) else {
         return false;
     };
-    let (name, table) = (plain(name), plain(&to.table));
-    let named = table == name
-        || table
-            .strip_prefix(&*name)
-            .is_some_and(|end| end == "s" || end == "es")
-        || name
-            .strip_suffix('y')
-            .is_some_and(|start| table == format!("{start}ies"));
-    named
+    spellings(&plain(name)).contains(&plain(&to.table))
         && from.table != to.table
         && (to.column.eq_ignore_ascii_case("id") || to.column == "_id" || to.column == from.column)
         && family(&from.type_name) == family(&to.type_name)

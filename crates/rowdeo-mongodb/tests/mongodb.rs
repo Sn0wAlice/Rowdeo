@@ -8,6 +8,7 @@ use std::{sync::Arc, time::Duration};
 use rowdeo_core::{
     ALL_ROWS, Action, Applied, Cell, Change, Column, ConnectConfig, Driver, Editing, Error, Node,
     NodeKind, READ_ONLY_REFUSAL, Result, Secret, Session, Sort, TableQuery, Tls, Values, action,
+    diagram,
     filter::{self, Test},
     relations,
 };
@@ -761,6 +762,38 @@ async fn links(session: &Arc<dyn Session>) {
             "reviews.book_id > books._id",
         ]
     );
+    let parent = path("books")[..1].to_vec();
+    let diagram = diagram::draw(&parent, session.overview(&parent).await.unwrap());
+    assert!(diagram.sampled && diagram.unread.is_empty());
+    let named = |at: usize| &*diagram.tables[at].path[1];
+    let mut drawn: Vec<_> = diagram
+        .links
+        .iter()
+        .map(|link| {
+            assert!(link.guessed);
+            let (from, to) = (named(link.from), named(link.to));
+            format!("{from}.{} > {to}.{}", link.columns[0], link.others[0])
+        })
+        .collect();
+    drawn.sort();
+    assert_eq!(
+        drawn,
+        [
+            "authors.countryId > countries._id",
+            "books.author > authors._id",
+            "reviews.book_id > books._id",
+        ]
+    );
+    let authors = diagram
+        .tables
+        .iter()
+        .find(|table| table.path[1] == "authors");
+    let first = &authors.unwrap().columns[0];
+    assert_eq!(
+        (&*first.name, &*first.type_name, first.key),
+        ("_id", "objectId", true)
+    );
+    assert!(diagram.tables.iter().any(|table| table.path[1] == "empty"));
     let author = Column {
         name: "_id".into(),
         type_name: "objectId".into(),

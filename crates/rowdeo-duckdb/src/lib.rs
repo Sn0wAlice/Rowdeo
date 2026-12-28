@@ -29,6 +29,7 @@ use rowdeo_core::{
     async_trait,
     backup::{Contents, Copied, Copying, Place as Where},
     design::carry_out,
+    diagram::Overview,
     finish,
     lex::parameter_names,
     search::Holds,
@@ -58,6 +59,7 @@ const DATABASE: Capabilities = Capabilities {
     actions: action::ACTIONS,
     indexes: true,
     editor: design::EDITOR,
+    diagram: Some(Container::Schema),
 };
 
 const DATA: Capabilities = Capabilities {
@@ -70,6 +72,7 @@ const DATA: Capabilities = Capabilities {
     actions: Actions::NONE,
     indexes: false,
     editor: None,
+    diagram: None,
     ..DATABASE
 };
 
@@ -345,6 +348,10 @@ impl Session for DuckDbSession {
             return Err(Error::Unsupported("this holds no table".into()));
         };
         indexes::read(&self.connect()?, schema).await
+    }
+
+    async fn overview(&self, path: &[String]) -> Result<Overview> {
+        introspect::overview(&self.connect()?, path).await
     }
 
     async fn definition(&self, path: &[String]) -> Result<Option<String>> {

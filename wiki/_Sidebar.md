@@ -8,6 +8,7 @@
 - [Browse tables](Browse-Tables)
 - [Filter rows](Filters)
 - [Search a database](Search)
+- [See tables as a diagram](Diagrams)
 - [Follow relations](Follow-Relations)
 - [Explore a table](Explore-Tables)
 - [Edit rows](Edit-Rows)

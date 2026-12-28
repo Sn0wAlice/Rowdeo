@@ -20,10 +20,10 @@ use std::{sync::Arc, time::Duration};
 use client::Client;
 use execution::SqlServerExecution;
 use rowdeo_core::{
-    ALL_ROWS, Action, Address, Applied, Capabilities, Cell, Change, Changes, ConnectConfig, Design,
-    Dialect, Driver, Editing, Error, Execution, Exploration, ExploreQuery, Filters, Kind, Node,
-    NodeKind, Place, Planned, Product, Relation, Result, Search, Session, Syntax, TableQuery,
-    Target, Work, async_trait, import::hexadecimal,
+    ALL_ROWS, Action, Address, Applied, Capabilities, Cell, Change, Changes, ConnectConfig,
+    Container, Design, Dialect, Driver, Editing, Error, Execution, Exploration, ExploreQuery,
+    Filters, Kind, Node, NodeKind, Place, Planned, Product, Relation, Result, Search, Session,
+    Syntax, TableQuery, Target, Work, async_trait, diagram::Overview, import::hexadecimal,
 };
 use tokio::{
     sync::{Mutex, MutexGuard},
@@ -76,6 +76,7 @@ const PRODUCTS: &[Product] = &[Product {
         actions: action::ACTIONS,
         indexes: true,
         editor: design::EDITOR,
+        diagram: Some(Container::Schema),
     },
 }];
 
@@ -297,6 +298,10 @@ impl Session for SqlServerSession {
             return Err(Error::Unsupported("this holds no table".into()));
         };
         indexes::read(&mut *self.browse().await?, database, schema).await
+    }
+
+    async fn overview(&self, path: &[String]) -> Result<Overview> {
+        introspect::overview(&mut *self.browse().await?, path).await
     }
 
     async fn definition(&self, path: &[String]) -> Result<Option<String>> {

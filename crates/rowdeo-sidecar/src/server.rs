@@ -21,7 +21,7 @@ use rowdeo_core::{
     Execution, ExploreQuery, NodeKind, Product, READ_ONLY_REFUSAL, Session, TableQuery, Target,
     Transaction, Values, action, async_trait,
     backup::{Copying, Place},
-    compose, design, filter,
+    compose, design, diagram, filter,
     import::is_bytes,
     indexes, keep, layout,
     lex::{self, Control, Token},
@@ -710,6 +710,7 @@ impl Server {
             "preview" => rpc::params(params).and_then(|p| self.preview(p)),
             "apply" => rpc::params(params).and_then(|p| self.apply(p)),
             "search" => rpc::params(params).and_then(|p| self.search(p)),
+            "diagram" => rpc::params(params).and_then(|p| self.diagram(p)),
             "relations" => rpc::params(params).and_then(|p| self.relations(p)),
             "definition" => rpc::params(params).and_then(|p| self.definition(p)),
             "scripts" => rpc::params(params).and_then(|p| self.scripts(p)),
@@ -1260,6 +1261,16 @@ impl Server {
             async move { Ok(json!({ "relations": session.relations(&params.path).await? })) }
                 .boxed(),
         )
+    }
+
+    /// The tables of a schema and their links, declared or guessed.
+    fn diagram(&self, params: IntrospectParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let session = self.session(&params.session_id)?.session;
+        Ok(async move {
+            let overview = session.overview(&params.path).await?;
+            Ok(json!(diagram::draw(&params.path, overview)))
+        }
+        .boxed())
     }
 
     /// Reads the catalog only: `table` then runs the filter that this returns.
@@ -2555,6 +2566,7 @@ mod tests {
     use rowdeo_core::{
         Actions, Applied, Capabilities, Dialect, Editing, Exploration, Kind, Node, Place, Planned,
         Relation, Result, Way,
+        diagram::{Field, Overview},
         explore::{Explored, Measure, Scope},
         filter::{Filters, Subject},
         split_statements,
@@ -2613,6 +2625,7 @@ mod tests {
                         },
                         indexes: false,
                         editor: None,
+                        diagram: None,
                     },
                 }]
             }
@@ -2686,6 +2699,17 @@ mod tests {
                 columns: vec!["id".into()],
                 others: vec!["a_id".into()],
             }])
+        }
+        async fn overview(&self, path: &[String]) -> Result<Overview> {
+            let field = Field {
+                name: "id".into(),
+                type_name: "int".into(),
+                key: true,
+            };
+            Ok(Overview {
+                tables: diagram::tables(path, [("t".to_owned(), field)]),
+                ..Overview::default()
+            })
         }
         async fn filters(&self, _: &[String]) -> Result<Filters> {
             let subject = |(name, measure): (&str, Measure)| {
@@ -3151,6 +3175,16 @@ mod tests {
             "columns": ["id"], "others": ["a_id"],
         }] });
         assert_eq!(client.ok("relations", table).await, expected);
+        let schema = json!({ "sessionId": "1", "path": ["s"] });
+        let expected = json!({
+            "tables": [{
+                "path": ["s", "t"],
+                "columns": [{ "name": "id", "typeName": "int", "key": true }],
+                "outside": false,
+            }],
+            "links": [], "sampled": false, "unread": [],
+        });
+        assert_eq!(client.ok("diagram", schema).await, expected);
         let column = |name: &str| json!({ "name": name, "typeName": "int" });
         let columns = [column("a"), column("b\"")];
         let mut params = json!({ "sessionId": "1", "columns": columns, "row": ["1", "2"] });

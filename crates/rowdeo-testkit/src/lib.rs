@@ -10,6 +10,7 @@ use rowdeo_core::{
     action::{self, Review},
     compose::{self, Composed, Draft, Join, Pair, SortBy, Summary, Value},
     design::{self, Drafted, Field, Order, Part, PartKind, Sorted, Work},
+    diagram,
     explore::{Measure, Scope},
     filter::{self, Test},
     indexes::{self, Finding, Fix, Why},
@@ -1202,6 +1203,48 @@ pub async fn check_relations(
         let first_guess = found.iter().position(|relation| relation.guessed);
         let guesses = &found[first_guess.unwrap_or(found.len())..];
         assert!(guesses.iter().all(|relation| relation.guessed), "{found:?}");
+    }
+    if product.capabilities.diagram.is_some() {
+        let parent: Vec<_> = parent.iter().map(ToString::to_string).collect();
+        let diagram = diagram::draw(&parent, session.overview(&parent).await.unwrap());
+        let named = |at: usize| diagram.tables[at].path.last().unwrap().as_str();
+        for (table, columns, key) in [
+            ("nav_customers", vec!["id", "sponsor_id"], vec!["id"]),
+            ("nav_orders", vec!["id", "nav_customer_id"], vec!["id"]),
+            (
+                "nav_batches",
+                vec!["region", "code"],
+                vec!["region", "code"],
+            ),
+        ] {
+            let found = diagram.tables.iter().find(|one| one.path == path(table));
+            let found = found.unwrap_or_else(|| panic!("no {table} in {diagram:?}"));
+            let names: Vec<_> = found.columns.iter().map(|c| &*c.name).collect();
+            let keys = found.columns.iter().filter(|c| c.key);
+            let keys: Vec<_> = keys.map(|c| &*c.name).collect();
+            assert!(!found.outside && found.columns.iter().all(|c| !c.type_name.is_empty()));
+            assert_eq!((names, keys), (columns, key), "{table}");
+        }
+        let ours = diagram.links.iter().filter(|link| {
+            let ours = |at| named(at).starts_with("nav_");
+            ours(link.from) || ours(link.to)
+        });
+        let mut links = 0;
+        for link in ours {
+            let is = |(table, relation, _): &&(&str, Relation, _)| {
+                !relation.incoming
+                    && *table == named(link.from)
+                    && relation.path == diagram.tables[link.to].path
+                    && (&relation.columns, &relation.others) == (&link.columns, &link.others)
+                    && relation.guessed == link.guessed
+            };
+            assert!(expected.iter().any(|one| is(&one)), "{link:?}");
+            links += 1;
+        }
+        let outgoing = expected
+            .iter()
+            .filter(|(_, relation, _)| !relation.incoming);
+        assert_eq!(links, outgoing.count());
     }
     for (table, relation, (row, count)) in &expected {
         let rows = |table: Vec<String>, filter: &str| TableQuery {

@@ -25,8 +25,8 @@ use rowdeo_core::{
     Design, Dialect, Driver, Editing, Error, Execution, Exploration, ExploreQuery, Filters, Gap,
     Import, ImportPlan, ImportTable, Kind, Node, NodeKind, Place, Planned, Product,
     READ_ONLY_REFUSAL, Relation, Result, Search, Session, Shape, Syntax, TableQuery, Target, Tls,
-    Way, Work, async_trait, design::carry_out, finish, layout::layout, number_after, search::Holds,
-    split_statements, tls_config,
+    Way, Work, async_trait, design::carry_out, diagram::Overview, finish, layout::layout,
+    number_after, search::Holds, split_statements, tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{net::TcpStream, sync::Mutex, time::timeout};
@@ -76,6 +76,7 @@ const PRODUCTS: &[Product] = &[Product {
         actions: action::ACTIONS,
         indexes: true,
         editor: design::EDITOR,
+        diagram: Some(Container::Database),
     },
 }];
 
@@ -278,6 +279,10 @@ impl Session for ClickHouseSession {
             return Err(Error::Unsupported("this holds no table".into()));
         };
         indexes::read(&self.browse().await?.client, database).await
+    }
+
+    async fn overview(&self, path: &[String]) -> Result<Overview> {
+        introspect::overview(&self.browse().await?.client, path).await
     }
 
     async fn definition(&self, path: &[String]) -> Result<Option<String>> {

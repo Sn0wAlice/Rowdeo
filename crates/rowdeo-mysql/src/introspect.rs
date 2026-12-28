@@ -1,7 +1,8 @@
 //! Catalog queries behind the tree view: database > tables and views > columns.
 
 use rowdeo_core::{
-    Cell, Editing, Node, NodeKind, Relation, Result,
+    Cell, Editing, Error, Node, NodeKind, Relation, Result,
+    diagram::{self, Field as Drawn, Overview},
     relations::{self, ForeignKey, Identifier},
     size_text,
 };
@@ -207,6 +208,59 @@ pub async fn editing(client: &mut Client, database: &str, table: &str) -> Result
     })
 }
 
+/// The declared links of a database: from its tables, and to them.
+async fn keys(client: &mut Client, database: &str) -> Result<Vec<ForeignKey>> {
+    let database = || Some(database.to_owned());
+    let sql = "SELECT CONSTRAINT_NAME, TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME,
+            REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME
+        FROM information_schema.KEY_COLUMN_USAGE
+        WHERE REFERENCED_TABLE_NAME IS NOT NULL
+            AND (TABLE_SCHEMA = ? OR REFERENCED_TABLE_SCHEMA = ?)
+        ORDER BY TABLE_SCHEMA, TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION";
+    let (rows, _) = client.run(sql, &[database(), database()]).await?;
+    Ok(relations::foreign_keys(rows.into_iter().map(|mut row| {
+        let mut next = |i| text(row.get_mut(i));
+        let name = next(0);
+        let key = ForeignKey {
+            from: vec![next(1), next(2)],
+            columns: vec![next(3)],
+            to: vec![next(4), next(5)],
+            others: vec![next(6)],
+        };
+        (name, key)
+    })))
+}
+
+pub async fn overview(client: &mut Client, path: &[String]) -> Result<Overview> {
+    let [database] = path else {
+        return Err(Error::Unsupported("this is not a database".into()));
+    };
+    // COLUMN_KEY also says PRI for a unique index.
+    let sql = "SELECT c.TABLE_NAME, c.COLUMN_NAME, c.COLUMN_TYPE, k.COLUMN_NAME IS NOT NULL
+        FROM information_schema.COLUMNS c
+        JOIN information_schema.TABLES t
+        ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
+        LEFT JOIN information_schema.KEY_COLUMN_USAGE k
+        ON k.TABLE_SCHEMA = c.TABLE_SCHEMA AND k.TABLE_NAME = c.TABLE_NAME
+            AND k.COLUMN_NAME = c.COLUMN_NAME AND k.CONSTRAINT_NAME = 'PRIMARY'
+        WHERE c.TABLE_SCHEMA = ? AND t.TABLE_TYPE LIKE '%TABLE'
+        ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION";
+    let (rows, _) = client.run(sql, &[Some(database.clone())]).await?;
+    let rows = rows.into_iter().map(|mut row| {
+        let field = Drawn {
+            name: text(row.get_mut(1)),
+            type_name: text(row.get_mut(2)),
+            key: row[3].as_deref() == Some("1"),
+        };
+        (text(row.get_mut(0)), field)
+    });
+    Ok(Overview {
+        tables: diagram::tables(path, rows),
+        keys: keys(client, database).await?,
+        ..Overview::default()
+    })
+}
+
 /// The links of the table at `path`: database and name. `declared`: the server has foreign keys.
 pub async fn relations(
     client: &mut Client,
@@ -214,28 +268,10 @@ pub async fn relations(
     path: &[String],
 ) -> Result<Vec<Relation>> {
     let (database, table) = crate::table_path(path)?;
-    let database = || Some(database.to_owned());
-    let mut keys = vec![];
-    if declared {
-        let sql = "SELECT CONSTRAINT_NAME, TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME,
-                REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME
-            FROM information_schema.KEY_COLUMN_USAGE
-            WHERE REFERENCED_TABLE_NAME IS NOT NULL
-                AND (TABLE_SCHEMA = ? OR REFERENCED_TABLE_SCHEMA = ?)
-            ORDER BY TABLE_SCHEMA, TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION";
-        let (rows, _) = client.run(sql, &[database(), database()]).await?;
-        keys = relations::foreign_keys(rows.into_iter().map(|mut row| {
-            let mut next = |i| text(row.get_mut(i));
-            let name = next(0);
-            let key = ForeignKey {
-                from: vec![next(1), next(2)],
-                columns: vec![next(3)],
-                to: vec![next(4), next(5)],
-                others: vec![next(6)],
-            };
-            (name, key)
-        }));
-    }
+    let keys = match declared {
+        true => keys(client, database).await?,
+        false => vec![],
+    };
     let sql = "SELECT c.TABLE_NAME, c.COLUMN_NAME, c.COLUMN_TYPE
         FROM information_schema.COLUMNS c
         JOIN information_schema.TABLES t
@@ -243,7 +279,9 @@ pub async fn relations(
         WHERE c.TABLE_SCHEMA = ? AND LOWER(c.COLUMN_NAME) LIKE '%id'
             AND (t.TABLE_TYPE LIKE '%TABLE' OR c.TABLE_NAME = ?)
         ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION";
-    let (rows, _) = client.run(sql, &[database(), Some(table.into())]).await?;
+    let (rows, _) = client
+        .run(sql, &[Some(database.into()), Some(table.into())])
+        .await?;
     let identifiers = rows.into_iter().map(|mut row| Identifier {
         table: text(row.get_mut(0)),
         column: text(row.get_mut(1)),
