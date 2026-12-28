@@ -13,6 +13,7 @@ import { connectionBehind, Definitions } from "./definitions.ts";
 import { openDesign } from "./design.ts";
 import { openIndexes } from "./indexes.ts";
 import { openDiagram } from "./diagram.ts";
+import { openStructure } from "./structure.ts";
 import { Documents } from "./documents.ts";
 import { exportQuery, exportTable } from "./export.ts";
 import { Formatting } from "./formatting.ts";
@@ -334,6 +335,37 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     );
   };
 
+  const compareStructure = (element?: Element): Promise<void> | undefined => {
+    if (element?.type !== "node" && element?.type !== "connection") {
+      return undefined;
+    }
+    const { connection } = element;
+    const path = element.type === "node" ? element.path : [];
+    return openStructure(
+      services,
+      { connection, path },
+      {
+        review: (connection, place, changed) =>
+          openDesign(
+            services,
+            { connection, ...place },
+            {
+              openTable: (path) => {
+                tables.show(connection, path, ICONS.table);
+              },
+              changed: () => {
+                tree.refresh();
+                changed();
+              },
+            },
+          ),
+        openSql: async (connection, sql) => {
+          await newQuery(connection, sql);
+        },
+      },
+    );
+  };
+
   const diagram = (element?: Element): Promise<void> | undefined => {
     if (element?.type !== "node" && element?.type !== "connection") {
       return undefined;
@@ -644,6 +676,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     command("newTable", (element?: Element) => design(element, true)),
     command("editTable", (element?: Element) => design(element, false)),
     command("checkIndexes", checkIndexes),
+    command("compareStructure", compareStructure),
     onTable("renameTable", "rename"),
     onTable("emptyTable", "empty"),
     onTable("dropTable", "drop"),

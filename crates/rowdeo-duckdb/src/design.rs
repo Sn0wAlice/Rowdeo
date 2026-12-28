@@ -22,6 +22,7 @@ pub const EDITOR: Option<Editor> = Some(Editor {
     alter: &[PartKind::Index],
     unique_index: true,
     descending: false,
+    extras: false,
     methods: &[],
     // It has none.
     rules: &[],

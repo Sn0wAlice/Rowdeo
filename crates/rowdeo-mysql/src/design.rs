@@ -28,6 +28,7 @@ pub const EDITOR: Option<Editor> = Some(Editor {
     // It is the same as a unique key.
     unique_index: false,
     descending: true,
+    extras: true,
     methods: &[],
     rules: &["CASCADE", "SET NULL", "RESTRICT"],
     types: &[

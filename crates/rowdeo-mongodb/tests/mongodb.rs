@@ -1454,6 +1454,102 @@ async fn percona_checks_the_indexes() {
     check_indexes(PERCONA).await;
 }
 
+async fn check_structure(port: u16) {
+    use rowdeo_core::{
+        Action, Part, PartKind,
+        design::{Draft, Drafted, Order, Sorted},
+    };
+    let session = session(port, false).await;
+    let id = format!("st{}", std::process::id());
+    let parents = [format!("{id}_a"), path("")[0].clone()];
+    let index = |name: &str, columns: &[(&str, bool)], unique: bool| {
+        let columns = columns.iter().map(|&(name, descending)| Sorted {
+            name: name.into(),
+            descending,
+        });
+        Part {
+            name: name.into(),
+            columns: columns.collect(),
+            unique,
+            ..Part::new(PartKind::Index)
+        }
+    };
+    let rule = |text: &str| Part {
+        expression: text.into(),
+        ..Part::new(PartKind::Check)
+    };
+    let make = async |parent: &String, name: &str, parts: Vec<Part>| {
+        let parts = parts.into_iter().map(|now| Drafted { was: None, now });
+        let order = Order {
+            path: vec![parent.clone(), format!("{name}_{id}")],
+            create: true,
+            draft: Draft {
+                columns: vec![],
+                parts: parts.collect(),
+            },
+            state: String::new(),
+        };
+        let done = rowdeo_testkit::reshape(&MongoDriver, "mongodb", &*session, &order).await;
+        assert!(done.unwrap().1.error.is_none());
+    };
+    let both = [("a", false), ("b", true)];
+    let first = vec![
+        rule("{ a: { $gt: 0 } }"),
+        index("same", &[("s", false)], false),
+        index("ab", &both, false),
+        index("one", &[("c", false)], true),
+    ];
+    make(&parents[0], "x", first).await;
+    make(&parents[0], "y", vec![index("k", &[("k", false)], true)]).await;
+    let second = vec![
+        rule("{ a: { $gt: 1 } }"),
+        index("another_name", &[("s", false)], false),
+        index("ab", &[("a", false)], false),
+        index("old", &[("o", false)], false),
+    ];
+    make(&parents[1], "x", second).await;
+    let [source, target] = parents.each_ref().map(|parent| [parent.as_str()]);
+    rowdeo_testkit::check_structure(
+        &MongoDriver,
+        "mongodb",
+        [(&*session, &source), (&*session, &target)],
+        [&[], &[], &[]],
+        &[
+            "x_$ ~check ",
+            "x_$ ~index ab",
+            "x_$ +index one",
+            "x_$ -index old",
+        ],
+    )
+    .await;
+    for parent in &parents {
+        for name in ["x", "y"] {
+            let path = [parent.clone(), format!("{name}_{id}")];
+            session.act(&path, &Action::Drop, "").await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn compares_two_databases() {
+    check_structure(REPLICA_SET).await;
+}
+
+#[tokio::test]
+async fn mongodb_7_compares_two_databases() {
+    check_structure(MONGODB_7).await;
+}
+
+#[tokio::test]
+async fn mongodb_8_compares_two_databases() {
+    check_structure(MONGODB_8).await;
+}
+
+#[tokio::test]
+async fn percona_compares_two_databases() {
+    check_structure(PERCONA).await;
+}
+
 async fn check_design(port: u16) {
     use rowdeo_core::{
         PartKind,

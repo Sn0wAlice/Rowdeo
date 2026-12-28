@@ -90,6 +90,8 @@ The [execution plan](https://github.com/Sn0wAlice/Rowdeo/wiki/Execution-Plans) s
 
 [Check the indexes](https://github.com/Sn0wAlice/Rowdeo/wiki/Check-Indexes) of a schema to find those that repeat another or were never read, and the foreign keys without one.
 
+[Compare the structure](https://github.com/Sn0wAlice/Rowdeo/wiki/Compare-Structures) of two schemas, such as test and production, and get the SQL that brings one to the other.
+
 ![A query, and its measured plan with the step that takes the most time](https://raw.githubusercontent.com/Sn0wAlice/Rowdeo/main/wiki/images/plan.webp)
 
 ## Cross it in a pivot table

@@ -58,6 +58,7 @@ const DATABASE: Capabilities = Capabilities {
     transactions: true,
     actions: action::ACTIONS,
     indexes: true,
+    structure: true,
     editor: design::EDITOR,
     diagram: Some(Container::Schema),
 };
@@ -71,6 +72,7 @@ const DATA: Capabilities = Capabilities {
     transactions: false,
     actions: Actions::NONE,
     indexes: false,
+    structure: false,
     editor: None,
     diagram: None,
     ..DATABASE

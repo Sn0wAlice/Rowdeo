@@ -23,6 +23,7 @@ pub mod relations;
 pub mod script;
 pub mod search;
 mod split;
+pub mod structure;
 mod table;
 mod tls;
 pub mod tool;
@@ -324,6 +325,11 @@ pub trait Driver: Send + Sync {
             counts: matches!(&*verb, "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "REPLACE"),
         }
     }
+    /// How to write, in a new `table`, a column whose default value comes from a sequence, so that it
+    /// gets one of its own. `None` when it cannot be the same.
+    fn numbered(&self, _table: &str, _field: &Field) -> Option<Field> {
+        None
+    }
     /// The last column of a table whose rows do not all have the same fields: a JSON object with
     /// what does not fit in the other columns.
     fn others(&self) -> Option<&'static str> {
@@ -475,6 +481,11 @@ pub trait Session: Send + Sync {
         Err(Error::Unsupported(
             "Rowdeo cannot change the tables of this database".into(),
         ))
+    }
+    /// The same, to compare it with a table of another schema: what is not in the schema of every
+    /// database is named with its own, whatever the connection finds without it.
+    async fn full_design(&self, path: &[String]) -> Result<Design> {
+        self.design(path).await
     }
     /// The statements that make these changes, for the user to review. Writes nothing. With
     /// `create`, the table is a new one. It never writes `CASCADE`, and says what the server does

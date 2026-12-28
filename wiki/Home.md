@@ -35,6 +35,7 @@ Rowdeo is in beta. [Install it](Getting-Started#install) from the VS Code Market
 | [Import rows](Import-Rows) | Read a file or another table into a table, new or not. |
 | [Edit the structure of a table](Edit-Structure) | Change or make a table in a form: columns, keys, checks and indexes. |
 | [Check the indexes](Check-Indexes) | Those that repeat another or were never read, and foreign keys without one. |
+| [Compare two structures](Compare-Structures) | What differs between the tables of two schemas, and the SQL to bring one to the other. |
 | [Actions on tables](Table-Actions) | Rename, empty or drop a table, or write a script from it. |
 | [Compare tables](Compare-Tables) | Find what differs between two tables or queries, and make one like the other. |
 | [Join or stack](Join-or-Stack) | Put the rows of tables, queries and files together, even from different databases. |

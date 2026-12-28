@@ -18,6 +18,7 @@ use rowdeo_core::{
     list,
     plan::{self, Reads},
     relations, script,
+    structure::{self, Rules, Wish},
 };
 use tokio::time::timeout;
 
@@ -1699,6 +1700,113 @@ pub async fn check_indexes(
     }
     assert_eq!(find().await, []);
     assert!(editor.alter.contains(&PartKind::Index));
+    for sql in drop {
+        run(&mut execution, &sql.replace('$', &id)).await.unwrap();
+    }
+}
+
+/// Compares two nodes, the one to follow then the one to change, once the SQL of each side ran. `$`
+/// is a name of this run, and `drop` runs on the second one. `expected` has a line for each difference: `+`, `-` or `~`,
+/// what it is and its name, then `!` when Rowdeo does not write it. Then brings the second one to
+/// the first through the form of the table, and only what Rowdeo does not write is left. Tables
+/// that are not there are made in the order of their names.
+pub async fn check_structure(
+    driver: &dyn Driver,
+    product: &str,
+    [source, target]: [(&dyn Session, &[&str]); 2],
+    [first, second, drop]: [&[&str]; 3],
+    expected: &[&str],
+) {
+    let editor = find(driver, product).capabilities.editor.as_ref().unwrap();
+    let rules = Rules { driver, editor };
+    let id = format!("st{}", std::process::id());
+    for (session, statements) in [(source.0, first), (target.0, second)] {
+        let mut execution = session.open().await.unwrap();
+        for sql in statements {
+            let sql = sql.replace('$', &id);
+            let done = run(&mut execution, &sql).await;
+            done.unwrap_or_else(|error| panic!("{error}: {sql}"));
+        }
+    }
+    let parents = [source.1, target.1].map(|parent| {
+        let names = parent.iter().map(|name| name.replace('$', &id));
+        names.collect::<Vec<_>>()
+    });
+    let tables = async |session: &dyn Session, parent: &[String]| -> Vec<String> {
+        let nodes = session.introspect(parent).await.unwrap().into_iter();
+        let names = nodes
+            .map(|node| node.name)
+            .filter(|name| name.contains(&id));
+        let mut names: Vec<_> = names.collect();
+        names.sort();
+        names
+    };
+    let names = tables(source.0, &parents[0]).await;
+    let paths = |name: &String| {
+        let path = |parent: &Vec<String>| [&parent[..], std::slice::from_ref(name)].concat();
+        [path(&parents[0]), path(&parents[1])]
+    };
+    let compare = async |name: &String, create: bool| {
+        let [from, to] = paths(name);
+        let places = [(source.0, &from), (target.0, &to)];
+        let [a, b] = places.map(|(session, path)| structure::Place { session, path });
+        structure::compare(rules, a, b, create).await
+    };
+    let mut says = vec![];
+    let there = tables(target.0, &parents[1]).await;
+    for name in &names {
+        let create = !there.contains(name);
+        let gap = compare(name, create).await.unwrap();
+        assert_eq!(gap.reason, None);
+        let mut chosen = vec![];
+        for (at, found) in gap.differences.iter().enumerate() {
+            let sign = match (&found.source, &found.target) {
+                (Some(_), None) => '+',
+                (None, _) => '-',
+                _ => '~',
+            };
+            let what = format!("{:?}", found.what).to_lowercase();
+            let what = what.trim_start_matches("part(").trim_end_matches(')');
+            let not = if found.reason.is_some() { " !" } else { "" };
+            says.push(format!("{name} {sign}{what} {}{not}", found.name).replace(&id, "$"));
+            if found.reason.is_none() {
+                chosen.push(at);
+            }
+        }
+        if chosen.is_empty() && !create {
+            continue;
+        }
+        let [from, to] = paths(name);
+        let wish = Wish {
+            create,
+            chosen,
+            without: vec![],
+            state: gap.state.clone(),
+        };
+        let places = [(source.0, &from), (target.0, &to)];
+        let [a, b] = places.map(|(session, path)| structure::Place { session, path });
+        let shown = structure::align(rules, a, b, &wish).await.unwrap();
+        let order = Order {
+            path: to.clone(),
+            create,
+            draft: shown.draft,
+            state: gap.state[1].clone(),
+        };
+        let (work, done) = reshape(driver, product, target.0, &order).await.unwrap();
+        assert_eq!(shown.work.statements, work.statements);
+        assert!(done.error.is_none(), "{:?}: {work:#?}", done.error);
+        if !create {
+            // The target is not as it was compared any more.
+            structure::align(rules, a, b, &wish).await.unwrap_err();
+        }
+    }
+    assert_eq!(says, expected);
+    for name in &names {
+        let left = compare(name, false).await.unwrap().differences;
+        let left: Vec<_> = left.iter().filter(|left| left.reason.is_none()).collect();
+        assert!(left.is_empty(), "{name}: {left:#?}");
+    }
+    let mut execution = target.0.open().await.unwrap();
     for sql in drop {
         run(&mut execution, &sql.replace('$', &id)).await.unwrap();
     }

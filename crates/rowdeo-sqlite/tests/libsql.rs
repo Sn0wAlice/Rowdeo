@@ -376,6 +376,48 @@ async fn checks_the_indexes() {
     .await;
 }
 
+/// The other side is a file: only one libSQL server runs here.
+#[tokio::test]
+async fn compares_with_a_file() {
+    let _writing = WRITING.lock().await;
+    let target = connect(config()).await.unwrap();
+    let file = std::env::temp_dir().join(format!("rowdeo-structure-{}.db", std::process::id()));
+    std::fs::write(&file, "").unwrap();
+    let mut source = config();
+    source.file = Some(file.display().to_string());
+    let source = rowdeo_testkit::connect(&SqliteDriver, "sqlite", source);
+    let source = source.await.unwrap();
+    rowdeo_testkit::check_structure(
+        &SqliteDriver,
+        "libsql",
+        [(&*source, &[]), (&*target, &[])],
+        [&[
+            "CREATE TABLE a_$ (id INTEGER PRIMARY KEY, name text DEFAULT 'x')",
+            "CREATE TABLE b_$ (id INTEGER PRIMARY KEY, a int NOT NULL DEFAULT 3 CHECK (a > 0), n text COLLATE NOCASE, twice int AS (a * 2), p int REFERENCES a_$ (id) ON DELETE CASCADE)",
+            "CREATE INDEX by_a_$ ON b_$ (a DESC)",
+            "CREATE INDEX part_$ ON b_$ (a) WHERE p > 0",
+            "CREATE TABLE c_$ (id INTEGER PRIMARY KEY, a int UNIQUE REFERENCES a_$ (id))",
+        ], &[
+            "CREATE TABLE a_$ (id INTEGER PRIMARY KEY, name text DEFAULT 'x')",
+            "CREATE TABLE b_$ (id INTEGER PRIMARY KEY, a text, old int, p int)",
+            "CREATE INDEX by_old_$ ON b_$ (old)",
+        ], &["DROP TABLE b_$", "DROP TABLE c_$", "DROP TABLE a_$"]],
+        &[
+            "b_$ ~column a",
+            "b_$ +column n",
+            "b_$ +column twice !",
+            "b_$ -column old",
+            "b_$ +check ",
+            "b_$ +foreign ",
+            "b_$ +index by_a_$",
+            "b_$ +index part_$ !",
+            "b_$ -index by_old_$",
+        ],
+    )
+    .await;
+    std::fs::remove_file(&file).unwrap();
+}
+
 #[tokio::test]
 async fn changes_and_makes_tables() {
     let _writing = WRITING.lock().await;

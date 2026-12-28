@@ -25,7 +25,7 @@ use rowdeo_core::{
     import::is_bytes,
     indexes, keep, layout,
     lex::{self, Control, Token},
-    list, plan, relations, script,
+    list, plan, relations, script, structure,
 };
 use rowdeo_duckdb::combine::{Combination, Rows};
 use rowdeo_duckdb::compare::{Comparison, Counts, Kind as Found, Row, Side};
@@ -290,6 +290,37 @@ struct FixParams {
     /// Of the table.
     path: Vec<String>,
     fix: indexes::Fix,
+}
+
+/// A table on both sides.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PairParams {
+    source: IntrospectParams,
+    target: IntrospectParams,
+    /// The target is not there.
+    create: bool,
+}
+
+impl PairParams {
+    fn places<'a>(
+        &'a self,
+        source: &'a OpenSession,
+        target: &'a OpenSession,
+    ) -> [structure::Place<'a>; 2] {
+        [(source, &self.source), (target, &self.target)].map(|(open, own)| structure::Place {
+            session: &*open.session,
+            path: &own.path,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct AlignParams {
+    #[serde(flatten)]
+    pair: PairParams,
+    #[serde(flatten)]
+    wish: structure::Wish,
 }
 
 #[derive(Deserialize)]
@@ -721,6 +752,8 @@ impl Server {
             "fixIndex" => rpc::params(params).and_then(|p| self.fix_index(p)),
             "reviewDesign" => rpc::params(params).and_then(|p| self.review_design(p)),
             "reshape" => rpc::params(params).and_then(|p| self.reshape(p)),
+            "compareTable" => rpc::params(params).and_then(|p| self.compare_table(p)),
+            "alignTable" => rpc::params(params).and_then(|p| self.align_table(p)),
             "remember" => rpc::params(params).and_then(|p| self.remember(&p)),
             "address" => rpc::params(params).and_then(|p| self.address(&p)),
             "layout" => rpc::params(params).and_then(|p| self.layout(&p)),
@@ -1181,6 +1214,54 @@ impl Server {
             return Err(Error::Unsupported(format!("Rowdeo cannot do this on {name}.")).into());
         }
         Ok(open)
+    }
+
+    /// What two tables do not have in common, on two connections to the same kind of database.
+    fn compare_table(&self, params: PairParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let (source, target, editor) = self.pair(&params)?;
+        Ok(async move {
+            let driver = &*target.driver;
+            let rules = structure::Rules { driver, editor };
+            let [source, target] = params.places(&source, &target);
+            let gap = structure::compare(rules, source, target, params.create).await?;
+            Ok(json!(gap))
+        }
+        .boxed())
+    }
+
+    /// The statements for some of these differences, to read. Also on a read-only connection: only
+    /// the form of the table runs them.
+    fn align_table(&self, params: AlignParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let AlignParams { pair, wish } = params;
+        let (source, target, editor) = self.pair(&pair)?;
+        Ok(async move {
+            let driver = &*target.driver;
+            let rules = structure::Rules { driver, editor };
+            let [source, target] = pair.places(&source, &target);
+            let wish = structure::Wish {
+                create: pair.create,
+                ..wish
+            };
+            Ok(json!(structure::align(rules, source, target, &wish).await?))
+        }
+        .boxed())
+    }
+
+    fn pair(
+        &self,
+        params: &PairParams,
+    ) -> Result<(OpenSession, OpenSession, &'static Editor), RpcError> {
+        let source = self.session(&params.source.session_id)?;
+        let target = self.session(&params.target.session_id)?;
+        let refuse = |why: String| Err(Error::Unsupported(why).into());
+        if source.product.id != target.product.id {
+            return refuse("Both sides must be the same kind of database.".into());
+        }
+        let can = &target.product.capabilities;
+        match &can.editor {
+            Some(editor) if can.structure => Ok((source, target, editor)),
+            _ => refuse(format!("Rowdeo cannot do this on {}.", target.product.name)),
+        }
     }
 
     /// The table that the form shows.
@@ -2624,6 +2705,7 @@ mod tests {
                             ..Actions::NONE
                         },
                         indexes: false,
+                        structure: false,
                         editor: None,
                         diagram: None,
                     },

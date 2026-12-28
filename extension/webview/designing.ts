@@ -143,6 +143,21 @@ export function withFix(form: Form, fix: IndexFix, editor: TableEditor): Form | 
   return next;
 }
 
+/** The form as a draft of the same table. A column that stays keeps its key, which is its place. */
+export function withDraft(form: Form, draft: DesignDraft): Form {
+  let { next } = form;
+  const columns = draft.columns.map(({ was, ...field }) => ({ key: was ?? next++, was, field }));
+  const ref = (name: string): Ref => columns.find(({ field }) => field.name === name)?.key ?? name;
+  const parts = draft.parts.map(({ was, ...part }) => ({
+    key: next++,
+    was,
+    part,
+    columns: part.columns.map(({ name, descending }) => ({ ref: ref(name), descending })),
+    others: part.others.map((name) => (isSame(part.to, form.path) ? ref(name) : name)),
+  }));
+  return { ...form, columns, parts, next };
+}
+
 /** The kinds that can be added now: a table has one primary key, a collection one rule. */
 export function addable(form: Form, editor: TableEditor, create: boolean): PartKind[] {
   const has = (kind: PartKind): boolean => form.parts.some(({ part }) => part.kind === kind);

@@ -4,8 +4,8 @@ import type {
   Connection,
   Design,
   DesignReview,
+  DesignStart,
   FromDesign,
-  IndexFix,
   Node,
   Reshaped,
   ToDesign,
@@ -15,13 +15,13 @@ import type { Services } from "./sources.ts";
 import { webviewHtml, webviewRoot } from "./webview.ts";
 import { outcome } from "../webview/designing.ts";
 
-interface Place {
+export interface Place {
   connection: Connection;
   /** The table, or what will hold the new one. */
   path: string[];
   create: boolean;
   /** A change to begin with. */
-  start?: IndexFix;
+  start?: DesignStart;
 }
 
 interface Uses {
@@ -80,6 +80,11 @@ export async function openDesign(
       const read = await ask<Design & { state: string }>("design", { path });
       ({ state } = read);
       design = { columns: read.columns, parts: read.parts };
+      if (start?.type === "draft" && start.state !== state) {
+        start = null;
+        const text = "The table changed since it was compared: compare again.";
+        message = { text, failed: true };
+      }
     }
     const { name } = connection;
     const opened = { connection: name, language, editor, create, path, design, start, message };

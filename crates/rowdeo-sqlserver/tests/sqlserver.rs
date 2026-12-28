@@ -15,6 +15,9 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+/// Held by the tests that change many tables: the server may end one of two in a deadlock.
+static CHANGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn config(read_only: bool) -> ConnectConfig {
     ConnectConfig {
         host: "127.0.0.1".into(),
@@ -1248,6 +1251,7 @@ async fn renames_empties_and_drops() {
 /// Nothing was read yet: all that can be is unused.
 #[tokio::test]
 async fn checks_the_indexes() {
+    let _changing = CHANGING.lock().await;
     let (session, reader) = (connect(false).await, connect(true).await);
     rowdeo_testkit::check_indexes(
         &SqlServerDriver,
@@ -1282,8 +1286,47 @@ async fn checks_the_indexes() {
     .await;
 }
 
+/// The server chooses the names of the keys and the defaults: they never count.
+#[tokio::test]
+async fn compares_two_schemas() {
+    let _changing = CHANGING.lock().await;
+    let session = connect(false).await;
+    rowdeo_testkit::check_structure(
+        &SqlServerDriver,
+        "sqlserver",
+        [(&*session, &["demo", "$_a"]), (&*session, &["demo", "scratch"])],
+        [&[
+            "CREATE SCHEMA $_a",
+            "CREATE TABLE $_a.a_$ (id int PRIMARY KEY, n int DEFAULT 1 CHECK (n > 0))",
+            "CREATE TABLE $_a.b_$ (id int IDENTITY PRIMARY KEY, a bigint NOT NULL, d date DEFAULT getdate(), p int, twice AS (p * 2), CONSTRAINT fk_$ FOREIGN KEY (p) REFERENCES $_a.a_$ (id) ON DELETE CASCADE)",
+            "CREATE INDEX by_a_$ ON $_a.b_$ (a DESC)",
+            "CREATE INDEX part_$ ON $_a.b_$ (a) WHERE p > 0",
+            "CREATE TABLE $_a.c_$ (id int IDENTITY PRIMARY KEY, name nvarchar(20) NOT NULL DEFAULT 'x', a int REFERENCES $_a.a_$ (id))",
+        ], &[
+            "CREATE TABLE scratch.a_$ (id int PRIMARY KEY, n int DEFAULT 1 CHECK (n > 0))",
+            "CREATE TABLE scratch.b_$ (id int IDENTITY PRIMARY KEY, a int, old int, p int)",
+            "CREATE INDEX by_p_$ ON scratch.b_$ (p)",
+        ], &[
+            "DROP TABLE $_a.b_$, $_a.c_$, $_a.a_$, scratch.b_$, scratch.c_$, scratch.a_$",
+            "DROP SCHEMA $_a",
+        ]],
+        &[
+            "b_$ ~column a",
+            "b_$ +column d",
+            "b_$ +column twice !",
+            "b_$ -column old",
+            "b_$ +foreign fk_$",
+            "b_$ +index by_a_$",
+            "b_$ +index part_$ !",
+            "b_$ -index by_p_$",
+        ],
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn changes_and_makes_tables() {
+    let _changing = CHANGING.lock().await;
     let site = rowdeo_testkit::Site {
         config: config(false),
         parent: &["demo", "scratch"],
