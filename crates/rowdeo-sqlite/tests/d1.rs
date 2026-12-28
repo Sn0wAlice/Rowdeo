@@ -379,6 +379,40 @@ async fn follows_relations() {
 
 #[tokio::test]
 #[ignore = "needs the emulator"]
+async fn draws_the_database_that_was_chosen() {
+    let _alone = ALONE.lock().await;
+    for (database, table) in [("main", "drawn_here"), ("other", "drawn_there")] {
+        let mut one = config();
+        one.database = Some(database.into());
+        let session = rowdeo_testkit::connect(&Emulated, "d1", one).await.unwrap();
+        for sql in [
+            format!("DROP TABLE IF EXISTS {table}"),
+            format!("CREATE TABLE {table} (id INTEGER PRIMARY KEY, up INTEGER REFERENCES {table})"),
+        ] {
+            once(&session, &sql).await.unwrap();
+        }
+    }
+    // The connection has a default database: main.
+    let session = connect().await;
+    for (database, table, absent) in [
+        ("main", "drawn_here", "drawn_there"),
+        ("other", "drawn_there", "drawn_here"),
+    ] {
+        let found = session.overview(&[database.into()]).await.unwrap();
+        let path = |name: &str| vec![database.to_owned(), name.to_owned()];
+        assert!(found.tables.iter().all(|one| one.path[0] == database));
+        assert!(found.tables.iter().any(|one| one.path == path(table)));
+        assert!(!found.tables.iter().any(|one| one.path == path(absent)));
+        let hidden = |one: &rowdeo_core::diagram::Table| one.path[1].starts_with("_cf_");
+        assert!(!found.tables.iter().any(hidden));
+        let key = found.keys.iter().find(|key| key.from == path(table));
+        assert_eq!(key.unwrap().to, path(table));
+    }
+    assert!(session.overview(&[]).await.is_err());
+}
+
+#[tokio::test]
+#[ignore = "needs the emulator"]
 async fn explains_statements() {
     let _alone = ALONE.lock().await;
     let (session, _) = scratch("plans", "id INTEGER PRIMARY KEY, name TEXT").await;

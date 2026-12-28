@@ -208,18 +208,23 @@ pub async fn table(connection: &mut dyn Connection, relation: &str) -> Result<Ta
 
 async fn keys(connection: &mut dyn Connection) -> Result<Vec<ForeignKey>> {
     // A key may name a table that is not there, leave out the columns when they are the primary
-    // key, and write the names in another case than the table. Cloudflare D1 keeps tables that
-    // start with _cf_ for itself, and fails when one is described.
-    let sql = r#"SELECT f.id, s.name, f."from", t.name, c.name
+    // key, and write the names in another case than the table.
+    let (from, to) = (
+        connection.describes("s.name"),
+        connection.describes("t.name"),
+    );
+    let sql = format!(
+        r#"SELECT f.id, s.name, f."from", t.name, c.name
         FROM pragma_table_list s
         JOIN pragma_foreign_key_list(s.name) f
         JOIN pragma_table_list t ON t.schema = 'main' AND t.name = f."table" COLLATE NOCASE
-            AND t.name NOT LIKE '\_cf\_%' ESCAPE '\'
+            AND {to}
         LEFT JOIN pragma_table_xinfo(t.name) c ON CASE WHEN f."to" IS NULL
             THEN c.pk = f.seq + 1 ELSE c.name = f."to" COLLATE NOCASE END
-        WHERE s.schema = 'main' AND s.type = 'table' AND s.name NOT LIKE '\_cf\_%' ESCAPE '\'
-        ORDER BY s.name, f.id, f.seq"#;
-    let rows = connection.query(sql, vec![]).await?;
+        WHERE s.schema = 'main' AND s.type = 'table' AND {from}
+        ORDER BY s.name, f.id, f.seq"#
+    );
+    let rows = connection.query(&sql, vec![]).await?;
     let mut keys = relations::foreign_keys(rows.iter().map(|row| {
         let key = ForeignKey {
             from: vec![text(&row[1])],
@@ -234,13 +239,18 @@ async fn keys(connection: &mut dyn Connection) -> Result<Vec<ForeignKey>> {
     Ok(keys)
 }
 
-pub async fn overview(connection: &mut dyn Connection) -> Result<Overview> {
-    let sql = r"SELECT t.name, c.name, c.type, c.pk > 0
+/// `parent` is what the paths of the tables start with.
+pub async fn overview(connection: &mut dyn Connection, parent: &[String]) -> Result<Overview> {
+    let described = connection.describes("t.name");
+    let sql = format!(
+        r"SELECT t.name, c.name, c.type, c.pk > 0
         FROM pragma_table_list t JOIN pragma_table_xinfo(t.name) c
         WHERE t.schema = 'main' AND t.type IN ('table', 'virtual')
-            AND t.name NOT LIKE 'sqlite\_%' ESCAPE '\' AND c.hidden <> 1
-        ORDER BY t.name, c.cid";
-    let rows = connection.query(sql, vec![]).await?;
+            AND t.name NOT LIKE 'sqlite\_%' ESCAPE '\' AND {described}
+            AND c.hidden <> 1
+        ORDER BY t.name, c.cid"
+    );
+    let rows = connection.query(&sql, vec![]).await?;
     let rows = rows.iter().map(|row| {
         let field = Field {
             name: text(&row[1]),
@@ -249,9 +259,15 @@ pub async fn overview(connection: &mut dyn Connection) -> Result<Overview> {
         };
         (text(&row[0]), field)
     });
+    let tables = diagram::tables(parent, rows);
+    let mut keys = keys(connection).await?;
+    for key in &mut keys {
+        key.from.splice(0..0, parent.iter().cloned());
+        key.to.splice(0..0, parent.iter().cloned());
+    }
     Ok(Overview {
-        tables: diagram::tables(&[], rows),
-        keys: keys(connection).await?,
+        tables,
+        keys,
         ..Overview::default()
     })
 }
@@ -259,14 +275,17 @@ pub async fn overview(connection: &mut dyn Connection) -> Result<Overview> {
 /// The links of a table.
 pub async fn relations(connection: &mut dyn Connection, table: &str) -> Result<Vec<Relation>> {
     let keys = keys(connection).await?;
-    let sql = r"SELECT t.name, c.name, c.type
+    let described = connection.describes("t.name");
+    let sql = format!(
+        r"SELECT t.name, c.name, c.type
         FROM pragma_table_list t JOIN pragma_table_xinfo(t.name) c
         WHERE t.schema = 'main' AND (t.type = 'table' OR t.name = ?1)
-            AND t.name NOT LIKE 'sqlite\_%' ESCAPE '\' AND t.name NOT LIKE '\_cf\_%' ESCAPE '\'
+            AND t.name NOT LIKE 'sqlite\_%' ESCAPE '\' AND {described}
             AND c.hidden <> 1 AND lower(c.name) LIKE '%id'
-        ORDER BY t.name, c.cid";
+        ORDER BY t.name, c.cid"
+    );
     let rows = connection
-        .query(sql, vec![Value::Text(table.into())])
+        .query(&sql, vec![Value::Text(table.into())])
         .await?;
     let identifiers = rows.iter().map(|row| Identifier {
         table: text(&row[0]),

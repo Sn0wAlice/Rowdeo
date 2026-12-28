@@ -918,6 +918,11 @@ impl Execution for D1Connection {
 
 #[async_trait]
 impl Connection for D1Connection {
+    /// Cloudflare keeps these for itself.
+    fn describes(&self, name: &str) -> String {
+        format!(r"{name} NOT LIKE '\_cf\_%' ESCAPE '\'")
+    }
+
     /// Only for the catalog: its numbers are small, and its parameters are names.
     async fn query(&mut self, sql: &str, params: Vec<Value>) -> Result<Vec<Vec<Value>>> {
         let rows = self.one(sql, &params).await?.results.rows.into_iter();

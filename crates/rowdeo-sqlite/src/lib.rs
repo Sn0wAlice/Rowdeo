@@ -123,7 +123,9 @@ const PRODUCTS: &[Product] = &[
             lists: false,
             // It refuses BEGIN.
             transactions: false,
+            indexes: false,
             editor: None,
+            diagram: Some(Container::Database),
             backup: false,
             restore: false,
             ..CAPABILITIES
@@ -251,6 +253,12 @@ trait Connection: Execution {
     /// told, and forgets the transaction.
     async fn wait_for_locks(&mut self, _time: Duration) -> Result<()> {
         Ok(())
+    }
+
+    /// SQL that is true for the tables that the server accepts to describe, from the SQL of their
+    /// name. One that it refuses fails the whole statement.
+    fn describes(&self, _name: &str) -> String {
+        "TRUE".into()
     }
 
     /// Each row that a statement reads is counted, and may be paid.
@@ -423,8 +431,17 @@ impl Session for SqliteSession {
         indexes::read(&mut *self.connector.connect().await?).await
     }
 
-    async fn overview(&self, _path: &[String]) -> Result<Overview> {
-        introspect::overview(&mut *self.connector.connect().await?).await
+    async fn overview(&self, path: &[String]) -> Result<Overview> {
+        let mut connection: Box<dyn Connection> = match (&self.connector, path) {
+            (Connector::Account(account), [database]) => {
+                Box::new(account.connect(Some(database)).await?)
+            }
+            (Connector::Account(_), _) | (_, [_, ..]) => {
+                return Err(Error::Unsupported("this holds no table".into()));
+            }
+            _ => self.connector.connect().await?,
+        };
+        introspect::overview(&mut *connection, path).await
     }
 
     async fn definition(&self, path: &[String]) -> Result<Option<String>> {

@@ -57,4 +57,4 @@ If the connection is lost while D1 is writing, nobody can tell whether it was do
 - There are no transactions: D1 refuses `BEGIN`. A script sent as one run is not undone when a statement fails.
 - Cloudflare accepts 1,200 requests every five minutes from a user, for its whole API. Past that, Rowdeo shows how long to wait.
 - A result has 50 MB at most.
-- Backups, changes to the structure of a table and values from another block of a document are not available.
+- Backups, changes to the structure of a table, the check of indexes and values from another block of a document are not available.

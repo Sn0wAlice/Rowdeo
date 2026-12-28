@@ -983,6 +983,21 @@ async fn follows_relations() {
     rowdeo_testkit::check_relations(&SqliteDriver, "sqlite", config, &[], create).await;
 }
 
+/// Only Cloudflare D1 keeps such names for itself.
+#[tokio::test]
+async fn draws_tables_with_the_names_of_cloudflare() {
+    let folder = Folder::new();
+    let sql = "CREATE TABLE _cf_notes (id INTEGER PRIMARY KEY, up REFERENCES _cf_notes)";
+    folder.other().execute_batch(sql).unwrap();
+    let session = folder.connect(true).await;
+    let name = vec!["_cf_notes".to_owned()];
+    let found = session.overview(&[]).await.unwrap();
+    assert!(found.tables.iter().any(|table| table.path == name));
+    assert!(found.keys.iter().any(|key| key.from == name));
+    let found = session.relations(&name).await.unwrap();
+    assert!(found.iter().any(|one| one.path == name && !one.guessed));
+}
+
 /// SQLite takes keys that name no column, that use another case, and that lead nowhere.
 #[tokio::test]
 async fn reads_loose_foreign_keys() {

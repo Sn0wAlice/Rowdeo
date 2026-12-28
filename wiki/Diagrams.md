@@ -44,7 +44,7 @@ The files are made on your computer, and nothing is sent anywhere. They hold the
 
 | | Links |
 | --- | --- |
-| PostgreSQL, SQL Server, MySQL, MariaDB, SQLite, libSQL, DuckDB | Declared, then guessed |
+| PostgreSQL, SQL Server, MySQL, MariaDB, SQLite, libSQL, Cloudflare D1, DuckDB | Declared, then guessed |
 | ClickHouse | Guessed only: it has no foreign keys. Its primary key sorts the rows, and two rows can have the same. |
 | MongoDB | Guessed only. Nothing declares the fields either: Rowdeo reads the first 20 documents of each collection, and shows the fields it finds, with their types. |
 
