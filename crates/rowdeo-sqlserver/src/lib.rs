@@ -1,6 +1,7 @@
 //! SQL Server driver.
 
 mod action;
+mod activity;
 mod client;
 mod definition;
 mod design;
@@ -24,8 +25,8 @@ use rowdeo_core::{
     ALL_ROWS, Action, Address, Applied, Capabilities, Cell, Change, Changes, ConnectConfig,
     Container, Design, Dialect, Driver, Editing, Error, Execution, Exploration, ExploreQuery,
     Filters, Kind, Node, NodeKind, Place, Planned, Product, Relation, Replacement, Result, Routine,
-    Routines, Search, Session, Syntax, TableQuery, Target, Work, async_trait, diagram::Overview,
-    import::hexadecimal,
+    Routines, Search, Session, Syntax, TableQuery, Target, Work, activity::End, async_trait,
+    diagram::Overview, import::hexadecimal,
 };
 use tokio::{
     sync::{Mutex, MutexGuard},
@@ -63,8 +64,6 @@ const PRODUCTS: &[Product] = &[Product {
         explain: false,
         measure: false,
         planning_runs: false,
-        locks: true,
-        replication: true,
         explore: true,
         search: true,
         builder: false,
@@ -78,6 +77,7 @@ const PRODUCTS: &[Product] = &[Product {
         actions: action::ACTIONS,
         indexes: true,
         migrations: true,
+        activity: true,
         structure: true,
         editor: design::EDITOR,
         diagram: Some(Container::Schema),
@@ -343,6 +343,20 @@ impl Session for SqlServerSession {
         introspect::relations(&mut *self.browse().await?, path).await
     }
 
+    async fn activity(&self) -> Result<rowdeo_core::activity::Activity> {
+        activity::read(&mut *self.browse().await?).await
+    }
+    fn plan_end(&self, id: &str, _end: End) -> Result<Planned> {
+        activity::plan(id)
+    }
+    async fn end(&self, id: &str, _end: End) -> Result<()> {
+        // Only a cursor is held to reading, and this is none.
+        if self.connector.config.read_only {
+            return Err(Error::Unsupported("this connection is read-only".into()));
+        }
+        let mut client = self.connector.connect(None).await?;
+        client.execute(&activity::plan(id)?.sql).await
+    }
     async fn indexes(&self, path: &[String]) -> Result<rowdeo_core::indexes::Catalog> {
         let [database, schema] = path else {
             return Err(Error::Unsupported("this holds no table".into()));

@@ -1426,6 +1426,25 @@ async fn renames_empties_and_drops() {
 }
 
 #[tokio::test]
+async fn shows_and_ends_what_runs() {
+    let (session, reader) = (connect(false).await, connect(true).await);
+    let busy = rowdeo_testkit::Busy {
+        hold: &[
+            "BEGIN",
+            "CREATE TABLE NAME (id int)",
+            "COMMIT",
+            "BEGIN",
+            "LOCK TABLE NAME",
+        ],
+        wait: &["SELECT count(*) FROM NAME"],
+    };
+    rowdeo_testkit::check_activity(&PostgresDriver, "postgres", [&*session, &*reader], busy).await;
+    let mut execution = session.open().await.unwrap();
+    let drop = format!("DROP TABLE activity{}", std::process::id());
+    rowdeo_testkit::run(&mut execution, &drop).await.unwrap();
+}
+
+#[tokio::test]
 async fn reads_the_migrations() {
     let (session, reader) = (connect(false).await, connect(true).await);
     rowdeo_testkit::check_migrations(

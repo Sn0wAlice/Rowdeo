@@ -1,6 +1,7 @@
 //! PostgreSQL, and the databases that speak its protocol.
 
 mod action;
+mod activity;
 mod backup;
 mod definition;
 mod design;
@@ -25,7 +26,9 @@ use rowdeo_core::{
     Editing, Error, Execution, Exploration, ExploreQuery, Field, Filters, Import, ImportPlan,
     ImportTable, Kind, Node, NodeKind, Place, Planned, Product, READ_ONLY_REFUSAL, Relation,
     Replacement, Result, Routine, Search, Session, Shape, Syntax, TableQuery, Target, Tls, Way,
-    Work, async_trait,
+    Work,
+    activity::End,
+    async_trait,
     backup::{Contents, Copied, Copying, Place as Where},
     diagram::Overview,
     explore::Scope,
@@ -306,6 +309,16 @@ impl Session for PostgresSession {
         introspect::relations(&browsing.client, &self.connector.flavor, path).await
     }
 
+    async fn activity(&self) -> Result<rowdeo_core::activity::Activity> {
+        activity::read(&self.browse(&self.location[0]).await?.client).await
+    }
+    fn plan_end(&self, id: &str, end: End) -> Result<Planned> {
+        activity::plan(id, end)
+    }
+    async fn end(&self, id: &str, end: End) -> Result<()> {
+        let connection = self.connector.connect(Some(&self.location[0])).await?;
+        activity::end(&connection.client, id, end).await
+    }
     async fn indexes(&self, path: &[String]) -> Result<rowdeo_core::indexes::Catalog> {
         let [database, schema] = path else {
             return Err(Error::Unsupported("this holds no table".into()));

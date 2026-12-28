@@ -2,6 +2,7 @@
 //! in the MongoDB shell.
 
 mod action;
+mod activity;
 mod address;
 mod certificate;
 mod client;
@@ -30,7 +31,8 @@ use rowdeo_core::{
     Container, Design, Driver, Editing, Effect, Error, Execution, Exploration, ExploreQuery,
     Filters, Import, ImportPlan, ImportTable, Kind, Language, Node, NodeKind, Planned, Product,
     Relation, Result, Search, Session, Shape as Held, Syntax, TableQuery, Target, Work,
-    async_trait, cluster::Pasted, diagram::Overview, filter::Test, keep::Kept, relations,
+    activity::End, async_trait, cluster::Pasted, diagram::Overview, filter::Test, keep::Kept,
+    relations,
 };
 use tokio::sync::Mutex;
 
@@ -64,8 +66,6 @@ const fn product(id: &'static str, name: &'static str) -> Product {
             explain: false,
             measure: false,
             planning_runs: false,
-            locks: false,
-            replication: true,
             explore: true,
             search: true,
             builder: false,
@@ -79,6 +79,7 @@ const fn product(id: &'static str, name: &'static str) -> Product {
             actions: action::ACTIONS,
             indexes: true,
             migrations: false,
+            activity: true,
             structure: true,
             editor: design::EDITOR,
             diagram: Some(Container::Database),
@@ -390,6 +391,16 @@ impl Session for MongoSession {
         Ok(relations::relations(path, &[], &identifiers))
     }
 
+    async fn activity(&self) -> Result<rowdeo_core::activity::Activity> {
+        // The tree view does not wait for it.
+        activity::read(&mut self.connector.connect().await?).await
+    }
+    fn plan_end(&self, id: &str, _end: End) -> Result<Planned> {
+        Ok(activity::plan(id))
+    }
+    async fn end(&self, id: &str, _end: End) -> Result<()> {
+        activity::end(&mut self.connector.connect().await?, id).await
+    }
     async fn indexes(&self, path: &[String]) -> Result<rowdeo_core::indexes::Catalog> {
         let [database] = path else {
             return Err(Error::Unsupported("this holds no table".into()));

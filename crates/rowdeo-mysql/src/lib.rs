@@ -1,6 +1,7 @@
 //! MySQL driver, for the databases that speak its protocol.
 
 mod action;
+mod activity;
 mod backup;
 mod cell;
 mod client;
@@ -26,7 +27,9 @@ use rowdeo_core::{
     Container, Design, Dialect, Driver, Editing, Error, Execution, Exploration, ExploreQuery,
     Filters, Import, ImportPlan, ImportTable, Kind, Node, NodeKind, Place, Planned, Product,
     READ_ONLY_REFUSAL, Relation, Replacement, Result, Routine, Routines, Search, Session, Shape,
-    Syntax, TableQuery, Target, Tls, Way, Work, async_trait,
+    Syntax, TableQuery, Target, Tls, Way, Work,
+    activity::End,
+    async_trait,
     backup::{Contents, Copied, Copying, Place as Where},
     design::with_doubt,
     diagram::Overview,
@@ -63,8 +66,6 @@ const MYSQL: Product = Product {
         explain: true,
         measure: true,
         planning_runs: true,
-        locks: true,
-        replication: true,
         explore: true,
         search: true,
         builder: true,
@@ -80,6 +81,7 @@ const MYSQL: Product = Product {
         actions: action::ACTIONS,
         indexes: true,
         migrations: true,
+        activity: true,
         structure: true,
         editor: design::EDITOR,
         diagram: Some(Container::Database),
@@ -120,8 +122,6 @@ const PRODUCTS: &[Product] = &[
             // Not tried: the server of the tests cannot run it.
             measure: false,
             planning_runs: false,
-            locks: true,
-            replication: false,
             explore: true,
             search: true,
             builder: false,
@@ -135,6 +135,7 @@ const PRODUCTS: &[Product] = &[
             actions: Actions::NONE,
             indexes: false,
             migrations: false,
+            activity: false,
             structure: false,
             editor: None,
             diagram: None,
@@ -153,8 +154,6 @@ const PRODUCTS: &[Product] = &[
             explain: false,
             measure: false,
             planning_runs: false,
-            locks: false,
-            replication: true,
             explore: true,
             // Not checked on this server yet.
             search: false,
@@ -170,6 +169,7 @@ const PRODUCTS: &[Product] = &[
             actions: Actions::NONE,
             indexes: false,
             migrations: false,
+            activity: false,
             structure: false,
             editor: None,
             diagram: None,
@@ -196,8 +196,6 @@ const DORIS: Product = Product {
         explain: false,
         measure: false,
         planning_runs: false,
-        locks: false,
-        replication: false,
         explore: true,
         // Not checked on this server yet.
         search: false,
@@ -212,6 +210,7 @@ const DORIS: Product = Product {
         actions: Actions::NONE,
         indexes: false,
         migrations: false,
+        activity: false,
         structure: false,
         editor: None,
         diagram: None,
@@ -407,6 +406,17 @@ impl Session for MysqlSession {
         introspect::relations(&mut *self.browse().await?, self.foreign_keys, path).await
     }
 
+    async fn activity(&self) -> Result<rowdeo_core::activity::Activity> {
+        activity::read(&mut *self.browse().await?, self.product == "mariadb").await
+    }
+    fn plan_end(&self, id: &str, end: End) -> Result<Planned> {
+        activity::plan(id, end)
+    }
+    async fn end(&self, id: &str, end: End) -> Result<()> {
+        let mut client = self.connector.connect(None).await?;
+        client.run(&activity::plan(id, end)?.sql, &[]).await?;
+        Ok(())
+    }
     async fn indexes(&self, path: &[String]) -> Result<rowdeo_core::indexes::Catalog> {
         let [database] = path else {
             return Err(Error::Unsupported("this holds no table".into()));

@@ -1,6 +1,7 @@
 //! Shared types, errors and the `Driver` trait. No database-specific code here.
 
 pub mod action;
+pub mod activity;
 pub mod backup;
 pub mod cluster;
 pub mod compose;
@@ -441,6 +442,24 @@ pub trait Session: Send + Sync {
     async fn indexes(&self, _path: &[String]) -> Result<indexes::Catalog> {
         Err(Error::Unsupported(
             "Rowdeo cannot check the indexes of this database".into(),
+        ))
+    }
+    /// What the whole server does now. Only for the products that have `Capabilities::activity`.
+    async fn activity(&self) -> Result<activity::Activity> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot read the activity of this database".into(),
+        ))
+    }
+    /// The statement that `end` runs, to read. `id` is one that `activity` gave.
+    fn plan_end(&self, _id: &str, _end: activity::End) -> Result<Planned> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot do this on this database".into(),
+        ))
+    }
+    /// Runs the statement of `plan_end`. Only `activity::end` calls it.
+    async fn end(&self, _id: &str, _end: activity::End) -> Result<()> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot do this on this database".into(),
         ))
     }
     /// The tables in `path`, with their columns and their keys. `Capabilities::diagram` says what

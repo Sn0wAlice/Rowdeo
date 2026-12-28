@@ -1,0 +1,61 @@
+@import "./indexes.css";
+
+header .select {
+  width: auto;
+}
+.figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 14px 20px;
+  margin: 0 0 24px;
+}
+.figures dd {
+  font-size: 1.25em;
+}
+.figures dd.hint {
+  font-size: inherit;
+}
+.group {
+  margin-bottom: 20px;
+}
+.group > summary {
+  padding-left: 0;
+}
+.waits,
+.sql-line {
+  display: block;
+  margin: 3px 0 0 16px;
+}
+.sql-line {
+  overflow: hidden;
+  color: var(--muted);
+  font: 12px / 18px var(--code);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inside {
+  padding: 4px 4px 14px 20px;
+}
+.inside p {
+  margin: 12px 0 4px;
+}
+.inside pre {
+  max-height: 40vh;
+  margin: 0;
+  font: 12px / 19px var(--code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.link-row {
+  padding: 7px 4px;
+  overflow-wrap: anywhere;
+}
+.link-row .message {
+  margin: 6px 0 0;
+}

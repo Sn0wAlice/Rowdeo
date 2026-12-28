@@ -15,7 +15,8 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-/// Held by the tests that change many tables: the server may end one of two in a deadlock.
+/// Held by the tests that change many tables, or the rows of `contract`: the server may end one of two
+/// in a deadlock, and each would see what the other does.
 static CHANGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn config(read_only: bool) -> ConnectConfig {
@@ -86,6 +87,7 @@ const ODD: [&str; 2] = ["Odd \"[names]\"", "select <b>x</b>"];
 
 #[tokio::test]
 async fn keeps_the_common_contract() {
+    let _changing = CHANGING.lock().await;
     rowdeo_testkit::check(rowdeo_testkit::Sample {
         driver: &SqlServerDriver,
         product: "sqlserver",
@@ -101,6 +103,8 @@ async fn keeps_the_common_contract() {
 #[tokio::test]
 async fn browses_every_level() {
     use NodeKind::*;
+    // It also lists what the other tests make.
+    let _changing = CHANGING.lock().await;
     let session = connect(true).await;
     let names = async |path: &[&str]| -> Vec<(NodeKind, String)> {
         let path: Vec<_> = path.iter().map(ToString::to_string).collect();
@@ -303,6 +307,7 @@ async fn knows_the_characters_of_every_collation() {
 
 #[tokio::test]
 async fn read_only_cannot_be_escaped() {
+    let _changing = CHANGING.lock().await;
     let session = connect(true).await;
     let steps = "SELECT CONVERT(int, current_value) FROM sys.sequences WHERE name = 'steps'";
     let before = value(&session, steps).await;
@@ -371,6 +376,7 @@ async fn read_only_cannot_be_escaped() {
 
 #[tokio::test]
 async fn writes_when_asked_to() {
+    let _changing = CHANGING.lock().await;
     let session = connect(false).await;
     let mut execution = session.open().await.unwrap();
     // Goes away with the connection, and not with the statement.
@@ -1148,6 +1154,7 @@ async fn a_query_laid_out_gives_the_same_rows() {
 
 #[tokio::test]
 async fn shows_definitions() {
+    let _changing = CHANGING.lock().await;
     let session = connect(false).await;
     let mut execution = session.open().await.unwrap();
     for sql in [
@@ -1239,6 +1246,7 @@ fn keeps_scripts_without_their_secrets() {
 
 #[tokio::test]
 async fn edits_and_calls_routines() {
+    let _changing = CHANGING.lock().await;
     let id = std::process::id();
     for (kind, word, create, call) in [
         (
@@ -1276,6 +1284,7 @@ async fn edits_and_calls_routines() {
 /// Without its schema, a name leads to the one of the default schema.
 #[tokio::test]
 async fn never_changes_the_routine_of_another_schema() {
+    let _changing = CHANGING.lock().await;
     let session = connect(false).await;
     let session = &*session;
     let name = format!("twice_{}", std::process::id());
@@ -1305,6 +1314,7 @@ async fn never_changes_the_routine_of_another_schema() {
 
 #[tokio::test]
 async fn renames_empties_and_drops() {
+    let _changing = CHANGING.lock().await;
     let site = rowdeo_testkit::Site {
         config: config(false),
         parent: &["demo", "scratch"],
@@ -1312,6 +1322,59 @@ async fn renames_empties_and_drops() {
         table: "(id int PRIMARY KEY, name nvarchar(50))",
     };
     rowdeo_testkit::check_actions(&SqlServerDriver, "sqlserver", site).await;
+}
+
+#[tokio::test]
+async fn shows_and_ends_what_runs() {
+    let _changing = CHANGING.lock().await;
+    // Ending a session takes a right on the whole server.
+    let writer = ConnectConfig {
+        user: "sa".into(),
+        password: Secret::new("Rowdeo_dev1"),
+        ..config(false)
+    };
+    let writer = rowdeo_testkit::connect(&SqlServerDriver, "sqlserver", writer).await;
+    let (session, reader) = (writer.unwrap(), connect(true).await);
+    let busy = rowdeo_testkit::Busy {
+        hold: &[
+            "CREATE TABLE scratch.NAME (id int PRIMARY KEY)",
+            "BEGIN TRANSACTION",
+            "INSERT INTO scratch.NAME VALUES (1)",
+        ],
+        wait: &["SELECT count(*) FROM scratch.NAME"],
+    };
+    let sessions = [&*session, &*reader];
+    rowdeo_testkit::check_activity(&SqlServerDriver, "sqlserver", sessions, busy).await;
+    let mut execution = session.open().await.unwrap();
+    let table = format!("scratch.activity{}", std::process::id());
+
+    // A table that changes in a transaction locks its name too: the page never waits for it.
+    let mut waiter = session.open().await.unwrap();
+    for sql in [
+        "BEGIN TRANSACTION",
+        &format!("ALTER TABLE {table} ADD x int"),
+    ] {
+        run(&mut execution, sql).await.unwrap();
+    }
+    let sql = format!("SELECT count(*) FROM {table}");
+    let waiting = tokio::spawn(async move { run(&mut waiter, &sql).await.map(drop) });
+    let on = "a table whose name is locked too, in demo";
+    let shown = async {
+        loop {
+            let locks = reader.activity().await.unwrap().locks.unwrap();
+            if locks.iter().any(|lock| lock.on.as_deref() == Some(on)) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), shown)
+        .await
+        .unwrap();
+    run(&mut execution, "ROLLBACK").await.unwrap();
+    waiting.await.unwrap().unwrap();
+    let drop = format!("DROP TABLE {table}");
+    run(&mut execution, &drop).await.unwrap();
 }
 
 #[tokio::test]
@@ -1427,6 +1490,7 @@ async fn changes_and_makes_tables() {
 /// What the form does not show stays as it is, or the driver refuses.
 #[tokio::test]
 async fn keeps_what_the_form_does_not_show() {
+    let _changing = CHANGING.lock().await;
     let session = connect(false).await;
     let session = &*session;
     let mut execution = session.open().await.unwrap();

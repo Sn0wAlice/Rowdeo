@@ -1434,6 +1434,36 @@ async fn check_indexes(port: u16) {
     writer.act(&path(&name), &Action::Drop, "").await.unwrap();
 }
 
+async fn check_activity(port: u16) {
+    let (session, reader) = (session(port, false).await, session(port, true).await);
+    let busy = rowdeo_testkit::Busy {
+        hold: &[],
+        wait: &["db.ready.find({ $where: 'const NAME = 1; while (true) {}' })"],
+    };
+    let sessions = [&*session, &*reader];
+    rowdeo_testkit::check_activity(&MongoDriver, "mongodb", sessions, busy).await;
+}
+
+#[tokio::test]
+async fn shows_and_ends_what_runs() {
+    check_activity(REPLICA_SET).await;
+}
+
+#[tokio::test]
+async fn mongodb_7_shows_and_ends_what_runs() {
+    check_activity(MONGODB_7).await;
+}
+
+#[tokio::test]
+async fn mongodb_8_shows_and_ends_what_runs() {
+    check_activity(MONGODB_8).await;
+}
+
+#[tokio::test]
+async fn percona_shows_and_ends_what_runs() {
+    check_activity(PERCONA).await;
+}
+
 #[tokio::test]
 async fn checks_the_indexes() {
     check_indexes(REPLICA_SET).await;

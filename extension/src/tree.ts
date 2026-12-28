@@ -25,6 +25,7 @@ const NOTHING: Can = {
   actions: { rename: [], empty: [], drop: [] },
   indexes: false,
   migrations: false,
+  activity: false,
   structure: false,
   editor: null,
   diagram: null,
@@ -136,6 +137,7 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
         newTable,
         indexes,
         migrations,
+        activity,
         structure,
         editor,
         diagram,
@@ -146,6 +148,7 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
         ...(builder ? ["builder"] : []),
         ...(indexes && newTable === "connection" ? ["indexes"] : []),
         ...(migrations && newTable === "connection" ? ["migrations"] : []),
+        ...(activity ? ["activity"] : []),
         ...(structure && newTable === "connection" ? ["structure"] : []),
         ...(backup && connection.file ? ["backup"] : []),
         // Into a new file, or a new database of the server.

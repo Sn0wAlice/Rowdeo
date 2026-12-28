@@ -69,6 +69,8 @@ Right-click a table in the tree to [change its columns, keys and indexes](https:
 
 [See the migrations](https://github.com/Sn0wAlice/Rowdeo/wiki/Migrations) of Flyway, Prisma or Rails that are applied, pending or failed, next to the files of your project.
 
+[See what the server does](https://github.com/Sn0wAlice/Rowdeo/wiki/Activity): sessions, locks, figures and replication, and stop what holds up the others.
+
 ## Query, then draw the result
 
 Run a whole `.sql` file or just the selection. Tables, columns, keywords and enum values are suggested as you type, and any result becomes a [chart](https://github.com/Sn0wAlice/Rowdeo/wiki/Charts).

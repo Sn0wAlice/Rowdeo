@@ -44,6 +44,8 @@ export interface Product {
     indexes: boolean;
     /** The tables of migration tools can be read, in what `newTable` says. */
     migrations: boolean;
+    /** Rowdeo can show what the server does now. */
+    activity: boolean;
     /** Two of what `newTable` says can be compared, table by table. */
     structure: boolean;
     /** What the form of a table offers, or null when Rowdeo cannot change the tables. */
@@ -1229,6 +1231,80 @@ export type FromMigrations =
   | { type: "again" }
   | { type: "choose"; history: number }
   | { type: "open"; history: number; migration: number };
+
+export type ActivityEnd = "statement" | "session";
+
+/** A session of the server, or a statement where it only lists those (`Running` in rowdeo-core). */
+export interface ActivitySession {
+  id: string;
+  began: string;
+  user: string | null;
+  database: string | null;
+  application: string | null;
+  client: string | null;
+  /** `open`: it does nothing, and keeps the locks of its transaction. */
+  state: "running" | "open" | "idle" | "hidden";
+  /** In this state. */
+  seconds: number | null;
+  transaction: number | null;
+  waits: string | null;
+  /** The last one when it does not run. */
+  statement: string | null;
+  ends: ActivityEnd[];
+}
+
+export interface ActivityFigure {
+  name: string;
+  value: number;
+  limit: number | null;
+  /** A total only goes up. */
+  unit: "count" | "bytes" | "percent" | "seconds" | "total" | "totalBytes";
+}
+
+export interface ActivityLink {
+  name: string;
+  state: string | null;
+  seconds: number | null;
+  bytes: number | null;
+  problem: string | null;
+}
+
+/** What a server does now (`Activity` in rowdeo-core). */
+export interface Activity {
+  sessions: ActivitySession[];
+  /** Null where the server does not say who waits for whom. */
+  locks: { waiting: string; by: string[]; on: string | null; mode: string | null }[] | null;
+  figures: ActivityFigure[];
+  replication: { role: string; links: ActivityLink[] } | null;
+  notes: string[];
+}
+
+export interface EndReview {
+  session: ActivitySession;
+  sql: string;
+  notes: string[];
+  /** Given back as it is. */
+  seen: unknown;
+}
+
+export type ToActivity =
+  | { type: "reading" }
+  | {
+      type: "read";
+      connection: string;
+      language: Language;
+      writable: boolean;
+      /** Seconds between two readings, 0 when the user asks each time. */
+      every: number;
+      activity: Activity;
+    }
+  | { type: "failed"; message: string };
+
+export type FromActivity =
+  | { type: "ready" }
+  | { type: "again" }
+  | { type: "every"; seconds: number }
+  | { type: "end"; id: string; end: ActivityEnd };
 
 /** A form already filled, for the table as it was in `state`. */
 export type DesignStart =
