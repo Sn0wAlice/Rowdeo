@@ -29,6 +29,7 @@ pub const EDITOR: Option<Editor> = Some(Editor {
     alter: PARTS,
     unique_index: true,
     descending: true,
+    extras: false,
     methods: &["btree", "hash", "gin", "gist", "spgist", "brin"],
     rules: &["CASCADE", "SET NULL", "SET DEFAULT", "RESTRICT"],
     types: &[
@@ -97,6 +98,37 @@ fn column(field: &Field) -> String {
         sql.push_str(" NOT NULL");
     }
     sql
+}
+
+/// `serial` makes the sequence again, with the name that it has here.
+pub fn numbered(table: &str, field: &Field) -> Option<Field> {
+    let type_name = match &*field.type_name {
+        "smallint" => "smallserial",
+        "integer" => "serial",
+        "bigint" => "bigserial",
+        _ => return None,
+    };
+    let default = field.default.as_deref()?;
+    let inside = default.strip_prefix("nextval('")?;
+    let inside = inside.strip_suffix("'::regclass)")?.replace("''", "'");
+    let name = quote_if_needed(&format!("{table}_{}_seq", field.name));
+    let is_own = inside == name || inside.ends_with(&format!(".{name}"));
+    is_own.then(|| Field {
+        type_name: type_name.into(),
+        default: None,
+        ..field.clone()
+    })
+}
+
+/// As the server writes a name.
+// ponytail: a reserved word is quoted there and not here, but no name that ends with `_seq` is one.
+fn quote_if_needed(name: &str) -> String {
+    let is_plain = |c: char| c.is_ascii_lowercase() || c == '_' || c.is_ascii_digit();
+    let starts_well = !name.starts_with(|c: char| c.is_ascii_digit());
+    match starts_well && name.chars().all(is_plain) {
+        true => name.to_owned(),
+        false => quote(name),
+    }
 }
 
 fn constraint(part: &Part, database: &str) -> Result<String> {

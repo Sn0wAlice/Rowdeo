@@ -53,6 +53,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     transactions: true,
     actions: action::ACTIONS,
     indexes: true,
+    structure: true,
     editor: design::EDITOR,
     diagram: Some(Container::Connection),
 };
@@ -84,6 +85,7 @@ const PRODUCTS: &[Product] = &[
             new_table: None,
             actions: Actions::NONE,
             indexes: false,
+            structure: false,
             editor: None,
             diagram: None,
             ..CAPABILITIES

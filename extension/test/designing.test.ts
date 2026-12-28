@@ -10,6 +10,7 @@ import {
   outcome,
   promise,
   withColumn,
+  withDraft,
   withFix,
   withPart,
 } from "../webview/designing.ts";
@@ -143,4 +144,29 @@ test("a form can begin with a change to its indexes", () => {
     was: null,
     ...part({ name: "z", method: "btree", columns: on("id") }),
   });
+});
+
+test("a draft fills the form, and comes out as it was", () => {
+  const design = {
+    columns: [column("id"), column("a"), column("b")],
+    parts: [part({ name: "x", columns: on("a") })],
+  };
+  const draft = {
+    columns: [
+      { was: 0, ...column("id") },
+      { was: 2, ...column("b"), typeName: "bigint" },
+      { was: null, ...column("n") },
+    ],
+    parts: [
+      { was: null, ...part({ name: "y", columns: on("b", "n") }) },
+      { was: null, ...part({ kind: "foreign", columns: on("n"), to: path, others: ["id"] }) },
+      { was: null, ...part({ kind: "foreign", columns: on("n"), to: ["o"], others: ["far"] }) },
+    ],
+  };
+  const form = withDraft(formOf(design, path), draft);
+  assert.deepEqual(
+    form.columns.map(({ key }) => key),
+    [0, 2, 4],
+  );
+  assert.deepEqual(draftOf(form, design), draft);
 });

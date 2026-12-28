@@ -39,6 +39,8 @@ pub struct Editor {
     pub unique_index: bool,
     /// And read a column from its last value.
     pub descending: bool,
+    /// The driver writes `Field::other`, also in a new column.
+    pub extras: bool,
     /// Kinds of indexes, the usual one first. Empty when the user has no choice.
     pub methods: &'static [&'static str],
     /// What a foreign key can do when the row it refers to goes away or changes.
@@ -197,7 +199,7 @@ pub struct Design {
 }
 
 /// Something of the form, and its place in the `Design` it comes from. `None` when it is new.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Drafted<T> {
     #[serde(default)]
     pub was: Option<usize>,
@@ -206,7 +208,7 @@ pub struct Drafted<T> {
 }
 
 /// A table as the user wants it.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Draft {
     pub columns: Vec<Drafted<Field>>,
     pub parts: Vec<Drafted<Part>>,
@@ -429,7 +431,9 @@ pub fn changes(
         };
         // Neither is in the form.
         now.computed = old.and_then(|old| old.computed.clone());
-        now.other = old.and_then(|old| old.other.clone());
+        if !editor.extras {
+            now.other = old.and_then(|old| old.other.clone());
+        }
         let same = old.map(|old| Field {
             name: name.to_owned(),
             ..old.clone()
@@ -463,6 +467,11 @@ pub fn changes(
             && same.as_ref().and_then(|same| same.default.as_ref()) != Some(value)
         {
             sql(value)?;
+        }
+        if let Some(other) = &now.other
+            && same.as_ref().and_then(|same| same.other.as_ref()) != Some(other)
+        {
+            sql(other)?;
         }
         match same {
             Some(old) => changes.changed.push((old, now)),
@@ -685,10 +694,23 @@ async fn prepare(
         }
         known
     };
+    write(driver, editor, session, path, &known, draft, *create).await
+}
+
+/// The statements that make a table as its draft, and what they do. Writes nothing.
+pub(crate) async fn write(
+    driver: &dyn Driver,
+    editor: &Editor,
+    session: &dyn Session,
+    path: &[String],
+    known: &Design,
+    draft: &Draft,
+    create: bool,
+) -> Result<(Changes, Work)> {
     let syntax = driver.syntax();
     let dialect = (syntax.language == Language::Sql).then(|| driver.dialect());
-    let changes = changes(editor, dialect, path, &known, draft, *create)?;
-    let mut work = session.plan_design(path, &known, &changes, *create).await?;
+    let changes = changes(editor, dialect, path, known, draft, create)?;
+    let mut work = session.plan_design(path, known, &changes, create).await?;
     let dropped = changes.dropped.iter();
     let mut lost: Vec<_> = dropped
         .map(|field| format!("The values of “{}” are deleted.", field.name))
@@ -754,6 +776,7 @@ mod tests {
         alter: ALL,
         unique_index: true,
         descending: true,
+        extras: false,
         methods: &[],
         rules: &["CASCADE"],
         types: &[],

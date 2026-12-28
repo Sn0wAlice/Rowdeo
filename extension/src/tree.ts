@@ -24,6 +24,7 @@ const NOTHING: Can = {
   transactions: false,
   actions: { rename: [], empty: [], drop: [] },
   indexes: false,
+  structure: false,
   editor: null,
   diagram: null,
 };
@@ -117,13 +118,14 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
       const item = new vscode.TreeItem(connection.name, Collapsed);
       // A new id after each disconnection folds the item. Left open, it would reconnect.
       item.id = `${connection.id}:${String(this.#connections.timesClosed(connection.id))}`;
-      const { search, builder, backup, restore, newTable, indexes, editor, diagram } =
+      const { search, builder, backup, restore, newTable, indexes, structure, editor, diagram } =
         await this.#can(connection);
       item.contextValue = [
         `connection:${connected ? "on" : "off"}`,
         ...(search ? ["search"] : []),
         ...(builder ? ["builder"] : []),
         ...(indexes && newTable === "connection" ? ["indexes"] : []),
+        ...(structure && newTable === "connection" ? ["structure"] : []),
         ...(backup && connection.file ? ["backup"] : []),
         // Into a new file, or a new database of the server.
         ...(restore && (connection.file || !connection.readOnly) ? ["restore"] : []),
@@ -152,6 +154,7 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
       newTable,
       actions,
       indexes,
+      structure,
       editor,
       diagram,
     } = element.can;
@@ -168,6 +171,7 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
       ...(backup && !element.connection.file && node.kind === "database" ? ["backup"] : []),
       ...(canImport && writable && node.kind === "table" ? ["import"] : []),
       ...(indexes && newTable === node.kind ? ["indexes"] : []),
+      ...(structure && newTable === node.kind ? ["structure"] : []),
       ...(newTable === node.kind && writable ? ["newTable"] : []),
       ...(newTable === node.kind && writable && editor ? ["create"] : []),
       ...(editor && writable && node.kind === "table" ? ["design"] : []),

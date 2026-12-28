@@ -944,6 +944,43 @@ async fn checks_the_indexes() {
     .await;
 }
 
+/// Only its indexes change once a table exists, apart from its columns.
+#[tokio::test]
+async fn compares_two_schemas() {
+    let folder = Folder::new();
+    let session = folder.connect(false).await;
+    rowdeo_testkit::check_structure(
+        &DuckDbDriver,
+        "duckdb",
+        [(&*session, &["$_a"]), (&*session, &["main"])],
+        [&[
+            "CREATE SCHEMA $_a",
+            "CREATE SEQUENCE $_a.s_$",
+            "CREATE TABLE $_a.a_$ (id int PRIMARY KEY, name text DEFAULT 'x')",
+            "CREATE TABLE $_a.b_$ (id int, a bigint NOT NULL DEFAULT 3, n int, s int DEFAULT nextval('$_a.s_$'), CHECK (n > 0))",
+            "CREATE TABLE $_a.c_$ (id int PRIMARY KEY, a int REFERENCES $_a.a_$ (id))",
+            "CREATE INDEX c1_$ ON $_a.c_$ (a)",
+            "CREATE TABLE $_a.d_$ (id int)",
+            "CREATE INDEX d1_$ ON $_a.d_$ (id)",
+            "CREATE INDEX d2_$ ON $_a.d_$ ((id + 1))",
+        ], &[
+            "CREATE TABLE a_$ (id int PRIMARY KEY, name text DEFAULT 'x')",
+            "CREATE TABLE b_$ (id int, a int, old text)",
+            "CREATE TABLE d_$ (id int)",
+            "CREATE INDEX d2_$ ON d_$ ((id + 1))",
+        ], &[]],
+        &[
+            "b_$ ~column a",
+            "b_$ +column n",
+            "b_$ +column s !",
+            "b_$ -column old",
+            "b_$ +check  !",
+            "d_$ +index d1_$",
+        ],
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn changes_and_makes_tables() {
     let folder = Folder::new();

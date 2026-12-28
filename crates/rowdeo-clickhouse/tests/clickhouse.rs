@@ -1008,6 +1008,41 @@ async fn checks_the_indexes() {
 }
 
 #[tokio::test]
+async fn compares_two_databases() {
+    let session = connect(false).await;
+    rowdeo_testkit::check_structure(
+        &ClickHouseDriver,
+        "clickhouse",
+        [(&*session, &["$_a"]), (&*session, &["demo"])],
+        [&[
+            "CREATE DATABASE $_a",
+            "CREATE TABLE $_a.a_$ (id Int32, name String DEFAULT 'x') ENGINE = MergeTree ORDER BY id",
+            "CREATE TABLE $_a.b_$ (id Int32, k Int32, a Int64 DEFAULT 3, s Nullable(String), z Int32 CODEC(ZSTD(1)), twice Int32 MATERIALIZED id * 2, INDEX by_a a TYPE minmax GRANULARITY 1, CONSTRAINT ck CHECK a > 0) ENGINE = ReplacingMergeTree ORDER BY id",
+            "CREATE TABLE $_a.c_$ (id UInt64, at DateTime DEFAULT now()) ENGINE = MergeTree ORDER BY (id, at)",
+        ], &[
+            "CREATE TABLE demo.a_$ (id Int32, name String DEFAULT 'x') ENGINE = MergeTree ORDER BY id",
+            "CREATE TABLE demo.b_$ (id Int32, k Int32, a Int32, old String, INDEX by_old old TYPE set(100) GRANULARITY 1) ENGINE = MergeTree ORDER BY (id, k)",
+        ], &[
+            "DROP DATABASE $_a",
+            "DROP TABLE demo.a_$", "DROP TABLE demo.b_$", "DROP TABLE demo.c_$",
+        ]],
+        &[
+            "b_$ ~column a",
+            "b_$ +column s",
+            "b_$ +column z !",
+            "b_$ +column twice !",
+            "b_$ -column old",
+            "b_$ ~primary  !",
+            "b_$ +check ck",
+            "b_$ +index by_a",
+            "b_$ -index by_old",
+            "b_$ ~options  !",
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn changes_and_makes_tables() {
     let site = rowdeo_testkit::Site {
         config: config(false),

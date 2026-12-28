@@ -1379,6 +1379,42 @@ async fn checks_the_indexes(server: Server) {
     .await;
 }
 
+async fn compares_two_databases(server: Server) {
+    let session = server.connect(false).await;
+    rowdeo_testkit::check_structure(
+        &MysqlDriver,
+        server.product,
+        [(&*session, &["$_a"]), (&*session, &["scratch"])],
+        [&[
+            "CREATE DATABASE $_a",
+            "CREATE TABLE $_a.a_$ (id int AUTO_INCREMENT PRIMARY KEY, name varchar(20) DEFAULT 'x')",
+            "INSERT INTO $_a.a_$ (name) VALUES ('y')",
+            "CREATE TABLE $_a.b_$ (id int PRIMARY KEY, a bigint NOT NULL DEFAULT 3, at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, note text COMMENT 'it''s, new', twice int AS (a * 2) STORED, p int, INDEX by_a_$ (a DESC), INDEX part_$ (note(5)), CONSTRAINT fk_$ FOREIGN KEY (p) REFERENCES $_a.a_$ (id) ON DELETE CASCADE)",
+            "CREATE TABLE $_a.c_$ (id int AUTO_INCREMENT PRIMARY KEY, at datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT 'last', a int, FOREIGN KEY (a) REFERENCES $_a.a_$ (id))",
+        ], &[
+            "CREATE TABLE scratch.a_$ (id int AUTO_INCREMENT PRIMARY KEY, name varchar(20) DEFAULT 'x')",
+            "CREATE TABLE scratch.b_$ (id int PRIMARY KEY, a int, note text COMMENT 'old', old int, p int, INDEX by_old_$ (old)) ENGINE = InnoDB ROW_FORMAT = COMPRESSED",
+        ], &[
+            "DROP DATABASE $_a",
+            "DROP TABLE scratch.b_$", "DROP TABLE scratch.c_$", "DROP TABLE scratch.a_$",
+        ]],
+        &[
+            "b_$ ~column a",
+            "b_$ +column at",
+            "b_$ ~column note",
+            "b_$ +column twice !",
+            "b_$ -column old",
+            "b_$ +index by_a_$",
+            "b_$ +index part_$ !",
+            "b_$ +index fk_$",
+            "b_$ +foreign fk_$",
+            "b_$ -index by_old_$",
+            "b_$ ~options  !",
+        ],
+    )
+    .await;
+}
+
 async fn changes_and_makes_tables(server: Server) {
     let site = rowdeo_testkit::Site {
         config: server.config(false),
@@ -1548,6 +1584,7 @@ server! { mysql, 55500, heavy: any(),
     explains_statements()
     a_plan_says_how_a_table_is_read()
     checks_the_indexes()
+    compares_two_databases()
     values_are_never_part_of_the_sql()
     keeps_a_transaction_open()
     keeps_the_common_contract()
@@ -1587,6 +1624,7 @@ server! { mariadb, 55501, heavy: any(),
     explains_statements()
     a_plan_says_how_a_table_is_read()
     checks_the_indexes()
+    compares_two_databases()
     values_are_never_part_of_the_sql()
     keeps_a_transaction_open()
     keeps_the_common_contract()

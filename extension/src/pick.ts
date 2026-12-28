@@ -3,7 +3,7 @@ import * as vscode from "vscode";
 import { at, isAccount } from "./account.ts";
 import type { Connections } from "./connections.ts";
 import { driverIcon } from "./icons.ts";
-import type { Batch, Column, Connection, Node } from "./messages.ts";
+import type { Batch, Column, Connection, Node, Product } from "./messages.ts";
 import type { Sidecar } from "./sidecar.ts";
 import { ICONS } from "./tree.ts";
 
@@ -20,6 +20,8 @@ export interface PickedTable {
   kind: Node["kind"];
 }
 
+type Level = NonNullable<Product["capabilities"]["newTable"]>;
+
 /** Walks down the tree of a connection, one list at a time. Nothing to ask when `among` has one. */
 export async function pickTable(
   extensionUri: vscode.Uri,
@@ -29,22 +31,54 @@ export async function pickTable(
   among?: Connection[],
 ): Promise<PickedTable | undefined> {
   const [only] = among?.length === 1 ? among : [];
-  const picked = only
-    ? { connection: only }
-    : await vscode.window.showQuickPick(
-        (among ?? connections.list()).map((connection) => ({
-          label: connection.name,
-          iconPath: driverIcon(extensionUri, connection.driver),
-          connection,
-        })),
-        { title, placeHolder: "Choose a connection" },
-      );
-  if (!picked) {
-    return undefined;
-  }
-  const { connection } = picked;
-  const sessionId = await connections.session(connection.id);
+  const connection =
+    only ?? (await pickConnection(extensionUri, title, among ?? connections.list()));
+  const picked = connection && (await walk(sidecar, connections, title, connection));
+  return connection && picked?.kind && { connection, path: picked.path, kind: picked.kind };
+}
+
+/** The same, up to what holds tables. */
+export async function pickPlace(
+  extensionUri: vscode.Uri,
+  sidecar: Sidecar,
+  connections: Connections,
+  title: string,
+  among: Connection[],
+  level: Level,
+): Promise<{ connection: Connection; path: string[] } | undefined> {
+  const connection =
+    among.length === 1 ? among[0] : await pickConnection(extensionUri, title, among);
+  const picked = connection && (await walk(sidecar, connections, title, connection, level));
+  return picked && { connection, path: picked.path };
+}
+
+async function pickConnection(
+  extensionUri: vscode.Uri,
+  title: string,
+  among: Connection[],
+): Promise<Connection | undefined> {
+  const items = among.map((connection) => ({
+    label: connection.name,
+    iconPath: driverIcon(extensionUri, connection.driver),
+    connection,
+  }));
+  const options = { title, placeHolder: "Choose a connection" };
+  return (await vscode.window.showQuickPick(items, options))?.connection;
+}
+
+/** Down to a table, or to `level`. */
+async function walk(
+  sidecar: Sidecar,
+  connections: Connections,
+  title: string,
+  connection: Connection,
+  level?: Level,
+): Promise<{ path: string[]; kind?: Node["kind"] } | undefined> {
   const path: string[] = [];
+  if (level === "connection") {
+    return { path };
+  }
+  const sessionId = await connections.session(connection.id);
   for (;;) {
     const nodes = sidecar
       .request<{ nodes: Node[] }>("introspect", { sessionId, path })
@@ -62,9 +96,10 @@ export async function pickTable(
     if (!next) {
       return undefined;
     }
-    path.push(next.node.name);
-    if (next.node.kind !== "database" && next.node.kind !== "schema") {
-      return { connection, path, kind: next.node.kind };
+    const { kind, name } = next.node;
+    path.push(name);
+    if (kind === level || (kind !== "database" && kind !== "schema")) {
+      return { path, kind };
     }
   }
 }

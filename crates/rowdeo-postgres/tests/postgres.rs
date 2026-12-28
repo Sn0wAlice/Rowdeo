@@ -1280,6 +1280,57 @@ async fn checks_the_indexes() {
     .await;
 }
 
+/// Names that mean something else in the other schema are the hard part: types and sequences.
+#[tokio::test]
+async fn compares_two_schemas() {
+    let session = connect(false).await;
+    let both = |sql: &str| ["$_a", "$_b"].map(|schema| sql.replace("SCHEMA", schema));
+    let [mood_a, mood_b] = both("CREATE TYPE SCHEMA.mood AS ENUM ('good', 'bad')");
+    let [parent_a, parent_b] = both("CREATE TABLE SCHEMA.p_$ (id int PRIMARY KEY)");
+    let [same_a, same_b] = both(
+        "CREATE TABLE SCHEMA.same_$ (id serial PRIMARY KEY, m SCHEMA.mood DEFAULT 'good', p int REFERENCES SCHEMA.p_$ (id), CHECK (m <> 'bad'::SCHEMA.mood))",
+    );
+    let [expr_a, expr_b] = both("CREATE INDEX same_expr_$ ON SCHEMA.same_$ ((p + 1))");
+    rowdeo_testkit::check_structure(
+        &PostgresDriver,
+        "postgres",
+        [(&*session, &["rowdeo", "$_a"]), (&*session, &["rowdeo", "$_b"])],
+        [&[
+            "CREATE SCHEMA $_a",
+            &mood_a, &parent_a, &same_a, &expr_a,
+            "CREATE TABLE $_a.child_$ (id int PRIMARY KEY, a bigint NOT NULL DEFAULT 3, m $_a.mood, s serial, twice int GENERATED ALWAYS AS (id * 2) STORED, p int, CONSTRAINT fk_$ FOREIGN KEY (p) REFERENCES $_a.p_$ (id) ON DELETE CASCADE, CONSTRAINT ck_$ CHECK (a > 0))",
+            "CREATE INDEX by_a_$ ON $_a.child_$ (a DESC)",
+            "CREATE INDEX part_$ ON $_a.child_$ (a) WHERE p > 0",
+            "CREATE TABLE $_a.new_$ (id bigserial PRIMARY KEY, m $_a.mood NOT NULL, p int REFERENCES $_a.p_$ (id))",
+            "CREATE INDEX new_m_$ ON $_a.new_$ (m)",
+        ], &[
+            "CREATE SCHEMA $_b",
+            &mood_b, &parent_b, &same_b, &expr_b,
+            "CREATE TABLE $_b.child_$ (id int PRIMARY KEY, a int, old text, p int, CONSTRAINT ck_$ CHECK (a > 1)) WITH (fillfactor = 50)",
+            "CREATE INDEX by_a_$ ON $_b.child_$ (a)",
+            "CREATE INDEX by_old_$ ON $_b.child_$ (old)",
+        ], &[
+            "DROP TABLE $_a.new_$, $_a.child_$, $_a.same_$, $_a.p_$, $_b.new_$, $_b.child_$, $_b.same_$, $_b.p_$",
+            "DROP TYPE $_a.mood", "DROP TYPE $_b.mood",
+            "DROP SCHEMA $_a", "DROP SCHEMA $_b",
+        ]],
+        &[
+            "child_$ ~column a",
+            "child_$ +column m",
+            "child_$ +column s",
+            "child_$ +column twice !",
+            "child_$ -column old",
+            "child_$ ~check ck_$",
+            "child_$ +foreign fk_$",
+            "child_$ ~index by_a_$",
+            "child_$ +index part_$ !",
+            "child_$ -index by_old_$",
+            "child_$ ~options  !",
+        ],
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn changes_and_makes_tables() {
     let site = rowdeo_testkit::Site {

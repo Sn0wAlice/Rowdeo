@@ -42,6 +42,8 @@ export interface Product {
     actions: Record<Action["type"], Node["kind"][]>;
     /** The indexes can be checked, in what `newTable` says. */
     indexes: boolean;
+    /** Two of what `newTable` says can be compared, table by table. */
+    structure: boolean;
     /** What the form of a table offers, or null when Rowdeo cannot change the tables. */
     editor: TableEditor | null;
     /** What holds the tables that `diagram` reads. */
@@ -1158,6 +1160,91 @@ export type ToIndexes =
 export type FromIndexes =
   { type: "ready" } | { type: "again" } | { type: "sql" | "review"; finding: number };
 
+/** A form already filled, for the table as it was in `state`. */
+export type DesignStart =
+  IndexFix | { type: "draft"; name: string; draft: DesignDraft; state: string };
+
+/** `Difference` in rowdeo-core. The source is the side to follow, and each text is null where it
+ * is not there. */
+export interface StructureDifference {
+  what: "column" | "options" | PartKind;
+  name: string;
+  source: string | null;
+  target: string | null;
+  /** Why Rowdeo does not write the SQL. */
+  reason: string | null;
+}
+
+/** `Gap` in rowdeo-core. */
+export interface StructureGap {
+  differences: StructureDifference[];
+  /** Why the whole table cannot be made, when it is not there. */
+  reason: string | null;
+  refers: string[][];
+  state: [string, string];
+}
+
+/** `Aligned` in rowdeo-core. */
+export interface Aligned extends DesignReview {
+  draft: DesignDraft;
+  /** What the new table will not have. */
+  leftOut: string[];
+  refers: string[][];
+}
+
+/** A table that is not the same on both sides. */
+export interface UnlikeTable {
+  name: string;
+  /** The target does not have it. */
+  missing: boolean;
+  differences: StructureDifference[];
+  /** Why it could not be compared, or cannot be made. */
+  reason: string | null;
+}
+
+/** A table of the page, by its place, and the differences to bring, by theirs. */
+export interface Wanted {
+  table: number;
+  chosen: number[];
+}
+
+export type ToStructure =
+  | { type: "comparing"; done: number; total: number }
+  | {
+      type: "compared";
+      /** Connection and path of each side. */
+      source: string[];
+      target: string[];
+      language: Language;
+      writable: boolean;
+      tables: UnlikeTable[];
+      /** How many are the same. */
+      same: number;
+      /** Those that only the target has. */
+      extra: string[];
+    }
+  | { type: "failed"; message: string }
+  /** `turn`: that of the question. */
+  | {
+      type: "sql";
+      table: number;
+      turn: number;
+      statements: string[];
+      notes: string[];
+      lost: string[];
+    }
+  | { type: "noSql"; table: number; turn: number; message: string }
+  /** The script is open, or could not be. */
+  | { type: "script"; message: string; failed: boolean };
+
+export type FromStructure =
+  | { type: "ready" }
+  | { type: "again" }
+  | { type: "swap" }
+  | ({ type: "sql"; turn: number } & Wanted)
+  | ({ type: "review"; turn: number } & Wanted)
+  | { type: "script"; wanted: Wanted[] };
+
 export type ToDesign =
   | {
       type: "open";
@@ -1169,7 +1256,7 @@ export type ToDesign =
       path: string[];
       design: Design;
       /** A change to begin with, to review at once. */
-      start: IndexFix | null;
+      start: DesignStart | null;
       /** What just happened, if anything did. */
       message: { text: string; failed: boolean } | null;
     }

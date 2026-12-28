@@ -13,6 +13,7 @@ import {
   promise,
   type Ref,
   withColumn,
+  withDraft,
   withFix,
   withPart,
 } from "./designing.ts";
@@ -638,13 +639,21 @@ window.addEventListener("message", ({ data }: MessageEvent<ToDesign>) => {
       openButton.hidden = data.message.failed;
     }
     if (data.start) {
-      const changed = withFix(form, data.start, data.editor);
+      const { start } = data;
+      if (start.type === "draft") {
+        nameInput.value = start.name;
+        for (const { to } of start.draft.parts) {
+          askColumns(to);
+        }
+      }
+      const changed =
+        start.type === "draft" ? withDraft(form, start.draft) : withFix(form, start, data.editor);
       if (changed) {
         changeForm(changed);
         review();
         return;
       }
-      showMessage(result, "error", `“${data.start.name}” is not an index of this table any more.`);
+      showMessage(result, "error", `“${start.name}” is not an index of this table any more.`);
     }
   } else if (data.type === "review") {
     showReview(data);

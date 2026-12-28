@@ -1,0 +1,45 @@
+@import "./indexes.css";
+
+.sides {
+  margin-bottom: 18px;
+}
+.sides b {
+  overflow-wrap: anywhere;
+}
+.differences li {
+  display: flex;
+  gap: 8px;
+  padding: 7px 4px;
+}
+.differences {
+  margin: 0 0 10px 16px;
+}
+.differences input {
+  flex: none;
+  margin-top: 2px;
+}
+.differences label,
+.differences .words {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.side {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+}
+.side code {
+  font: 12px / 18px var(--code);
+}
+.keep {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 8px 20px;
+}
+.sql .message {
+  margin-bottom: 8px;
+}
+.names {
+  overflow-wrap: anywhere;
+}

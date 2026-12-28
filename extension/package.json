@@ -74,7 +74,7 @@
     "package": "node scripts/package.ts",
     "build:dev": "cargo build -p rowdeo-sidecar && npm run build:webview && npm run build:extension -- --define:DEV=true --sourcemap",
     "build:extension": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node22 --external:vscode --outfile=dist/extension.js",
-    "build:webview": "esbuild webview/form.ts webview/form.css webview/grid.ts webview/grid.css webview/table.ts webview/table.css webview/document.ts webview/document.css webview/import.ts webview/import.css webview/compare.ts webview/compare.css webview/combine.ts webview/combine.css webview/builder.ts webview/builder.css webview/design.ts webview/design.css webview/diagram.ts webview/diagram.css webview/backup.ts webview/backup.css webview/plan.ts webview/plan.css webview/plans.ts webview/plans.css webview/indexes.ts webview/indexes.css webview/live.ts webview/live.css webview/welcome.ts webview/welcome.css --bundle --loader:.svg=text --format=iife --target=chrome140 --minify --outdir=dist/webview"
+    "build:webview": "esbuild webview/form.ts webview/form.css webview/grid.ts webview/grid.css webview/table.ts webview/table.css webview/document.ts webview/document.css webview/import.ts webview/import.css webview/compare.ts webview/compare.css webview/combine.ts webview/combine.css webview/builder.ts webview/builder.css webview/design.ts webview/design.css webview/diagram.ts webview/diagram.css webview/backup.ts webview/backup.css webview/plan.ts webview/plan.css webview/plans.ts webview/plans.css webview/indexes.ts webview/indexes.css webview/structure.ts webview/structure.css webview/live.ts webview/live.css webview/welcome.ts webview/welcome.css --bundle --loader:.svg=text --format=iife --target=chrome140 --minify --outdir=dist/webview"
   },
   "devDependencies": {
     "@types/node": "22.20.8",
@@ -277,6 +277,11 @@
       {
         "command": "rowdeo.checkIndexes",
         "title": "Check Indexes…",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.compareStructure",
+        "title": "Compare Structure With…",
         "category": "Rowdeo"
       },
       {
@@ -674,6 +679,11 @@
           "group": "1_query@6"
         },
         {
+          "command": "rowdeo.compareStructure",
+          "when": "view == rowdeo.connections && viewItem =~ /:structure\\b/",
+          "group": "1_query@7"
+        },
+        {
           "command": "rowdeo.newTable",
           "when": "view == rowdeo.connections && viewItem =~ /:create\\b/",
           "group": "3_change@0"
@@ -1004,6 +1014,10 @@
         },
         {
           "command": "rowdeo.checkIndexes",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.compareStructure",
           "when": "false"
         },
         {

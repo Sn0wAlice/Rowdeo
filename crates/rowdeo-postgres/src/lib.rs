@@ -21,9 +21,9 @@ use std::{collections::HashMap, error::Error as _, path::Path, sync::Arc, time::
 
 use rowdeo_core::{
     ALL_ROWS, Action, Applied, Cell, Change, Changes, ConnectConfig, Design, Dialect, Driver,
-    Editing, Error, Execution, Exploration, ExploreQuery, Filters, Import, ImportPlan, ImportTable,
-    Kind, Node, NodeKind, Place, Planned, Product, READ_ONLY_REFUSAL, Relation, Result, Search,
-    Session, Shape, Syntax, TableQuery, Target, Tls, Way, Work, async_trait,
+    Editing, Error, Execution, Exploration, ExploreQuery, Field, Filters, Import, ImportPlan,
+    ImportTable, Kind, Node, NodeKind, Place, Planned, Product, READ_ONLY_REFUSAL, Relation,
+    Result, Search, Session, Shape, Syntax, TableQuery, Target, Tls, Way, Work, async_trait,
     backup::{Contents, Copied, Copying, Place as Where},
     diagram::Overview,
     explore::Scope,
@@ -95,6 +95,10 @@ impl Driver for PostgresDriver {
         })
     }
 
+    fn numbered(&self, table: &str, field: &Field) -> Option<Field> {
+        design::numbered(table, field)
+    }
+
     async fn connect(
         &self,
         product: &'static Product,
@@ -122,6 +126,7 @@ impl Driver for PostgresDriver {
                 .flatten()
                 .collect(),
             browsing: Mutex::new(HashMap::from([(database, Arc::new(connection))])),
+            apart: Mutex::default(),
         }))
     }
 }
@@ -149,6 +154,8 @@ struct PostgresSession {
     location: Vec<String>,
     /// Connections used by the tree view: PostgreSQL needs one per database.
     browsing: Mutex<HashMap<String, Arc<Connection>>>,
+    /// For what must run in a transaction, one at a time, with its database.
+    apart: Mutex<Option<(String, Connection)>>,
 }
 
 impl PostgresSession {
@@ -339,6 +346,27 @@ impl Session for PostgresSession {
         let path = table_path(path)?;
         let browsing = self.browse(&path[0]).await?;
         design::read(&browsing.client, path).await
+    }
+
+    async fn full_design(&self, path: &[String]) -> Result<Design> {
+        let path = table_path(path)?;
+        let mut apart = self.apart.lock().await;
+        // Out of its place meanwhile: after an error, or when nobody waits any more, it is dropped
+        // with its transaction.
+        let kept = apart.take();
+        let kept = kept.filter(|(own, held)| *own == path[0] && !held.client.is_closed());
+        let connection = match kept {
+            Some((_, connection)) => connection,
+            None => self.connector.connect(Some(&path[0])).await?,
+        };
+        let client = &connection.client;
+        // For the transaction only: a pooler may lend this connection to others.
+        let begin = "BEGIN TRANSACTION READ ONLY; SET LOCAL search_path = ''";
+        client.batch_execute(begin).await.map_err(error)?;
+        let design = design::read(client, path).await?;
+        client.batch_execute("COMMIT").await.map_err(error)?;
+        *apart = Some((path[0].clone(), connection));
+        Ok(design)
     }
 
     async fn plan_design(

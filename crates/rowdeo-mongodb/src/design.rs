@@ -28,6 +28,7 @@ pub const EDITOR: Option<Editor> = Some(Editor {
     alter: PARTS,
     unique_index: true,
     descending: true,
+    extras: false,
     methods: &[],
     rules: &[],
     types: &[],

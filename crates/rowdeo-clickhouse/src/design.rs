@@ -26,6 +26,7 @@ pub const EDITOR: Option<Editor> = Some(Editor {
     alter: &[PartKind::Check, PartKind::Index],
     unique_index: false,
     descending: false,
+    extras: false,
     methods: &[
         "minmax",
         "set(100)",

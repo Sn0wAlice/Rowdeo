@@ -1302,6 +1302,41 @@ async fn checks_the_indexes() {
 }
 
 #[tokio::test]
+async fn compares_two_files() {
+    let folders = [Folder::new(), Folder::new()];
+    let source = folders[0].connect(false).await;
+    let target = folders[1].connect(false).await;
+    rowdeo_testkit::check_structure(
+        &SqliteDriver,
+        "sqlite",
+        [(&*source, &[]), (&*target, &[])],
+        [&[
+            "CREATE TABLE a_$ (id INTEGER PRIMARY KEY, name text DEFAULT 'x')",
+            "CREATE TABLE b_$ (id INTEGER PRIMARY KEY, a int NOT NULL DEFAULT 3 CHECK (a > 0), n text COLLATE NOCASE, twice int AS (a * 2), p int REFERENCES a_$ (id) ON DELETE CASCADE)",
+            "CREATE INDEX by_a_$ ON b_$ (a DESC)",
+            "CREATE INDEX part_$ ON b_$ (a) WHERE p > 0",
+            "CREATE TABLE c_$ (id INTEGER PRIMARY KEY, a int UNIQUE REFERENCES a_$ (id))",
+        ], &[
+            "CREATE TABLE a_$ (id INTEGER PRIMARY KEY, name text DEFAULT 'x')",
+            "CREATE TABLE b_$ (id INTEGER PRIMARY KEY, a text, old int, p int)",
+            "CREATE INDEX by_old_$ ON b_$ (old)",
+        ], &[]],
+        &[
+            "b_$ ~column a",
+            "b_$ +column n",
+            "b_$ +column twice !",
+            "b_$ -column old",
+            "b_$ +check ",
+            "b_$ +foreign ",
+            "b_$ +index by_a_$",
+            "b_$ +index part_$ !",
+            "b_$ -index by_old_$",
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn changes_and_makes_tables() {
     let folder = Folder::new();
     let site = rowdeo_testkit::Site {
