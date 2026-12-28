@@ -1,10 +1,10 @@
 # Search a database
 
-Find a value when you do not know which table holds it, or find a table or a column by its name.
+Find a value when you do not know which table holds it, or find a table or a column by its name. To open a table whose name you know, [Go to Table or Routine…](Browse-Tables#go-to-a-table) is faster.
 
 ## Start a search
 
-Choose the magnifying glass at the top of **Connections**, then a connection. To look in one database or schema only, right-click it and choose **Search Database…**. The command **Rowdeo: Search Database…** does the same from the palette.
+Choose the plain magnifying glass at the top of **Connections**, then a connection. To look in one database or schema only, right-click it and choose **Search Database…**. The command **Rowdeo: Search Database…** does the same from the palette.
 
 Type the text, then choose:
 

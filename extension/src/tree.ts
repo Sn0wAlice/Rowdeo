@@ -4,6 +4,16 @@ import { addressOf, type Connections } from "./connections.ts";
 import { errorMessage } from "./form.ts";
 import { connectionUri, driverIcon } from "./icons.ts";
 import type { Connection, Node, Product } from "./messages.ts";
+import { tablesBelow } from "./search.ts";
+import {
+  byPrefix,
+  hiddenText,
+  inOrder,
+  matcher,
+  qualified,
+  type Layout,
+  type Shapes,
+} from "./shaping.ts";
 import type { Sidecar } from "./sidecar.ts";
 
 type NodeKind = Node["kind"];
@@ -33,9 +43,19 @@ const NOTHING: Can = {
   routines: null,
 };
 
+interface NodeElement {
+  type: "node";
+  connection: Connection;
+  path: string[];
+  node: Node;
+  can: Can;
+  /** Shown instead of its name. */
+  label?: string;
+}
+
 export type Element =
   | { type: "connection"; connection: Connection }
-  | { type: "node"; connection: Connection; path: string[]; node: Node; can: Can }
+  | NodeElement
   | { type: "group"; label: string; open: boolean; children: Element[] }
   | { type: "message"; text: string; failed: boolean };
 
@@ -77,14 +97,56 @@ function emptyText(parent: Element): string {
   }
 }
 
+const hiddenBy = (hidden: number, shown: number): Element[] =>
+  hidden > 0 ? [{ type: "message", text: hiddenText(hidden, shown), failed: false }] : [];
+
+/** One group for each kind that is there. Tables are open at first. */
+const byKind = (kinds: Partial<Record<NodeKind, string>>, children: NodeElement[]): Element[] =>
+  Object.entries(kinds)
+    .map(([kind, label]) => ({
+      type: "group" as const,
+      label,
+      open: kind === "table",
+      children: children.filter(({ node }) => node.kind === kind),
+    }))
+    .filter((group) => group.children.length > 0);
+
+/** The tables and views of one place. */
+function arrange(children: NodeElement[], layout: Layout, collections: boolean): Element[] {
+  const nameOf = ({ node }: NodeElement): string => node.name;
+  if (layout === "type") {
+    return byKind(collections ? { ...GROUPS, table: "Collections" } : GROUPS, children);
+  }
+  if (layout === "prefix") {
+    const { groups, alone } = byPrefix(children, nameOf);
+    return [
+      ...groups.map(({ label, items }) => ({
+        type: "group" as const,
+        label,
+        open: false,
+        children: items,
+      })),
+      ...alone,
+    ];
+  }
+  return inOrder(children, nameOf);
+}
+
 export class ConnectionTree implements vscode.TreeDataProvider<Element> {
   readonly #extensionUri: vscode.Uri;
   readonly #sidecar: Sidecar;
   readonly #connections: Connections;
+  readonly #shapes: Shapes;
   readonly #changed = new vscode.EventEmitter<Element | undefined>();
   readonly onDidChangeTreeData = this.#changed.event;
 
-  constructor(extensionUri: vscode.Uri, sidecar: Sidecar, connections: Connections) {
+  constructor(
+    extensionUri: vscode.Uri,
+    sidecar: Sidecar,
+    connections: Connections,
+    shapes: Shapes,
+  ) {
+    this.#shapes = shapes;
     this.#extensionUri = extensionUri;
     this.#sidecar = sidecar;
     this.#connections = connections;
@@ -144,8 +206,10 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
         editor,
         diagram,
       } = await this.#can(connection);
+      const { filter } = this.#shapes.get(connection.id);
       item.contextValue = [
         `connection:${connected ? "on" : "off"}`,
+        ...(filter ? ["filtered"] : []),
         ...(search ? ["search"] : []),
         ...(builder ? ["builder"] : []),
         ...(indexes && newTable === "connection" ? ["indexes"] : []),
@@ -162,16 +226,16 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
           : []),
       ].join(":");
       const { label, reason } = this.#connections.mode(connection);
-      item.description = label;
+      item.description = filter ? `filtered, ${label}` : label;
       // Also what screen readers say instead of the label, hence the name.
-      item.tooltip = `${connection.name}: ${addressOf(connection)}, ${label}${reason ? `. ${reason}` : ""}`;
+      item.tooltip = `${connection.name}: ${addressOf(connection)}, ${label}${reason ? `. ${reason}` : ""}${filter ? `. Filter: ${filter}` : ""}`;
       item.iconPath = driverIcon(this.#extensionUri, connection.driver, connected);
       item.resourceUri = connectionUri(connection);
       return item;
     }
     const { node } = element;
     const item = new vscode.TreeItem(
-      node.name,
+      element.label ?? node.name,
       node.kind === "column" || node.kind in ROUTINES ? None : Collapsed,
     );
     const {
@@ -236,31 +300,69 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
   }
 
   /** The procedures and functions of what is at `path`, by kind. */
-  async #routines(connection: Connection, path: string[], can: Can): Promise<Element[]> {
+  async #routines(
+    connection: Connection,
+    path: string[],
+    can: Can,
+  ): Promise<{ groups: Element[]; hidden: number }> {
     try {
       const sessionId = await this.#connections.session(connection.id);
       const params = { sessionId, path };
       const { nodes } = await this.#sidecar.request<{ nodes: Node[] }>("routines", params);
-      const children = nodes.map((node) => ({
-        type: "node" as const,
-        connection,
-        path: [...path, node.name],
-        node,
-        can,
-      }));
-      return Object.entries(ROUTINES)
-        .map(([kind, label]) => ({
-          type: "group" as const,
-          label,
-          open: false,
-          children: children.filter(({ node }) => node.kind === kind),
+      const matches = matcher(this.#shapes.get(connection.id).filter);
+      const children = nodes
+        .map((node) => ({
+          type: "node" as const,
+          connection,
+          path: [...path, node.name],
+          node,
+          can,
         }))
-        .filter((group) => group.children.length > 0);
+        // The types of what it takes are no part of its name.
+        .filter(({ node }) => matches([...path, node.name.replace(/\(.*\)$/s, "")]));
+      const groups = byKind(ROUTINES, children);
+      return { groups, hidden: nodes.length - children.length };
     } catch (error) {
       // The tables are there all the same.
       const text = `Procedures and functions: ${errorMessage(error)}`;
-      return [{ type: "message", text, failed: true }];
+      return { groups: [{ type: "message", text, failed: true }], hidden: 0 };
     }
+  }
+
+  /** Every table of a connection, in one list. */
+  async #all(connection: Connection, filter: string): Promise<Element[]> {
+    const sessionId = await this.#connections.session(connection.id);
+    const can = await this.#can(connection);
+    const found: NodeElement[] = [];
+    const left: Element[] = [];
+    await tablesBelow(
+      (method, params) => this.#sidecar.request(method, { sessionId, ...params }),
+      [],
+      new AbortController().signal,
+      {
+        table: ({ path, node }) => {
+          found.push({ type: "node", connection, path, node, can });
+        },
+        left: ({ path }, reason) => {
+          left.push({ type: "message", text: `${path.join(".")}: ${reason}`, failed: true });
+        },
+        listed: () => undefined,
+      },
+    );
+    if (found.length === 0) {
+      const text = "No tables or views in this connection yet";
+      return left.length > 0 ? left : [{ type: "message", text, failed: false }];
+    }
+    const label = qualified(found.map(({ path }) => path));
+    const matches = matcher(filter);
+    const shown = found
+      .filter(({ path }) => matches(path))
+      .map((element) => ({ ...element, label: label(element.path) }));
+    return [
+      ...inOrder(shown, (element) => element.label),
+      ...hiddenBy(found.length - shown.length, shown.length),
+      ...left,
+    ];
   }
 
   async getChildren(element?: Element): Promise<Element[]> {
@@ -277,7 +379,11 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
     }
     const { connection } = element;
     const path = element.type === "node" ? element.path : [];
+    const { layout, filter } = this.#shapes.get(connection.id);
     try {
+      if (layout === "all" && element.type === "connection") {
+        return await this.#all(connection, filter);
+      }
       const sessionId = await this.#connections.session(connection.id);
       const { nodes } = await this.#sidecar.request<{ nodes: Node[] }>("introspect", {
         sessionId,
@@ -286,9 +392,15 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
       const can = await this.#can(connection);
       const place = element.type === "node" ? element.node.kind : "connection";
       const routines =
-        can.routines?.within === place ? await this.#routines(connection, path, can) : [];
+        can.routines?.within === place
+          ? await this.#routines(connection, path, can)
+          : { groups: [], hidden: 0 };
       if (nodes.length === 0) {
-        return [{ type: "message", text: emptyText(element), failed: false }, ...routines];
+        return [
+          { type: "message", text: emptyText(element), failed: false },
+          ...routines.groups,
+          ...hiddenBy(routines.hidden, routines.groups.length),
+        ];
       }
       const children = nodes.map((node) => ({
         type: "node" as const,
@@ -297,19 +409,25 @@ export class ConnectionTree implements vscode.TreeDataProvider<Element> {
         node,
         can,
       }));
+      // Databases, schemas and columns are not filtered.
       if (!nodes.some(({ kind }) => kind in GROUPS)) {
-        return [...children, ...routines];
+        return [
+          ...children,
+          ...routines.groups,
+          ...hiddenBy(routines.hidden, routines.groups.length + children.length),
+        ];
       }
+      const matches = matcher(filter);
+      const shown = children.filter((child) => matches(child.path));
       const collections = (await this.#sidecar.language(connection.driver)) === "mongodb";
-      const groups = Object.entries(GROUPS)
-        .map(([kind, label]) => ({
-          type: "group" as const,
-          label: collections && kind === "table" ? "Collections" : label,
-          open: kind === "table",
-          children: children.filter(({ node }) => node.kind === kind),
-        }))
-        .filter((group) => group.children.length > 0);
-      return [...groups, ...routines];
+      return [
+        ...arrange(shown, layout, collections),
+        ...routines.groups,
+        ...hiddenBy(
+          children.length - shown.length + routines.hidden,
+          shown.length + routines.groups.length,
+        ),
+      ];
     } catch (error) {
       return [{ type: "message", text: errorMessage(error), failed: true }];
     }

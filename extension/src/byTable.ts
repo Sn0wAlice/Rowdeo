@@ -1,7 +1,7 @@
 // What the user keeps for each table, in the storage of the extension on this machine: never in
 // settings, which can be synced and shared, nor in the project. Nothing here needs an editor.
 
-interface Storage {
+export interface Storage {
   get<T>(key: string, otherwise: T): T;
   update(key: string, value: unknown): PromiseLike<void>;
 }
@@ -12,10 +12,14 @@ type Kind = (typeof KINDS)[number];
 /** Whether auto-commit is off. */
 export const manualKey = (connection: string): string => `manualCommit:${connection}`;
 
+/** How the tree shows it: see `shaping.ts`. */
+export const shapeKey = (connection: string): string => `tree:${connection}`;
+
 /** They go away with the connection. */
 export const keysOf = (connection: string): string[] => [
   ...KINDS.map((kind) => `${kind}:${connection}`),
   manualKey(connection),
+  shapeKey(connection),
 ];
 
 export class ByTable<T> {

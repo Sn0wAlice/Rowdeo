@@ -309,6 +309,25 @@ fn write(change: &Change, password: &str) -> Result<String> {
     })
 }
 
+/// Before PostgreSQL 10, the server takes a verifier for the password itself, without an error.
+pub async fn check_password(client: &Client, change: &Change) -> Result<()> {
+    if change.password().is_none() {
+        return Ok(());
+    }
+    let version = "SELECT current_setting('server_version_num')::int";
+    let row = client.query_one(version, &[]).await.map_err(crate::error)?;
+    knows_scram(row.try_get(0).map_err(crate::error)?)
+}
+
+fn knows_scram(version: i32) -> Result<()> {
+    match version {
+        100_000.. => Ok(()),
+        _ => Err(Error::Unsupported(
+            "Before PostgreSQL 10, a server only takes the password itself, which its logs may show: Rowdeo does not send it.".into(),
+        )),
+    }
+}
+
 /// `here` is the only database whose rights are shown.
 pub fn plan(change: &Change, here: &str) -> Result<Planned> {
     if let Change::Grant { scope, path, .. } | Change::Revoke { scope, path, .. } = change
@@ -349,4 +368,16 @@ pub fn statement(change: &Change) -> Result<String> {
         .password()
         .map(|p| scram_sha_256(p.expose().as_bytes()));
     write(change, &password.unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_old_server_never_gets_a_verifier() {
+        assert!(knows_scram(90_624).is_err());
+        assert!(knows_scram(100_000).is_ok());
+        assert!(knows_scram(180_001).is_ok());
+    }
 }

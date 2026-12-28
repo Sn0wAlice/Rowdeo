@@ -14,7 +14,7 @@ Rowdeo is in beta. [Install it](Getting-Started#install) from the VS Code Market
 | --- | --- |
 | [Getting started](Getting-Started) | Install, first connection, first query. |
 | [Connections](Connections) | Every field of the form, read-only and read-write, passwords. |
-| [Browse tables](Browse-Tables) | The tree, the table tab, filters, sorting and search. |
+| [Browse tables](Browse-Tables) | The tree and its layouts, how to go to a table, the table tab, filters and sorting. |
 | [Filter rows](Filters) | By column, by period, with your own `WHERE`, and saved filters. |
 | [Search a database](Search) | Find a value, a table or a column anywhere in a connection. |
 | [See tables as a diagram](Diagrams) | The tables of a schema and their links, to read or to export as a PDF, an image or a web page. |

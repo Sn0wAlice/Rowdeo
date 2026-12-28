@@ -116,6 +116,44 @@ const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
 /**
+ * Lists the tables and views below `path`, one node at a time. `left` is told of a node that the
+ * server does not let read, and `listed` of the end of each one. Rejects when `path` cannot be read,
+ * or when the connection is lost.
+ */
+export async function tablesBelow(
+  ask: Ask,
+  path: string[],
+  signal: AbortSignal,
+  report: {
+    table: (table: Table & { node: Node }) => void;
+    left: (place: Table, reason: string) => void;
+    listed: (place: Table) => void | Promise<void>;
+  },
+): Promise<void> {
+  const { nodes } = await ask<{ nodes: Node[] }>("introspect", { path });
+  for (const node of nodes) {
+    if (signal.aborted) {
+      return;
+    }
+    const { kind, name } = node;
+    const place = { path: [...path, name], kind };
+    if (kind !== "database" && kind !== "schema") {
+      report.table({ ...place, node });
+      continue;
+    }
+    try {
+      await tablesBelow(ask, place.path, signal, report);
+    } catch (error) {
+      if (isFatal(error)) {
+        throw error;
+      }
+      report.left(place, messageOf(error));
+    }
+    await report.listed(place);
+  }
+}
+
+/**
  * Resolves at the end, or once `signal` has stopped what runs on the server. Rejects when the
  * connection is lost.
  */
@@ -131,30 +169,16 @@ export async function search(
   };
 
   const tables: Table[] = [];
-  const list = async (parent: string[]): Promise<void> => {
-    const { nodes } = await ask<{ nodes: Node[] }>("introspect", { path: parent });
-    for (const { kind, name } of nodes) {
-      if (signal.aborted) {
-        return;
-      }
-      const node = { path: [...parent, name], kind };
-      if (kind !== "database" && kind !== "schema") {
-        progress.tables = tables.push(node);
-        continue;
-      }
-      try {
-        await list(node.path);
-      } catch (error) {
-        if (isFatal(error)) {
-          throw error;
-        }
-        report.left({ ...node, reason: messageOf(error), filter: null });
-      }
-      tell();
-    }
-  };
   tell();
-  await list(path);
+  await tablesBelow(ask, path, signal, {
+    table: ({ path, kind }) => {
+      progress.tables = tables.push({ path, kind });
+    },
+    left: (place, reason) => {
+      report.left({ ...place, reason, filter: null });
+    },
+    listed: tell,
+  });
   progress.listing = false;
   // The rows of a view are often those of a table, and take longer to read.
   tables.sort((a, b) => Number(a.kind === "view") - Number(b.kind === "view"));

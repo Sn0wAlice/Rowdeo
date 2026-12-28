@@ -322,7 +322,9 @@ impl Session for PostgresSession {
         change: &AccessChange,
         _account: Option<&Account>,
     ) -> Result<Planned> {
-        access::plan(change, &self.location[0])
+        let here = &self.location[0];
+        access::check_password(&self.browse(here).await?.client, change).await?;
+        access::plan(change, here)
     }
     async fn change_access(&self, change: &AccessChange, _account: Option<&Account>) -> Result<()> {
         let sql = access::statement(change)?;

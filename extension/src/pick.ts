@@ -52,7 +52,7 @@ export async function pickPlace(
   return picked && { connection, path: picked.path };
 }
 
-async function pickConnection(
+export async function pickConnection(
   extensionUri: vscode.Uri,
   title: string,
   among: Connection[],

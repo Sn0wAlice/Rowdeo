@@ -434,12 +434,26 @@ pub async fn run(
     Ok(())
 }
 
-/// Some servers quote the statement in their errors.
+/// Some servers quote the statement in their errors, with the password as a literal of SQL or JSON.
+// ponytail: a server that cuts the statement in the middle of the password would show its start.
 fn without(message: String, password: Option<&Secret>) -> String {
-    match password {
-        Some(password) => message.replace(password.expose(), HIDDEN),
-        None => message,
+    let Some(password) = password.map(Secret::expose) else {
+        return message;
+    };
+    let mut forms = vec![];
+    for text in [password.to_owned(), password.replace('\\', r"\\")] {
+        forms.extend([
+            text.replace('\'', "''"),
+            text.replace('\'', r"\'"),
+            text.replace('"', "\\\""),
+            text,
+        ]);
     }
+    // One may be a part of another.
+    forms.sort_by_key(|form| std::cmp::Reverse(form.len()));
+    forms
+        .iter()
+        .fold(message, |message, form| message.replace(form, HIDDEN))
 }
 
 /// The cells of a row, one after the other. An empty text is none.
@@ -525,5 +539,16 @@ mod tests {
         assert!(!format!("{change:?}").contains("hunter2"));
         let message = without("near 'hunter2'".into(), change.password());
         assert_eq!(message, format!("near '{HIDDEN}'"));
+        let password = Secret::new(r#"it's\a"b"#);
+        for quoted in [
+            r#"it's\a"b"#,
+            r#"it''s\a"b"#,
+            r#"it''s\\a"b"#,
+            r#"it\'s\\a"b"#,
+            r#"it's\\a\"b"#,
+        ] {
+            let message = without(format!("near '{quoted}'"), Some(&password));
+            assert_eq!(message, format!("near '{HIDDEN}'"), "{quoted}");
+        }
     }
 }
