@@ -14,6 +14,7 @@ mod execution;
 mod explore;
 mod find;
 mod import;
+mod indexes;
 mod keep;
 mod lex;
 mod parse;
@@ -76,6 +77,7 @@ const fn product(id: &'static str, name: &'static str) -> Product {
             new_table: Some(Container::Database),
             transactions: false,
             actions: action::ACTIONS,
+            indexes: true,
             editor: design::EDITOR,
         },
     }
@@ -373,6 +375,14 @@ impl Session for MongoSession {
         let mut client = self.connector.connect().await?;
         let identifiers = describe::identifiers(&mut client, database, &all).await?;
         Ok(relations::relations(path, &[], &identifiers))
+    }
+
+    async fn indexes(&self, path: &[String]) -> Result<rowdeo_core::indexes::Catalog> {
+        let [database] = path else {
+            return Err(Error::Unsupported("this holds no table".into()));
+        };
+        // The tree view does not wait for it.
+        indexes::read(&mut self.connector.connect().await?, database).await
     }
 
     async fn definition(&self, path: &[String]) -> Result<Option<String>> {

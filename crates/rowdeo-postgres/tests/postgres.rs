@@ -1236,6 +1236,50 @@ async fn renames_empties_and_drops() {
     rowdeo_testkit::check_actions(&PostgresDriver, "postgres", site).await;
 }
 
+/// Nothing was read yet: all that can be is unused.
+#[tokio::test]
+async fn checks_the_indexes() {
+    let (session, reader) = (connect(false).await, connect(true).await);
+    rowdeo_testkit::check_indexes(
+        &PostgresDriver,
+        "postgres",
+        [&*session, &*reader],
+        &["rowdeo", "public"],
+        [&[
+            "CREATE TABLE public.parent_$ (id int PRIMARY KEY, other int UNIQUE)",
+            "CREATE TABLE public.child_$ (id int PRIMARY KEY, a int, b int, c int REFERENCES public.parent_$ (id), d int REFERENCES public.parent_$ (other))",
+            "CREATE INDEX a1_$ ON public.child_$ (a)",
+            "CREATE INDEX a2_$ ON public.child_$ (a)",
+            "CREATE INDEX ab_$ ON public.child_$ (a, b)",
+            "CREATE INDEX ad_$ ON public.child_$ (a DESC)",
+            "CREATE INDEX part_$ ON public.child_$ (b) WHERE a > 0",
+            "CREATE INDEX expr_$ ON public.child_$ ((a + b))",
+            "CREATE UNIQUE INDEX uniq_$ ON public.child_$ (b)",
+            "CREATE INDEX b1_$ ON public.child_$ (b)",
+            "CREATE INDEX incl_$ ON public.child_$ (b) INCLUDE (a)",
+            "CREATE INDEX cc_$ ON public.child_$ (c, a)",
+            "CREATE TABLE public.many_$ (id int, k int) PARTITION BY RANGE (id)",
+            "CREATE TABLE public.many_1_$ PARTITION OF public.many_$ FOR VALUES FROM (0) TO (9)",
+            "CREATE INDEX many_k_$ ON public.many_$ (k)",
+        ], &[
+            "DROP TABLE public.child_$, public.parent_$, public.many_$",
+        ]],
+        &[
+            "a1_$: repeats ab_$",
+            "a2_$: repeats ab_$",
+            "ab_$: unused",
+            "ad_$: unused",
+            "b1_$: repeats uniq_$",
+            "expr_$: unused",
+            "incl_$: unused",
+            "part_$: unused",
+            "many_k_$: unused",
+            "child_$ (d): needs child_$_d_idx",
+        ],
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn changes_and_makes_tables() {
     let site = rowdeo_testkit::Site {

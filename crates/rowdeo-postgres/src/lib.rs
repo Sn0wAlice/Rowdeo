@@ -8,6 +8,7 @@ mod edit;
 mod execution;
 mod explore;
 mod import;
+mod indexes;
 mod introspect;
 mod listen;
 mod plan;
@@ -293,6 +294,14 @@ impl Session for PostgresSession {
         let path = table_path(path)?;
         let browsing = self.browse(&path[0]).await?;
         introspect::relations(&browsing.client, &self.connector.flavor, path).await
+    }
+
+    async fn indexes(&self, path: &[String]) -> Result<rowdeo_core::indexes::Catalog> {
+        let [database, schema] = path else {
+            return Err(Error::Unsupported("this holds no table".into()));
+        };
+        let browsing = self.browse(database).await?;
+        indexes::read(&browsing.client, database, schema).await
     }
 
     async fn definition(&self, path: &[String]) -> Result<Option<String>> {

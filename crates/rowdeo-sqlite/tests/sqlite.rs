@@ -1249,6 +1249,43 @@ async fn renames_empties_and_drops() {
     rowdeo_testkit::check_actions(&SqliteDriver, "sqlite", site).await;
 }
 
+/// The number of a row needs no index.
+#[tokio::test]
+async fn checks_the_indexes() {
+    let folder = Folder::new();
+    let session = folder.connect(false).await;
+    let reader = folder.connect(true).await;
+    rowdeo_testkit::check_indexes(
+        &SqliteDriver,
+        "sqlite",
+        [&*session, &*reader],
+        &[],
+        [&[
+            "CREATE TABLE parent_$ (id int PRIMARY KEY, other int UNIQUE)",
+            "CREATE TABLE child_$ (id int PRIMARY KEY, a int, b int, c int REFERENCES parent_$ (id), d int REFERENCES parent_$ (other))",
+            "CREATE INDEX a1_$ ON child_$ (a)",
+            "CREATE INDEX ab_$ ON child_$ (a, b)",
+            "CREATE INDEX an_$ ON child_$ (a COLLATE NOCASE)",
+            "CREATE INDEX part_$ ON child_$ (b) WHERE a > 0",
+            "CREATE INDEX expr_$ ON child_$ (a + b)",
+            "CREATE UNIQUE INDEX uniq_$ ON child_$ (b)",
+            "CREATE INDEX b1_$ ON child_$ (b)",
+            "CREATE INDEX cc_$ ON child_$ (c, a)",
+            "CREATE TABLE same_$ (id INTEGER PRIMARY KEY REFERENCES parent_$)",
+        ], &[
+            "DROP TABLE same_$",
+            "DROP TABLE child_$",
+            "DROP TABLE parent_$",
+        ]],
+        &[
+            "a1_$: repeats ab_$",
+            "b1_$: repeats uniq_$",
+            "child_$ (d): needs child_$_d_idx",
+        ],
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn changes_and_makes_tables() {
     let folder = Folder::new();

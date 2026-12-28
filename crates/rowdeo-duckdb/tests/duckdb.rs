@@ -915,6 +915,35 @@ async fn renames_empties_and_drops() {
     rowdeo_testkit::check_actions(&DuckDbDriver, "duckdb", site).await;
 }
 
+/// DuckDB makes the indexes of the foreign keys itself.
+#[tokio::test]
+async fn checks_the_indexes() {
+    let folder = Folder::new();
+    let session = folder.connect(false).await;
+    rowdeo_testkit::check_indexes(
+        &DuckDbDriver,
+        "duckdb",
+        [&*session, &*session],
+        &["main"],
+        [&[
+            "CREATE TABLE parent_$ (id int PRIMARY KEY, other int UNIQUE)",
+            "CREATE TABLE child_$ (id int PRIMARY KEY, a int, b int, c int REFERENCES parent_$ (id), d int REFERENCES parent_$ (other))",
+            "CREATE INDEX a1_$ ON child_$ (a)",
+            "CREATE INDEX a2_$ ON child_$ (a)",
+            "CREATE INDEX ab_$ ON child_$ (a, b)",
+            "CREATE INDEX i1_$ ON child_$ (id)",
+            "CREATE INDEX c1_$ ON child_$ (c)",
+        ], &[
+            "DROP TABLE child_$",
+            "DROP TABLE parent_$",
+        ]],
+        &[
+            "a2_$: repeats a1_$", "c1_$: repeats child_$_c_id_fkey", "i1_$: repeats child_$_id_pkey",
+        ],
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn changes_and_makes_tables() {
     let folder = Folder::new();

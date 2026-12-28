@@ -24,6 +24,7 @@
 - [Export rows](Export-Rows)
 - [Import rows](Import-Rows)
 - [Edit the structure of a table](Edit-Structure)
+- [Check the indexes](Check-Indexes)
 - [Actions on tables](Table-Actions)
 - [Compare tables](Compare-Tables)
 - [Join or stack](Join-or-Stack)

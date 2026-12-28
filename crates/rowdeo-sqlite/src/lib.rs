@@ -7,6 +7,7 @@ mod edit;
 mod explore;
 mod file;
 mod import;
+mod indexes;
 mod introspect;
 mod plan;
 mod script;
@@ -49,6 +50,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     new_table: Some(Container::Connection),
     transactions: true,
     actions: action::ACTIONS,
+    indexes: true,
     editor: design::EDITOR,
 };
 
@@ -77,6 +79,7 @@ const PRODUCTS: &[Product] = &[
             // It only knows the tables that it made.
             new_table: None,
             actions: Actions::NONE,
+            indexes: false,
             editor: None,
             ..CAPABILITIES
         },
@@ -268,6 +271,13 @@ impl Session for SqliteSession {
     async fn relations(&self, path: &[String]) -> Result<Vec<Relation>> {
         let mut connection = self.connector.connect().await?;
         introspect::relations(&mut *connection, table_name(path)?).await
+    }
+
+    async fn indexes(&self, path: &[String]) -> Result<rowdeo_core::indexes::Catalog> {
+        if !path.is_empty() {
+            return Err(Error::Unsupported("this holds no table".into()));
+        }
+        indexes::read(&mut *self.connector.connect().await?).await
     }
 
     async fn definition(&self, path: &[String]) -> Result<Option<String>> {

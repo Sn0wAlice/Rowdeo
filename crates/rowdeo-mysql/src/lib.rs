@@ -9,6 +9,7 @@ mod edit;
 mod execution;
 mod explore;
 mod import;
+mod indexes;
 mod introspect;
 mod plan;
 mod script;
@@ -75,6 +76,7 @@ const MYSQL: Product = Product {
         new_table: Some(Container::Database),
         transactions: true,
         actions: action::ACTIONS,
+        indexes: true,
         editor: design::EDITOR,
     },
 };
@@ -122,6 +124,7 @@ const PRODUCTS: &[Product] = &[
             new_table: Some(Container::Database),
             transactions: true,
             actions: Actions::NONE,
+            indexes: false,
             editor: None,
         },
     },
@@ -152,6 +155,7 @@ const PRODUCTS: &[Product] = &[
             // Not checked on this server yet.
             transactions: false,
             actions: Actions::NONE,
+            indexes: false,
             editor: None,
         },
     },
@@ -189,6 +193,7 @@ const DORIS: Product = Product {
         new_table: None,
         transactions: false,
         actions: Actions::NONE,
+        indexes: false,
         editor: None,
     },
 };
@@ -379,6 +384,14 @@ impl Session for MysqlSession {
             return Ok(vec![]);
         }
         introspect::relations(&mut *self.browse().await?, self.foreign_keys, path).await
+    }
+
+    async fn indexes(&self, path: &[String]) -> Result<rowdeo_core::indexes::Catalog> {
+        let [database] = path else {
+            return Err(Error::Unsupported("this holds no table".into()));
+        };
+        let is_mariadb = self.product == "mariadb";
+        indexes::read(&mut *self.browse().await?, database, is_mariadb).await
     }
 
     async fn definition(&self, path: &[String]) -> Result<Option<String>> {

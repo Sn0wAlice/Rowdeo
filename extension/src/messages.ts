@@ -35,6 +35,8 @@ export interface Product {
     transactions: boolean;
     /** The kinds of nodes that accept each action. */
     actions: Record<Action["type"], Node["kind"][]>;
+    /** The indexes can be checked, in what `newTable` says. */
+    indexes: boolean;
     /** What the form of a table offers, or null when Rowdeo cannot change the tables. */
     editor: TableEditor | null;
   };
@@ -1042,6 +1044,61 @@ export interface Reshaped {
   lost: boolean;
 }
 
+/** What to do about an index (`Fix` in rowdeo-core). */
+export type IndexFix =
+  { type: "drop"; name: string } | { type: "add"; name: string; columns: string[] };
+
+/** `Counters` in rowdeo-core. Dates are the server's. */
+export type IndexCounters =
+  { type: "known"; since: string | null; notes: string[] } | { type: "unknown"; reason: string };
+
+/** `Finding` in rowdeo-core. */
+export interface IndexFinding {
+  why:
+    | { type: "repeats"; other: string; columns: string[] }
+    | { type: "unused" }
+    /** `index`: a free name for one. */
+    | { type: "key"; index: string };
+  /** Of the table. */
+  path: string[];
+  /** Of the index or the foreign key. Empty when the database does not say it. */
+  name: string;
+  columns: string[];
+  /** In bytes. */
+  size: number | null;
+  uses: number | null;
+  since: string | null;
+  last: string | null;
+}
+
+export interface IndexCheck {
+  indexes: number;
+  /** Those without a counter, though others have one. */
+  uncounted: number;
+  /** A foreign key can be without an index here. */
+  keys: boolean;
+  findings: IndexFinding[];
+  counters: IndexCounters;
+}
+
+export type ToIndexes =
+  | { type: "checking" }
+  | {
+      type: "checked";
+      connection: string;
+      path: string[];
+      language: Language;
+      writable: boolean;
+      checked: IndexCheck;
+    }
+  | { type: "failed"; message: string }
+  /** `finding`: its place among them. */
+  | { type: "sql"; finding: number; statements: string[]; notes: string[] }
+  | { type: "noSql"; finding: number; message: string };
+
+export type FromIndexes =
+  { type: "ready" } | { type: "again" } | { type: "sql" | "review"; finding: number };
+
 export type ToDesign =
   | {
       type: "open";
@@ -1052,6 +1109,8 @@ export type ToDesign =
       /** Of the table, or of what will hold the new one. */
       path: string[];
       design: Design;
+      /** A change to begin with, to review at once. */
+      start: IndexFix | null;
       /** What just happened, if anything did. */
       message: { text: string; failed: boolean } | null;
     }

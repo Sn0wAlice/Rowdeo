@@ -1348,6 +1348,37 @@ async fn renames_empties_and_drops(server: Server) {
     rowdeo_testkit::check_actions(&MysqlDriver, server.product, site).await;
 }
 
+/// The foreign key has its own index, which the server needs.
+async fn checks_the_indexes(server: Server) {
+    let (session, reader) = (server.connect(false).await, server.connect(true).await);
+    // MariaDB counts nothing, as usual.
+    let expected: &[&str] = match server.product {
+        "mariadb" => &["a1_$: repeats ab_$", "b1_$: repeats uniq_$"],
+        _ => &[
+            "a1_$: repeats ab_$",
+            "ab_$: unused",
+            "ad_$: unused",
+            "b1_$: repeats uniq_$",
+            "part_$: unused",
+        ],
+    };
+    rowdeo_testkit::check_indexes(
+        &MysqlDriver,
+        server.product,
+        [&*session, &*reader],
+        &["scratch"],
+        [&[
+            "CREATE TABLE scratch.parent_$ (id int PRIMARY KEY)",
+            "CREATE TABLE scratch.child_$ (id int PRIMARY KEY, a int, b varchar(50), c int, INDEX a1_$ (a), INDEX ab_$ (a, b), INDEX ad_$ (a DESC), INDEX part_$ (b(5)), UNIQUE uniq_$ (b), INDEX b1_$ (b), CONSTRAINT fk_$ FOREIGN KEY (c) REFERENCES scratch.parent_$ (id))",
+        ], &[
+            "DROP TABLE scratch.child_$",
+            "DROP TABLE scratch.parent_$",
+        ]],
+        expected,
+    )
+    .await;
+}
+
 async fn changes_and_makes_tables(server: Server) {
     let site = rowdeo_testkit::Site {
         config: server.config(false),
@@ -1516,6 +1547,7 @@ macro_rules! server {
 server! { mysql, 55500, heavy: any(),
     explains_statements()
     a_plan_says_how_a_table_is_read()
+    checks_the_indexes()
     values_are_never_part_of_the_sql()
     keeps_a_transaction_open()
     keeps_the_common_contract()
@@ -1554,6 +1586,7 @@ server! { mysql, 55500, heavy: any(),
 server! { mariadb, 55501, heavy: any(),
     explains_statements()
     a_plan_says_how_a_table_is_read()
+    checks_the_indexes()
     values_are_never_part_of_the_sql()
     keeps_a_transaction_open()
     keeps_the_common_contract()
