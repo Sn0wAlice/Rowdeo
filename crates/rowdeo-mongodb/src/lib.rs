@@ -1,6 +1,7 @@
 //! MongoDB driver, with a client of its own. Documents become rows, and statements are written as
 //! in the MongoDB shell.
 
+mod access;
 mod action;
 mod activity;
 mod address;
@@ -31,7 +32,13 @@ use rowdeo_core::{
     Container, Design, Driver, Editing, Effect, Error, Execution, Exploration, ExploreQuery,
     Filters, Import, ImportPlan, ImportTable, Kind, Language, Node, NodeKind, Planned, Product,
     Relation, Result, Search, Session, Shape as Held, Syntax, TableQuery, Target, Work,
-    activity::End, async_trait, cluster::Pasted, diagram::Overview, filter::Test, keep::Kept,
+    access::{Account, Accounts, Change as AccessChange, Rights, Who},
+    activity::End,
+    async_trait,
+    cluster::Pasted,
+    diagram::Overview,
+    filter::Test,
+    keep::Kept,
     relations,
 };
 use tokio::sync::Mutex;
@@ -80,6 +87,7 @@ const fn product(id: &'static str, name: &'static str) -> Product {
             indexes: true,
             migrations: false,
             activity: true,
+            access: Some(access::ACCESS),
             structure: true,
             editor: design::EDITOR,
             diagram: Some(Container::Database),
@@ -391,6 +399,22 @@ impl Session for MongoSession {
         Ok(relations::relations(path, &[], &identifiers))
     }
 
+    async fn accounts(&self) -> Result<Accounts> {
+        access::accounts(&mut self.connector.connect().await?).await
+    }
+    async fn rights(&self, who: &Who) -> Result<Rights> {
+        access::rights(&mut self.connector.connect().await?, who).await
+    }
+    async fn plan_access(
+        &self,
+        change: &AccessChange,
+        _account: Option<&Account>,
+    ) -> Result<Planned> {
+        access::plan(change, self.connector.is_encrypted())
+    }
+    async fn change_access(&self, change: &AccessChange, _account: Option<&Account>) -> Result<()> {
+        access::run(&mut self.connector.connect().await?, change).await
+    }
     async fn activity(&self) -> Result<rowdeo_core::activity::Activity> {
         // The tree view does not wait for it.
         activity::read(&mut self.connector.connect().await?).await

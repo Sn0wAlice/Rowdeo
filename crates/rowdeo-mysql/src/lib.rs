@@ -1,5 +1,6 @@
 //! MySQL driver, for the databases that speak its protocol.
 
+mod access;
 mod action;
 mod activity;
 mod backup;
@@ -28,6 +29,7 @@ use rowdeo_core::{
     Filters, Import, ImportPlan, ImportTable, Kind, Node, NodeKind, Place, Planned, Product,
     READ_ONLY_REFUSAL, Relation, Replacement, Result, Routine, Routines, Search, Session, Shape,
     Syntax, TableQuery, Target, Tls, Way, Work,
+    access::{Account, Accounts, Change as AccessChange, Rights, Who},
     activity::End,
     async_trait,
     backup::{Contents, Copied, Copying, Place as Where},
@@ -82,6 +84,7 @@ const MYSQL: Product = Product {
         indexes: true,
         migrations: true,
         activity: true,
+        access: Some(access::ACCESS),
         structure: true,
         editor: design::EDITOR,
         diagram: Some(Container::Database),
@@ -136,6 +139,7 @@ const PRODUCTS: &[Product] = &[
             indexes: false,
             migrations: false,
             activity: false,
+            access: None,
             structure: false,
             editor: None,
             diagram: None,
@@ -170,6 +174,7 @@ const PRODUCTS: &[Product] = &[
             indexes: false,
             migrations: false,
             activity: false,
+            access: None,
             structure: false,
             editor: None,
             diagram: None,
@@ -211,6 +216,7 @@ const DORIS: Product = Product {
         indexes: false,
         migrations: false,
         activity: false,
+        access: None,
         structure: false,
         editor: None,
         diagram: None,
@@ -406,6 +412,33 @@ impl Session for MysqlSession {
         introspect::relations(&mut *self.browse().await?, self.foreign_keys, path).await
     }
 
+    async fn accounts(&self) -> Result<Accounts> {
+        let read = access::accounts(&mut *self.browse().await?, self.product == "mariadb").await;
+        read.map_err(|error| {
+            error.and("Your account needs to read the tables of the mysql database for this.")
+        })
+    }
+    async fn rights(&self, who: &Who) -> Result<Rights> {
+        access::rights(&mut *self.browse().await?, who, self.product == "mariadb").await
+    }
+    async fn plan_access(
+        &self,
+        change: &AccessChange,
+        account: Option<&Account>,
+    ) -> Result<Planned> {
+        let (mariadb, encrypted) = (self.product == "mariadb", self.connector.tls.is_some());
+        let mut client = self.browse().await?;
+        access::plan(&mut client, change, account, mariadb, encrypted).await
+    }
+    async fn change_access(&self, change: &AccessChange, account: Option<&Account>) -> Result<()> {
+        let sql = access::statement(change, account, self.product == "mariadb")?;
+        let mut client = self.connector.connect(None).await?;
+        // A password is written with its backslashes doubled.
+        let mode = "SET SESSION sql_mode = REPLACE(@@sql_mode, 'NO_BACKSLASH_ESCAPES', '')";
+        client.run(mode, &[]).await?;
+        let done = action::run(&mut client, &sql).await;
+        done.map_err(|error| self.connector.explain(error))
+    }
     async fn activity(&self) -> Result<rowdeo_core::activity::Activity> {
         activity::read(&mut *self.browse().await?, self.product == "mariadb").await
     }

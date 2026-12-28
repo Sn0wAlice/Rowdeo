@@ -1324,6 +1324,56 @@ async fn renames_empties_and_drops() {
     rowdeo_testkit::check_actions(&SqlServerDriver, "sqlserver", site).await;
 }
 
+/// A table that somebody else uses is refused after a while: nobody waits for ever.
+#[tokio::test]
+async fn an_action_gives_up_on_a_lock() {
+    use rowdeo_core::Action;
+    let _changing = CHANGING.lock().await;
+    let session = connect(false).await;
+    let mut holder = session.open().await.unwrap();
+    let name = format!("held_{}", std::process::id());
+    for sql in [
+        format!("CREATE TABLE scratch.{name} (id int)"),
+        "BEGIN TRANSACTION".into(),
+        format!("INSERT INTO scratch.{name} VALUES (1)"),
+    ] {
+        run(&mut holder, &sql).await.unwrap();
+    }
+    let path = path(["scratch", &name]);
+    let action = Action::Empty;
+    let plan = session.plan_action(&path, NodeKind::Table, &action).await;
+    let sql = plan.unwrap().sql;
+    let done = tokio::time::timeout(Duration::from_secs(25), session.act(&path, &action, &sql));
+    let error = done.await.expect("it still waits").unwrap_err();
+    assert!(
+        matches!(&error, Error::Server { code: Some(code), .. } if code == "1222"),
+        "{error:?}"
+    );
+    run(&mut holder, "ROLLBACK").await.unwrap();
+    let drop = format!("DROP TABLE scratch.{name}");
+    run(&mut holder, &drop).await.unwrap();
+}
+
+#[tokio::test]
+async fn makes_and_drops_accounts() {
+    // Making a login takes a right on the whole server.
+    let config = ConnectConfig {
+        user: "sa".into(),
+        password: Secret::new("Rowdeo_dev1"),
+        ..config(false)
+    };
+    rowdeo_testkit::check_access(rowdeo_testkit::Door {
+        driver: &SqlServerDriver,
+        product: "sqlserver",
+        config,
+        place: None,
+        select: "SELECT id FROM dbo.contract",
+        table: &["demo", "dbo", "contract"],
+        role: None,
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn shows_and_ends_what_runs() {
     let _changing = CHANGING.lock().await;

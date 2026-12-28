@@ -40,6 +40,7 @@ Rowdeo is in beta. [Install it](Getting-Started#install) from the VS Code Market
 | [Procedures and functions](Procedures-and-Functions) | Read, run and edit them, without writing over the change of somebody else. |
 | [Migrations](Migrations) | What Flyway, Prisma or Rails ran, what is pending and what failed. |
 | [Activity of a server](Activity) | Who is connected, what runs, who waits for a lock, and how to stop it. |
+| [Users and roles](Users-and-Roles) | Who can connect, what each may do, and how to change it. |
 | [Compare tables](Compare-Tables) | Find what differs between two tables or queries, and make one like the other. |
 | [Join or stack](Join-or-Stack) | Put the rows of tables, queries and files together, even from different databases. |
 | [Back up and restore](Backups) | Copy a SQLite, PocketBase, DuckDB or PostgreSQL database into a new file, and bring it back. MySQL and MariaDB: copy only. |

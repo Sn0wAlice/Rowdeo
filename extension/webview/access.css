@@ -1,0 +1,26 @@
+@import "./activity.css";
+
+header .input {
+  width: 200px;
+}
+.inside h3 {
+  margin: 14px 0 4px;
+  font-size: inherit;
+  font-weight: 600;
+}
+.given {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 4px;
+}
+.given > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.given > span + span {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}

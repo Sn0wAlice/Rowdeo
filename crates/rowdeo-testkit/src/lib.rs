@@ -7,6 +7,7 @@ use rowdeo_core::{
     Action, Address, Applied, Cell, Change, Column, ConnectConfig, Driver, Error, Execution,
     Exploration, ExploreQuery, NodeKind, Plan, Planned, Product, READ_ONLY_REFUSAL, Relation,
     Result, Routine, Secret, Session, Sort, TableQuery, Transaction, Values,
+    access::{self, Account, AccountKind, Change as AccessChange, HIDDEN, Rights, Who},
     action::{self, Review},
     activity::{self, End, Running, Seen, State},
     compose::{self, Composed, Draft, Join, Pair, SortBy, Summary, Value},
@@ -1743,6 +1744,245 @@ pub async fn check_activity(
         assert!(matches!(again, Err(Error::Unsupported(_))), "{again:?}");
         assert!(run(&mut holder, "SELECT 1").await.is_err());
     }
+}
+
+/// Where `check_access` works.
+pub struct Door<'a> {
+    pub driver: &'a dyn Driver,
+    pub product: &'a str,
+    /// Must be able to change the accounts.
+    pub config: ConnectConfig,
+    /// The place of the user that it makes.
+    pub place: Option<&'a str>,
+    /// Reads `table`, which a new user may not.
+    pub select: &'a str,
+    pub table: &'a [&'a str],
+    /// A role that lets it read, where Rowdeo makes none.
+    pub role: Option<Who>,
+}
+
+async fn account(session: &dyn Session, who: &Who) -> Option<Account> {
+    let accounts = session.accounts().await.unwrap().accounts;
+    accounts.into_iter().find(|account| account.who == *who)
+}
+
+/// For the products that have `Capabilities::access`: an account is made, may read a table, then may
+/// not any more, by itself and through a role.
+pub async fn check_access(door: Door<'_>) {
+    let product = find(door.driver, door.product);
+    let able = product.capabilities.access.unwrap();
+    let open = |config: ConnectConfig| connect(door.driver, door.product, config);
+    let mut config = door.config.clone();
+    config.read_only = false;
+    let session = open(config.clone()).await.unwrap();
+    let session = &*session;
+    let mut guarded = door.config.clone();
+    guarded.read_only = true;
+    let reader = open(guarded).await.unwrap();
+
+    // Neither a name nor a password can get out of its quotes.
+    let makes = |kind| able.makers.iter().any(|maker| maker.kind == kind);
+    let odd = match makes(AccountKind::Login) {
+        // SQL Server refuses a backslash: it comes after the domain of Windows.
+        true => r#"'"`]; --é"#,
+        false => r#"'"`]\; --é"#,
+    };
+    let named = |what: &str| format!("{what}{} {odd}", std::process::id());
+    let passwords = [r#"Pa55'"`]\; --word"#, r#"0ther'"`]\; --word"#];
+    let secret = |at: usize| Secret::new(passwords[at]);
+    let place = || door.place.map(str::to_owned);
+    // The account that logs in, and the one that has rights here.
+    let login = match makes(AccountKind::Login) {
+        true => Who::new(AccountKind::Login, named("login"), None),
+        false => Who::new(AccountKind::User, named("user"), place()),
+    };
+    let user = match login.kind {
+        AccountKind::Login => Who::new(AccountKind::User, named("user"), Some(login.name.clone())),
+        _ => login.clone(),
+    };
+
+    let act = async |change: &AccessChange| -> Result<()> {
+        let review = access::review(session, &able, change).await?;
+        let sql = &review.plan.sql;
+        assert_eq!(review.hides, sql.contains(HIDDEN), "{sql}");
+        assert!(!sql.contains("--word"), "{sql}");
+        for (sql, state) in [("SELECT 1", &*review.state), (sql, "before")] {
+            let refused = access::run(session, &able, change, sql, state).await;
+            assert!(matches!(refused, Err(Error::Unsupported(_))), "{refused:?}");
+        }
+        access::run(session, &able, change, sql, &review.state).await
+    };
+    let enter = async |at: usize| -> Result<()> {
+        let mut config = config.clone();
+        config.user = login.name.clone();
+        config.password = secret(at);
+        let session = open(config).await?;
+        run(&mut session.open().await?, door.select).await.map(drop)
+    };
+
+    let create = AccessChange::Create {
+        who: login.clone(),
+        password: Some(secret(0)),
+    };
+    if product.read_only {
+        let refused = reader.change_access(&create, None).await;
+        assert!(refused.is_err(), "a read-only session made an account");
+    }
+    act(&create).await.unwrap();
+    assert!(act(&create).await.is_err());
+    if user != login {
+        let create = AccessChange::Create {
+            who: user.clone(),
+            password: None,
+        };
+        act(&create).await.unwrap();
+    }
+    // SQL Server only shows afterwards which login a user has.
+    let user = Who {
+        place: match user == login {
+            true => user.place,
+            false => None,
+        },
+        ..user
+    };
+    let seen = account(session, &user)
+        .await
+        .expect("the new user is not shown");
+    assert!(seen.fixed.is_none() && !seen.me, "{seen:?}");
+    let refused = enter(0).await;
+    assert!(refused.is_err(), "a new user may read: {refused:?}");
+
+    let scope = able
+        .scopes
+        .iter()
+        .find(|scope| scope.at.contains(&NodeKind::Table));
+    let holds = |rights: &Rights| {
+        rights.rights.iter().any(|right| {
+            right.scope == Some("table")
+                && right.path == door.table
+                && right.privileges == ["SELECT"]
+        })
+    };
+    if scope.is_some() {
+        let words = |who: &Who| {
+            let path: Vec<_> = door.table.iter().map(|&name| name.to_owned()).collect();
+            (
+                who.clone(),
+                "table".to_owned(),
+                path,
+                vec!["SELECT".to_owned()],
+            )
+        };
+        let grant = |who: &Who| {
+            let (who, scope, path, privileges) = words(who);
+            AccessChange::Grant {
+                who,
+                scope,
+                path,
+                privileges,
+            }
+        };
+        let revoke = |who: &Who| {
+            let (who, scope, path, privileges) = words(who);
+            AccessChange::Revoke {
+                who,
+                scope,
+                path,
+                privileges,
+            }
+        };
+        act(&grant(&user)).await.unwrap();
+        let rights = session.rights(&user).await.unwrap();
+        assert!(holds(&rights), "{rights:?}");
+        enter(0).await.unwrap();
+        // Done already: the server says nothing.
+        assert!(act(&grant(&user)).await.is_err());
+        act(&revoke(&user)).await.unwrap();
+        let rights = session.rights(&user).await.unwrap();
+        assert!(!holds(&rights), "{rights:?}");
+        assert!(enter(0).await.is_err());
+        if door.role.is_none() {
+            let role = Who::new(AccountKind::Role, named("role"), None);
+            let create = AccessChange::Create {
+                who: role.clone(),
+                password: None,
+            };
+            act(&create).await.unwrap();
+            act(&grant(&role)).await.unwrap();
+            assert!(holds(&session.rights(&role).await.unwrap()));
+        }
+    }
+
+    let made = door.role.is_none();
+    let role = door
+        .role
+        .unwrap_or_else(|| Who::new(AccountKind::Role, named("role"), None));
+    let pair = || (user.clone(), role.clone());
+    let (who, role) = pair();
+    act(&AccessChange::Join { who, role }).await.unwrap();
+    let seen = account(session, &user).await.unwrap();
+    let joined = seen.roles.iter().find(|known| known.role == pair().1);
+    if joined.unwrap_or_else(|| panic!("{seen:?}")).asleep {
+        assert!(enter(0).await.is_err());
+        let (who, role) = pair();
+        act(&AccessChange::Wake { who, role }).await.unwrap();
+        let seen = account(session, &user).await.unwrap();
+        assert!(!seen.roles[0].asleep, "{seen:?}");
+    }
+    enter(0).await.unwrap();
+    let (who, role) = pair();
+    act(&AccessChange::Leave { who, role }).await.unwrap();
+    assert!(enter(0).await.is_err());
+
+    let change = AccessChange::Password {
+        who: login.clone(),
+        password: secret(1),
+    };
+    act(&change).await.unwrap();
+    let (who, role) = pair();
+    act(&AccessChange::Join { who, role }).await.unwrap();
+    if account(session, &user).await.unwrap().roles[0].asleep {
+        let (who, role) = pair();
+        act(&AccessChange::Wake { who, role }).await.unwrap();
+    }
+    assert!(enter(0).await.is_err(), "the old password still works");
+    enter(1).await.unwrap();
+
+    let mut gone = vec![user.clone()];
+    if user != login {
+        gone.push(login.clone());
+    }
+    if made {
+        gone.push(pair().1);
+    }
+    for who in gone {
+        let drop = AccessChange::Drop { who: who.clone() };
+        // A role of PostgreSQL that has a right somewhere cannot go.
+        if who.kind == AccountKind::Role && act(&drop).await.is_err() {
+            let revoke = AccessChange::Revoke {
+                who: who.clone(),
+                scope: "table".into(),
+                path: door.table.iter().map(|&name| name.to_owned()).collect(),
+                privileges: vec!["SELECT".into()],
+            };
+            act(&revoke).await.unwrap();
+        }
+        if account(session, &who).await.is_some() {
+            act(&drop).await.unwrap();
+        }
+        assert!(account(session, &who).await.is_none());
+    }
+    assert!(enter(1).await.is_err());
+
+    let accounts = session.accounts().await.unwrap().accounts;
+    let me = accounts
+        .iter()
+        .find(|account| account.me)
+        .expect("who am I?");
+    let drop = AccessChange::Drop {
+        who: me.who.clone(),
+    };
+    assert!(access::review(session, &able, &drop).await.is_err());
 }
 
 /// The tables of Flyway, Prisma and Rails, as each makes them, next to files. `types`: of a text, a

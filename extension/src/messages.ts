@@ -46,6 +46,8 @@ export interface Product {
     migrations: boolean;
     /** Rowdeo can show what the server does now. */
     activity: boolean;
+    /** Which accounts and rights Rowdeo can change, or null when it does not show them. */
+    access: Access | null;
     /** Two of what `newTable` says can be compared, table by table. */
     structure: boolean;
     /** What the form of a table offers, or null when Rowdeo cannot change the tables. */
@@ -1305,6 +1307,107 @@ export type FromActivity =
   | { type: "again" }
   | { type: "every"; seconds: number }
   | { type: "end"; id: string; end: ActivityEnd };
+
+/** `login`: opens the whole server, where a user only belongs to one database. */
+export type AccountKind = "user" | "role" | "login" | "serverRole" | "everyone";
+
+export interface Who {
+  kind: AccountKind;
+  name: string;
+  /** The second half of a name: where it connects from (MySQL), its database (MongoDB). */
+  place: string | null;
+}
+
+/** What can be made and given (`Access` in rowdeo-core). */
+export interface Access {
+  makers: {
+    kind: AccountKind;
+    password: "none" | "optional" | "required";
+    /** What to ask for the place, and its usual value. */
+    place: [string, string] | null;
+  }[];
+  scopes: {
+    name: string;
+    label: string;
+    /** Empty for the whole server. */
+    at: Node["kind"][];
+    to: AccountKind[];
+    privileges: string[];
+  }[];
+  /** A role can be made active at each connection. */
+  wakes: boolean;
+}
+
+export interface Account {
+  who: Who;
+  facts: string[];
+  /** `asleep`: the role does nothing until it is active. */
+  roles: { role: Who; asleep: boolean; detail: string | null }[];
+  /** Why it cannot be changed here. */
+  fixed: string | null;
+  /** This connection uses it. */
+  me: boolean;
+}
+
+export interface Accounts {
+  accounts: Account[];
+  notes: string[];
+}
+
+/** What was given to one account on one thing. */
+export interface Right {
+  privileges: string[];
+  on: string;
+  /** The scope that can take it back, or null when Rowdeo cannot. */
+  scope: string | null;
+  path: string[];
+  grantable: boolean;
+  denied: boolean;
+}
+
+export interface Rights {
+  rights: Right[];
+  notes: string[];
+}
+
+export type AccessChange =
+  | { type: "create"; who: Who; password: string | null }
+  | { type: "drop"; who: Who }
+  | { type: "password"; who: Who; password: string }
+  | { type: "join" | "leave" | "wake"; who: Who; role: Who }
+  | { type: "grant" | "revoke"; who: Who; scope: string; path: string[]; privileges: string[] };
+
+export interface AccessReview {
+  sql: string;
+  notes: string[];
+  /** The statement has a password, hidden in `sql`. */
+  hides: boolean;
+  /** Given back as it is. */
+  state: string;
+}
+
+export type ToAccess =
+  | { type: "reading" }
+  | {
+      type: "read";
+      connection: string;
+      writable: boolean;
+      access: Access;
+      accounts: Accounts;
+    }
+  | { type: "rights"; who: Who; rights: Rights }
+  | { type: "noRights"; who: Who; message: string }
+  | { type: "failed"; message: string };
+
+/** What the page asks for. The extension asks the user for the rest. */
+export type FromAccess =
+  | { type: "ready" }
+  | { type: "again" }
+  | { type: "rights"; who: Who }
+  | { type: "create" }
+  | { type: "drop" | "password" | "join" | "grant"; who: Who }
+  | { type: "leave" | "wake"; who: Who; role: Who }
+  | { type: "revoke"; who: Who; right: Right };
 
 /** A form already filled, for the table as it was in `state`. */
 export type DesignStart =

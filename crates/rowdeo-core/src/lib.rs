@@ -1,5 +1,6 @@
 //! Shared types, errors and the `Driver` trait. No database-specific code here.
 
+pub mod access;
 pub mod action;
 pub mod activity;
 pub mod backup;
@@ -458,6 +459,40 @@ pub trait Session: Send + Sync {
     }
     /// Runs the statement of `plan_end`. Only `activity::end` calls it.
     async fn end(&self, _id: &str, _end: activity::End) -> Result<()> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot do this on this database".into(),
+        ))
+    }
+    /// The accounts of the server. Only for the products that have `Capabilities::access`.
+    async fn accounts(&self) -> Result<access::Accounts> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot read the accounts of this database".into(),
+        ))
+    }
+    /// What was given to one of them.
+    async fn rights(&self, _who: &access::Who) -> Result<access::Rights> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot read the rights of this database".into(),
+        ))
+    }
+    /// The single statement that `change_access` runs, to read, with `access::HIDDEN` for a password.
+    /// `account` is the one that changes, as it is now.
+    async fn plan_access(
+        &self,
+        _change: &access::Change,
+        _account: Option<&access::Account>,
+    ) -> Result<Planned> {
+        Err(Error::Unsupported(
+            "Rowdeo cannot do this on this database".into(),
+        ))
+    }
+    /// Runs the statement of `plan_access`. Only `access::run` calls it. Where the server would write
+    /// the password in its logs, it gets a verifier instead.
+    async fn change_access(
+        &self,
+        _change: &access::Change,
+        _account: Option<&access::Account>,
+    ) -> Result<()> {
         Err(Error::Unsupported(
             "Rowdeo cannot do this on this database".into(),
         ))

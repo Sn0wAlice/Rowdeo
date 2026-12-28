@@ -31,6 +31,7 @@
 - [Procedures and functions](Procedures-and-Functions)
 - [Migrations](Migrations)
 - [Activity of a server](Activity)
+- [Users and roles](Users-and-Roles)
 - [Compare tables](Compare-Tables)
 - [Join or stack](Join-or-Stack)
 - [Back up and restore](Backups)

@@ -1,5 +1,6 @@
 //! ClickHouse driver, over the native protocol.
 
+mod access;
 mod action;
 mod activity;
 mod design;
@@ -27,9 +28,17 @@ use rowdeo_core::{
     Design, Dialect, Driver, Editing, Error, Execution, Exploration, ExploreQuery, Filters, Gap,
     Import, ImportPlan, ImportTable, Kind, Node, NodeKind, Place, Planned, Product,
     READ_ONLY_REFUSAL, Relation, Replacement, Result, Routine, Routines, Search, Session, Shape,
-    Syntax, TableQuery, Target, Tls, Way, Work, activity::End, async_trait, design::carry_out,
-    diagram::Overview, finish, layout::layout, number_after, search::Holds, split_statements,
-    tls_config,
+    Syntax, TableQuery, Target, Tls, Way, Work,
+    access::{Account, Accounts, Change as AccessChange, Rights, Who},
+    activity::End,
+    async_trait,
+    design::carry_out,
+    diagram::Overview,
+    finish,
+    layout::layout,
+    number_after,
+    search::Holds,
+    split_statements, tls_config,
 };
 use rustls::pki_types::ServerName;
 use tokio::{net::TcpStream, sync::Mutex, time::timeout};
@@ -78,6 +87,7 @@ const PRODUCTS: &[Product] = &[Product {
         indexes: true,
         migrations: true,
         activity: true,
+        access: Some(access::ACCESS),
         structure: true,
         editor: design::EDITOR,
         diagram: Some(Container::Database),
@@ -282,6 +292,26 @@ impl Session for ClickHouseSession {
         introspect::relations(&self.browse().await?.client, path).await
     }
 
+    async fn accounts(&self) -> Result<Accounts> {
+        access::accounts(&self.browse().await?.client).await
+    }
+    async fn rights(&self, who: &Who) -> Result<Rights> {
+        access::rights(&self.browse().await?.client, who).await
+    }
+    async fn plan_access(
+        &self,
+        change: &AccessChange,
+        account: Option<&Account>,
+    ) -> Result<Planned> {
+        access::plan(change, account, self.connector.tls.is_some())
+    }
+    async fn change_access(&self, change: &AccessChange, account: Option<&Account>) -> Result<()> {
+        finish(
+            &mut *self.open().await?,
+            &access::statement(change, account)?,
+        )
+        .await
+    }
     async fn activity(&self) -> Result<rowdeo_core::activity::Activity> {
         activity::read(&self.browse().await?.client).await
     }

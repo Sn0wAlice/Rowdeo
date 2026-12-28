@@ -82,6 +82,8 @@ pub struct Capabilities {
     pub migrations: bool,
     /// `Session::activity` and `Session::end` were tried on a real server.
     pub activity: bool,
+    /// `Session::accounts` and the changes of `access` were tried on a real server.
+    pub access: Option<crate::access::Access>,
     /// What the form of `Session::design` offers, on a read-write connection. A new table goes where
     /// `new_table` says.
     pub editor: Option<Editor>,

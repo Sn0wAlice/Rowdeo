@@ -1445,6 +1445,20 @@ async fn shows_and_ends_what_runs() {
 }
 
 #[tokio::test]
+async fn makes_and_drops_accounts() {
+    rowdeo_testkit::check_access(rowdeo_testkit::Door {
+        driver: &PostgresDriver,
+        product: "postgres",
+        config: config(false),
+        place: None,
+        select: "SELECT id FROM public.contract",
+        table: &["rowdeo", "public", "contract"],
+        role: None,
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn reads_the_migrations() {
     let (session, reader) = (connect(false).await, connect(true).await);
     rowdeo_testkit::check_migrations(
