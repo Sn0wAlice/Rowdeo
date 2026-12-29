@@ -8,7 +8,7 @@ Rowdeo finds what differs between two tables or two queries, even on two differe
 | --- | --- |
 | A table or a view | Right click it in the tree, then **Compare With…** |
 | The query of a `.sql` file | Open the menu next to the run button, then **Compare Query With…** |
-| The results on screen | Click **Compare…** above the grid |
+| The results on screen | Click **More**, then **Compare…**, above the grid |
 
 Then choose the other side: a table of any connection, or a `.sql` file that is open and has a connection.
 

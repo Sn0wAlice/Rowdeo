@@ -19,6 +19,7 @@ document.body.innerHTML = `
 <header>
   <span class="mode" hidden>${icon("unlock")} Read-write</span>
   <span class="select" hidden><select aria-label="Statement"></select>${icon("chevron")}</span>
+  <i class="colour"></i>
   <span class="status" role="status"></span>
   <span class="actions">
     <button class="row-panel quiet" title="Show the selected row on the side (${ROW_KEYS})">${icon("panel")} Row</button>
@@ -303,6 +304,7 @@ window.addEventListener("message", ({ data }: MessageEvent<ToResults>) => {
       endedAt = 0;
       shown = loaded = 0;
       connection = data.connection;
+      find(".colour").dataset["colour"] = data.colour ?? "";
       limit = maxRows = data.maxRows;
       ({ compares } = data);
       startedAt = performance.now();

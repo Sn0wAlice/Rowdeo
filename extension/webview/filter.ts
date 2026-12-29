@@ -7,10 +7,14 @@ interface Options {
   ask: (request: { id: number; column: string; test: Test }) => void;
   /** Without a condition, the column has no filter any more. */
   onFilter: (column: string, condition: { answer: Answer; sql: string } | undefined) => void;
+  /** Why `apply` did nothing. */
+  onError?: (message: string) => void;
 }
 
 export interface FilterDialog {
   open(column: FilterColumn, days: boolean, typeName: string, before: Answer | undefined): void;
+  /** Without opening the dialog. */
+  apply(column: FilterColumn, answer: Answer): void;
   answer(id: number, filter: string | null, error: string): void;
 }
 
@@ -18,7 +22,7 @@ export interface FilterDialog {
 const NUMBER = String.raw`\s*[+\-]?(\d+\.?\d*([eE][+\-]?\d+)?|\.\d+([eE][+\-]?\d+)?|NaN|Infinity)\s*`;
 
 /** The filter of one column, in a dialog. */
-export function createFilterDialog({ ask, onFilter }: Options): FilterDialog {
+export function createFilterDialog({ ask, onFilter, onError }: Options): FilterDialog {
   const dialog = document.createElement("dialog");
   dialog.className = "filterer";
   dialog.setAttribute("aria-labelledby", "filter-title");
@@ -140,6 +144,11 @@ export function createFilterDialog({ ask, onFilter }: Options): FilterDialog {
       dialog.showModal();
       (fieldsOf(select.value as Choice) > 0 ? first : select).focus();
     },
+    apply(next, answer) {
+      column = next;
+      asked = answer;
+      ask({ id: ++id, column: next.name, test: testOf(answer) });
+    },
     answer(answered, filter, error) {
       if (!asked || answered !== id) {
         return;
@@ -148,7 +157,11 @@ export function createFilterDialog({ ask, onFilter }: Options): FilterDialog {
       asked = undefined;
       set.disabled = false;
       if (filter === null) {
-        showMessage(message, "error", error);
+        if (dialog.open) {
+          showMessage(message, "error", error);
+        } else {
+          onError?.(error);
+        }
         return;
       }
       dialog.close();

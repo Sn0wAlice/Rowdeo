@@ -38,6 +38,9 @@ Change them in the Keyboard Shortcuts of VS Code: the command that runs is `rowd
 | `Alt+↓` | In a table tab, [filter the column](Filters) |
 | `F12` | In a table tab, go to the [related rows](Follow-Relations) |
 | `Enter`, `F2` | Edit the cell, or show its value when it cannot be edited |
+| Any character | In a table tab, [replace the value](Edit-Rows#make-changes) of the cell |
+| `Delete` | In a table tab, set the selected cells to `NULL` |
+| `Cmd+V`, `Ctrl+V` | In a table tab, [paste](Edit-Rows#paste-several-cells) from the selected cell |
 
 When the grid is [transposed](Browse-Tables#transpose), the keys follow what you see: `↑` `↓` go from column to column, `Home` and `End` to the first and last loaded row.
 

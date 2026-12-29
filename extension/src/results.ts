@@ -206,6 +206,7 @@ export class ResultsView implements vscode.WebviewViewProvider {
     this.#post({
       type: "start",
       connection: from.name,
+      colour: from.last?.connection.colour ?? null,
       readOnly: from.readOnly,
       compares: from.last !== undefined,
       maxRows: vscode.workspace.getConfiguration("rowdeo").get("results.maxRows", 1_000_000),

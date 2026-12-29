@@ -410,6 +410,36 @@
         "category": "Rowdeo"
       },
       {
+        "command": "rowdeo.paste",
+        "title": "Paste",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.setNull",
+        "title": "Set NULL",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.duplicateRow",
+        "title": "Duplicate Row",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.deleteRow",
+        "title": "Delete Row",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.restoreRow",
+        "title": "Restore Row",
+        "category": "Rowdeo"
+      },
+      {
+        "command": "rowdeo.filterByValue",
+        "title": "Filter by This Value",
+        "category": "Rowdeo"
+      },
+      {
         "command": "rowdeo.goToColumn",
         "title": "Go to Column…",
         "category": "Rowdeo"
@@ -1058,6 +1088,30 @@
           "when": "false"
         },
         {
+          "command": "rowdeo.paste",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.setNull",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.duplicateRow",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.deleteRow",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.restoreRow",
+          "when": "false"
+        },
+        {
+          "command": "rowdeo.filterByValue",
+          "when": "false"
+        },
+        {
           "command": "rowdeo.goToColumn",
           "when": "false"
         },
@@ -1258,9 +1312,39 @@
           "group": "1_copy@2"
         },
         {
+          "command": "rowdeo.paste",
+          "when": "webviewId == rowdeo.table && webviewSection == grid && canWrite",
+          "group": "1_copy@3"
+        },
+        {
+          "command": "rowdeo.setNull",
+          "when": "webviewId == rowdeo.table && webviewSection == grid && canSetNull",
+          "group": "2_edit@1"
+        },
+        {
+          "command": "rowdeo.duplicateRow",
+          "when": "webviewId == rowdeo.table && webviewSection == grid && canDuplicate",
+          "group": "2_edit@2"
+        },
+        {
+          "command": "rowdeo.deleteRow",
+          "when": "webviewId == rowdeo.table && webviewSection == grid && canDelete",
+          "group": "2_edit@3"
+        },
+        {
+          "command": "rowdeo.restoreRow",
+          "when": "webviewId == rowdeo.table && webviewSection == grid && canRestore",
+          "group": "2_edit@3"
+        },
+        {
+          "command": "rowdeo.filterByValue",
+          "when": "webviewId == rowdeo.table && webviewSection == grid && canFilter",
+          "group": "3_filter@1"
+        },
+        {
           "command": "rowdeo.goToColumn",
           "when": "webviewId =~ /^rowdeo\\.(results|table)$/ && webviewSection == grid",
-          "group": "2_grid@1"
+          "group": "4_grid@1"
         }
       ],
       "editor/context": [

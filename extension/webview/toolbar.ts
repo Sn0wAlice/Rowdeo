@@ -32,24 +32,54 @@ export interface Toolbar {
   answer(answer: GoToColumn | GridButtons): void;
 }
 
-/** The buttons that both grids have for their own comfort, after all the others. */
+/** The buttons that go in the menu, after those that are used the most. */
+const RARE = [".open-pivot", ".format", ".related", ".compare"];
+
+/** The buttons that both grids have for their own comfort, in a menu with those of `RARE`. */
 export function createToolbar({ source, viewer, ask }: Options): Toolbar {
-  const make = (name: string, look: Parameters<typeof icon>[0], title: string): HTMLElement => {
+  const make = (name: string, look: Parameters<typeof icon>[0], label: string): HTMLElement => {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = `${name} quiet square`;
-    button.title = title;
-    button.innerHTML = icon(look);
+    button.className = `${name} quiet`;
+    button.innerHTML = `${icon(look)} ${label}`;
     return button;
   };
-  const goTo = make("go-to-column", "target", `Go to Column… (${keys("⌃G", "Ctrl+G")})`);
-  goTo.ariaLabel = "Go to Column…";
-  const transpose = make("transpose", "swap", "Transpose: show the rows as columns");
-  transpose.ariaLabel = "Transpose";
+  const goTo = make("go-to-column", "target", "Go to Column…");
+  goTo.title = keys("⌃G", "Ctrl+G");
+  const transpose = make("transpose", "swap", "Transpose");
+  transpose.title = "Show the rows as columns";
   transpose.ariaPressed = "false";
   const choose = make("choose-buttons", "gear", "Choose Buttons…");
-  choose.ariaLabel = "Choose Buttons…";
-  (document.querySelector(".compare") ?? find(".export")).after(goTo, transpose, choose);
+
+  const menu = document.createElement("div");
+  menu.className = "menu";
+  menu.popover = "auto";
+  const opener = make("more-tools", "ellipsis", "More");
+  opener.title = "More: pivot, format, go to a column…";
+  (opener as HTMLButtonElement).popoverTargetElement = menu;
+  find(".export").after(opener, menu);
+  menu.append(
+    ...RARE.flatMap((name) => document.querySelector(name) ?? []),
+    goTo,
+    transpose,
+    choose,
+  );
+  menu.addEventListener("beforetoggle", () => {
+    const { top, right } = opener.getBoundingClientRect();
+    menu.style.right = `${String(Math.max(0, innerWidth - right))}px`;
+    // Toward the side that has room: the buttons are above the results, and below the tables.
+    const above = top > innerHeight / 2;
+    menu.style.top = above ? "auto" : `${String(opener.getBoundingClientRect().bottom + 2)}px`;
+    menu.style.bottom = above ? `${String(innerHeight - top + 2)}px` : "auto";
+  });
+  // Before the button does its work, which may open something else.
+  menu.addEventListener(
+    "click",
+    () => {
+      menu.hidePopover();
+    },
+    true,
+  );
 
   function goToColumn(): void {
     const { columns = [], count = 0 } = source() ?? {};
@@ -70,7 +100,11 @@ export function createToolbar({ source, viewer, ask }: Options): Toolbar {
   return {
     draw() {
       // Those of the grid come and go together.
-      goTo.hidden = transpose.hidden = choose.hidden = find(".copy-as").hidden;
+      const { hidden } = find(".copy-as");
+      goTo.hidden = transpose.hidden = choose.hidden = opener.hidden = hidden;
+      if (hidden && menu.matches(":popover-open")) {
+        menu.hidePopover();
+      }
     },
     goToColumn,
     answer(answer) {

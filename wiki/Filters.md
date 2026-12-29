@@ -18,6 +18,8 @@ Point at the headers and choose the funnel of a column, or press `Alt+↓` (`⌥
 - **Is between** and **Between two days** include both ends. Leave one empty for no limit on that side.
 - Some columns offer fewer conditions, because their values cannot be compared safely: a `float` that shows `0.1` is not equal to `0.1`.
 
+For the rows with the same value as a cell, right-click it and choose **Filter by This Value**.
+
 The funnel of a filtered column is filled. Choose it again to change the condition or to remove it.
 
 ## Periods

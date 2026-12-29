@@ -6,6 +6,7 @@ import type {
   TableRequest,
   TableView,
   ToTable,
+  Unsaved,
 } from "../src/messages.ts";
 import { hint, invitation, leading } from "../src/relations.ts";
 import { copyRequest } from "./copy.ts";
@@ -18,12 +19,13 @@ import { createPanel, ROW_KEYS } from "./panel.ts";
 import { createPivot } from "./pivoter.ts";
 import { createPlot } from "./plot.ts";
 import { withBreaks } from "./record.ts";
+import { compared, type Shown } from "./reviewing.ts";
 import { Rows } from "./rows.ts";
 import type { Area } from "./selection.ts";
 import { createToolbar } from "./toolbar.ts";
 import { find, icon, keys, onFocus, showFacts, showMessage } from "./ui.ts";
 import { createViewer, duration, number, plural, type Source } from "./viewer.ts";
-import { Where } from "./where.ts";
+import { Where, type Answer } from "./where.ts";
 
 declare function acquireVsCodeApi(): { postMessage(message: FromTable): void };
 const vscode = acquireVsCodeApi();
@@ -55,7 +57,8 @@ document.body.innerHTML = `
   <label class="field">${icon("search")}<input class="search" type="search" aria-label="Search loaded rows" placeholder="Search loaded rows"></label>
 </header>
 <div class="tools" role="toolbar" aria-label="Edit rows" hidden>
-  <span class="mode">${icon("unlock")} Read-write</span>
+  <span class="place"><i class="colour"></i><span></span></span>
+  <span class="mode"></span>
   <span class="group">
     <button class="add quiet">${icon("add")} Add Row</button>
     ${tool("copy", "copy", "Duplicate Row")}
@@ -79,6 +82,7 @@ document.body.innerHTML = `
 <main></main>
 <footer>
   <span class="status" role="status"></span>
+  <button class="count quiet" title="Ask the server how many rows match. It may take a while on a big table" hidden></button>
   <button class="row-panel quiet" title="Show the selected row on the side (${ROW_KEYS})">${icon("panel")} Row</button>
   <button class="open-chart quiet" title="Draw the selected cells, or every loaded row">${icon("graph")} Chart</button>
   <button class="open-pivot quiet" title="Group and cross the selected cells, or every loaded row">${icon("table")} Pivot</button>
@@ -91,6 +95,8 @@ document.body.innerHTML = `
 </footer>
 <dialog aria-labelledby="review-title" tabindex="-1">
   <h2 id="review-title"></h2>
+  <p class="where"><i class="colour"></i><span></span></p>
+  <div class="compared" tabindex="0" role="region" aria-label="Values before and after"></div>
   <div class="sql" tabindex="0"></div>
   <div class="buttons">
     <button class="back secondary">Back</button>
@@ -144,6 +150,11 @@ const viewer = createViewer(find("main"), {
     vscode.postMessage({ type: "copyRefused", reason });
   },
   canEdit: (row, column) => canEdit(idOf(row), column),
+  onLocked: () => {
+    if (!frozen() && !editable()) {
+      showMessage(errorBox, "warning", whyLocked());
+    }
+  },
   onEdit: (row, column, value) => {
     edits.set([idOf(row)], column, value);
     edited();
@@ -226,6 +237,9 @@ const filterDialog = createFilterDialog({
   onFilter: (column, condition) => {
     filterBy(where.with(written(), column, condition));
   },
+  onError: (message) => {
+    showError(message);
+  },
 });
 
 let rows = new Rows([]);
@@ -258,6 +272,11 @@ let key: string[] = [];
 let relations: Relation[] = [];
 let path: string[] = [];
 const edits = new Edits((index) => rows.get(index));
+let readOnly = true;
+/** Changes of a tab that was closed, until their rows are loaded. */
+let restoring: Unsaved | null = null;
+/** How many rows match the filter, once the user asked. */
+let total: number | "counting" | undefined;
 /** Waiting for the review or for the end of the save. */
 let busy = false;
 
@@ -271,10 +290,12 @@ function load(fromStart: boolean, message = ""): void {
   id++;
   if (fromStart) {
     firstId = id;
+    total = undefined;
   }
   stale.delete("rows");
   const columns = fromStart ? [] : rows.columns;
-  vscode.postMessage({ type: "load", id, filter: applied, sort, offset, columns });
+  const more = fromStart && restoring ? { limit: restoring.rows } : {};
+  vscode.postMessage({ type: "load", id, filter: applied, sort, offset, columns, ...more });
   showTools();
   showStatus();
 }
@@ -514,6 +535,11 @@ function showStatus(): void {
   document.body.classList.toggle("working", loading);
   stop.hidden = !loading;
   button("export").hidden = view === "explore" || rows.count === 0;
+  const count = button("count");
+  count.hidden = view === "explore" || rows.count === 0 || typeof total === "number";
+  // Every row is there: they are counted already.
+  count.hidden ||= !hasMore && !loading && ended.rows.outcome === "done";
+  count.textContent = total === "counting" ? "Stop Counting" : "Count All";
   for (const name of ["row-panel", "open-chart", "open-pivot", "format", "copy-as"]) {
     button(name).hidden = view === "explore" || source.count === 0;
   }
@@ -530,14 +556,17 @@ function showStatus(): void {
     showFacts(status, read, loading ? "Counting…" : duration(ended[view].elapsed));
     return;
   }
-  const loaded = `${plural(rows.count, "row")}${hasMore || loading ? " loaded" : ""}`;
+  const loaded =
+    typeof total === "number"
+      ? `${number.format(rows.count)} of ${plural(total, "row")} loaded`
+      : `${plural(rows.count, "row")}${hasMore || loading ? " loaded" : ""}`;
   const found =
     matches && `${number.format(matches.length)} of ${number.format(rows.count)} loaded rows match`;
   const selection = viewer.describe();
   showFacts(
     status,
     found ?? loaded,
-    loading ? "Loading…" : duration(ended[view].elapsed),
+    loading ? "Loading…" : total === "counting" ? "Counting…" : duration(ended[view].elapsed),
     ...(selection ? [selection] : []),
   );
   more.hidden = !hasMore || loading;
@@ -657,6 +686,37 @@ function fixed(id: number, column: number): string {
     : `${name} (${typeName}) can only be changed in a MongoDB file.`;
 }
 
+const editable = (): boolean => editing.insert || editing.key.length > 0;
+
+function whyLocked(): string {
+  return readOnly
+    ? "This connection is read-only: nothing was changed.\nTo change rows, edit the connection in the tree and clear Read-only."
+    : "The rows of this table cannot be changed here.";
+}
+
+/** The context menu only offers what can be done. */
+function showMenu(can: Record<string, boolean>): void {
+  const context = { webviewSection: "grid", preventDefaultContextMenuItems: true, ...can };
+  find(".scroller").dataset["vscodeContext"] = JSON.stringify(context);
+}
+
+/** What the selected cell can be filtered by, if it is alone. */
+function valueFilter(): { column: FilterColumn; answer: Answer } | undefined {
+  const [at, area] = [viewer.selected(), viewer.area()];
+  if (!at || !area || area.top !== area.bottom || area.left !== area.right) {
+    return undefined;
+  }
+  const value = source.get(at.row)[at.column];
+  const column = filterable.find(({ name }) => name === rows.columns[at.column]?.name);
+  if (!column || value === undefined || (value !== null && !column.equals)) {
+    return undefined;
+  }
+  return {
+    column,
+    answer: { choice: value === null ? "null" : "equal", first: value ?? "", second: "" },
+  };
+}
+
 /** Reading the table again would lose the changes. */
 function hasUnsaved(): boolean {
   if (edits.count > 0) {
@@ -672,7 +732,7 @@ function showTools(): void {
   const { top, bottom, left, right } = viewer.area() ?? { top: 0, bottom: 0, left: 0, right: 0 };
   const oneRow = top === bottom;
   const oneCell = oneRow && left === right;
-  const editable = at !== undefined && oneCell && canEdit(idOf(at.row), at.column);
+  const canSet = at !== undefined && oneCell && canEdit(idOf(at.row), at.column);
   const { count } = edits;
   find(".tools").inert = frozen();
   button("add").disabled = !editing.insert;
@@ -681,13 +741,23 @@ function showTools(): void {
   const deleted = id !== undefined && edits.mark(id) === "deleted";
   button("delete").title = button("delete").ariaLabel = deleted ? "Restore Row" : "Delete Row";
   button("delete").classList.toggle("on", deleted);
-  button("set-null").disabled = !editable;
+  button("set-null").disabled = !canSet;
   button("set-default").disabled = id === undefined || id >= 0 || !oneCell;
   const onlyAdds = isDocuments()
     ? "A time series only takes new documents."
     : "No primary key: rows can only be added.";
   const reason = at && oneCell ? fixed(idOf(at.row), at.column) : "";
-  find(".note").textContent = editing.key.length === 0 ? onlyAdds : reason;
+  const locked = readOnly ? "" : "The rows of this table cannot be changed here.";
+  find(".note").textContent = !editable() ? locked : editing.key.length === 0 ? onlyAdds : reason;
+  const open = editable() && !frozen();
+  showMenu({
+    canWrite: open && at !== undefined && canEdit(idOf(at.row), at.column),
+    canSetNull: open && at !== undefined && canEdit(idOf(at.row), at.column),
+    canDuplicate: open && !button("copy").disabled,
+    canDelete: open && !button("delete").disabled && !deleted,
+    canRestore: open && deleted,
+    canFilter: valueFilter() !== undefined,
+  });
   button("undo").disabled = !edits.canUndo;
   button("redo").disabled = !edits.canRedo;
   const pending = find(".pending");
@@ -701,16 +771,44 @@ function showTools(): void {
 
 function edited(): void {
   showError("");
-  vscode.postMessage({ type: "pending", count: edits.count });
+  tellUnsaved();
   showTools();
   showStatus();
   viewer.draw();
 }
 
+/** So that nothing is lost when the tab closes. */
+function tellUnsaved(): void {
+  const unsaved = {
+    filter: applied,
+    sort,
+    rows: rows.count,
+    changes: edits.changes(rows.columns),
+  };
+  vscode.postMessage({ type: "pending", unsaved: edits.count > 0 ? unsaved : null });
+}
+
+/** Once their rows are loaded. */
+function restore({ changes }: Unsaved): void {
+  const lost = edits.restore(changes, rows.columns, rows.count);
+  edited();
+  const back = changes.length - lost;
+  showMessage(
+    errorBox,
+    lost > 0 ? "warning" : "ok",
+    lost > 0
+      ? `${plural(back, "change")} of ${number.format(changes.length)} put back.\nThe other rows were changed or deleted since.`
+      : "Your changes are back.",
+  );
+}
+
 /** All of them or none. From a new row, the rows that are missing are added. */
 function writeCells(area: Area, cells: (string | null)[][]): void {
   // Read-only, or not now.
-  if (frozen() || (!editing.insert && editing.key.length === 0)) {
+  if (frozen() || !editable()) {
+    if (!frozen()) {
+      showMessage(errorBox, "warning", whyLocked());
+    }
     return;
   }
   const one = cells.length === 1 && cells[0]?.length === 1;
@@ -768,6 +866,26 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
   switch (data.type) {
     case "open":
       find(".views").hidden = !data.canExplore;
+      for (const place of document.querySelectorAll<HTMLElement>(".place, .where")) {
+        place.title = data.address;
+        const table = place.classList.contains("where") ? ` / ${data.table}` : "";
+        place.querySelector("span")?.replaceChildren(data.place + table);
+        const colour = place.querySelector<HTMLElement>(".colour");
+        if (colour) {
+          colour.dataset["colour"] = data.colour ?? "";
+        }
+      }
+      // An open tab may get its own changes back: it has them.
+      if (data.unsaved && edits.count === 0) {
+        restoring = data.unsaved;
+        filter.value = applied = restoring.filter;
+        ({ sort } = restoring);
+        search.value = "";
+        showFilter();
+        stale.add("rows").add("explore");
+        show("rows");
+        return;
+      }
       where.language = data.language;
       if (data.language === "mongodb") {
         find(".language").textContent = "FIND";
@@ -789,6 +907,7 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
       return;
     case "review":
       find("#review-title").textContent = `Review ${plural(edits.count, "Change")}`;
+      showCompared();
       find(".sql").textContent = data.sql;
       button("save").disabled = false;
       button("back").disabled = false;
@@ -809,9 +928,31 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
       return;
     case "editing":
       if (data.id === firstId) {
-        ({ editing, key } = data);
-        find(".tools").hidden = !editing.insert && editing.key.length === 0;
+        ({ editing, key, readOnly } = data);
+        const { label, reason = "" } = data.mode;
+        const mode = find(".mode");
+        mode.innerHTML = icon(readOnly ? "lock" : "unlock");
+        mode.append(` ${label.charAt(0).toUpperCase()}${label.slice(1)}`);
+        mode.classList.toggle("quiet", readOnly && reason === "");
+        mode.title = readOnly
+          ? `${reason && `${reason}\n`}To change rows, edit the connection in the tree and clear Read-only`
+          : "";
+        find(".tools").hidden = false;
+        for (const part of document.querySelectorAll<HTMLElement>(".tools .group")) {
+          part.hidden = !editable();
+        }
         showTools();
+        showStatus();
+      }
+      return;
+    case "counted":
+      if (data.id === firstId && total === "counting") {
+        total = data.rows === null ? undefined : Number(data.rows);
+        // The last page was full, and nothing comes after it.
+        hasMore &&= total === undefined || total > rows.count;
+        if (data.error !== "") {
+          showError(data.error);
+        }
         showStatus();
       }
       return;
@@ -844,6 +985,26 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
     case "copyAs":
       copyAs();
       return;
+    case "setNull": {
+      const area = viewer.area();
+      if (area) {
+        writeCells(area, [[null]]);
+      }
+      return;
+    }
+    case "duplicateRow":
+      button("copy").click();
+      return;
+    case "deleteRow":
+      button("delete").click();
+      return;
+    case "filterByValue": {
+      const by = valueFilter();
+      if (by && !hasUnsaved()) {
+        filterDialog.apply(by.column, by.answer);
+      }
+      return;
+    }
     case "askColumn":
       if (view === "rows") {
         toolbar.goToColumn();
@@ -916,7 +1077,45 @@ window.addEventListener("message", ({ data }: MessageEvent<ToTable>) => {
   }
   finish(data.type === "error" ? "failed" : "done");
   viewer.draw();
+  if (data.type === "done" && view === "rows" && restoring) {
+    const unsaved = restoring;
+    restoring = null;
+    restore(unsaved);
+  }
 });
+
+const shown = (value: Shown): HTMLElement => {
+  const box = document.createElement("span");
+  // As in the grid: an empty text is not NULL.
+  box.className = value == null || value === "" ? "null" : "";
+  box.textContent = value === undefined ? "missing" : value === null ? "NULL" : value || "empty";
+  return box;
+};
+
+function showCompared(): void {
+  const { values, more } = compared(edits.changes(rows.columns), key);
+  const box = find(".compared");
+  box.hidden = values.length === 0;
+  const cells = values.flatMap(({ row, column, before, after }, index) => {
+    const name = document.createElement("span");
+    name.className = "row-name";
+    name.textContent = values[index - 1]?.row === row ? "" : row;
+    const label = document.createElement("span");
+    label.textContent = column;
+    const arrow = document.createElement("span");
+    arrow.innerHTML = icon("go");
+    const [old, next] = [shown(before), shown(after)];
+    old.classList.add("before");
+    next.classList.add("after");
+    return [name, label, old, arrow, next];
+  });
+  box.replaceChildren(...cells);
+  if (more > 0) {
+    const rest = document.createElement("p");
+    rest.textContent = `And ${plural(more, "other value")}, in the SQL below.`;
+    box.append(rest);
+  }
+}
 
 find("form").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -961,6 +1160,16 @@ button("related").addEventListener("click", () => {
   }
 });
 more.addEventListener("click", loadMore);
+button("count").addEventListener("click", () => {
+  if (total === "counting") {
+    total = undefined;
+    vscode.postMessage({ type: "stopCount" });
+  } else {
+    total = "counting";
+    vscode.postMessage({ type: "count", id: firstId, filter: applied });
+  }
+  showStatus();
+});
 stop.addEventListener("click", () => {
   vscode.postMessage({ type: "cancel" });
   if (view === "rows") {
@@ -1041,7 +1250,7 @@ document.addEventListener("keydown", (event) => {
 function settle(): void {
   busy = false;
   dialog.close();
-  vscode.postMessage({ type: "pending", count: edits.count });
+  tellUnsaved();
   showTools();
 }
 button("review").addEventListener("click", () => {

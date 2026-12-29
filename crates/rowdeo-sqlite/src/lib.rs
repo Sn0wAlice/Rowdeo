@@ -25,6 +25,7 @@ use rowdeo_core::{
     Planned, Product, Relation, Result, Search, Session, Shape, TableQuery, Target, Way, Work,
     async_trait,
     backup::{Contents, Copied, Copying, Place as Where},
+    counting,
     diagram::Overview,
     import::hexadecimal,
     lex::parameter_names,
@@ -154,6 +155,10 @@ pub struct SqliteDriver;
 impl Driver for SqliteDriver {
     fn products(&self) -> &'static [Product] {
         PRODUCTS
+    }
+
+    fn schemes(&self) -> &'static [&'static str] {
+        &["libsql"]
     }
 
     fn split<'a>(&self, text: &'a str) -> Vec<&'a str> {
@@ -413,6 +418,25 @@ impl Session for SqliteSession {
             pages.map(|rowid| d1::Pages::new(table.name.clone(), rowid, query.filter.clone()));
         connection.expect(columns.collect(), pages);
         Ok((connection, statement))
+    }
+
+    /// Without what `open_table` expects of the rows of the table.
+    async fn open_count(
+        &self,
+        path: &[String],
+        filter: &str,
+    ) -> Result<(Box<dyn Execution>, String)> {
+        let (mut connection, name) = self.at(path).await?;
+        let table = introspect::table(&mut *connection, name).await?;
+        let query = TableQuery {
+            path: path.to_vec(),
+            filter: filter.to_owned(),
+            sort: None,
+            limit: ALL_ROWS,
+            offset: 0,
+        };
+        let statement = query.select(&table.name, "", |name| table.column(name));
+        Ok((connection, counting(&statement)?))
     }
 
     async fn search(&self, path: &[String], text: &str) -> Result<Search> {

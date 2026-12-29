@@ -77,6 +77,10 @@ Click a column header to sort by it, again for the other direction, and a third 
 
 **Search loaded rows** looks for a text in the rows already loaded, in every column and without minding capitals. It is instant but does not ask the server: the bottom of the tab says how many rows were searched. For the whole table, use `WHERE`; for every table, [search the database](Search).
 
+### Count
+
+The bottom of the tab says how many rows are loaded. **Count All** asks the server how many there are, with the filter if there is one. On a big table it may take a while: **Stop Counting** gives up.
+
 ### Related rows
 
 From a row, [follow its foreign keys](Follow-Relations) to the rows of other tables, in both directions.
@@ -91,12 +95,12 @@ From a row, [follow its foreign keys](Follow-Relations) to the rows of other tab
 - **Chart** draws the loaded rows, or the selected cells, [as bars, lines and more](Charts).
 - **Pivot** groups and crosses them in a [pivot table](Pivot-Tables).
 - **Format…** shows a column [as amounts, percentages, links and more](Display-Formats).
-- The target, or `Ctrl+G`, goes [to a column by its name](#go-to-a-column).
-- The two arrows [turn the grid](#transpose).
-- The gear chooses [which buttons you see](#choose-the-buttons).
+- **Go to Column…**, or `Ctrl+G`, goes [to a column by its name](#go-to-a-column).
+- **Transpose** [turns the grid](#transpose).
+- **Choose Buttons…** says [which buttons you see](#choose-the-buttons).
 - `NULL` is written differently from a text, so it cannot be mistaken for one.
 
-In a narrow tab, these buttons show only their icon: point at one to read what it does.
+Those you use less often are under **More**. In a narrow tab, the others show only their icon: point at one to read what it does.
 
 ### Go to a column
 
@@ -104,13 +108,13 @@ In a table with many columns, press `Ctrl+G` in the grid, on macOS too, and type
 
 ### Transpose
 
-The two arrows show the rows as columns: each column of the table becomes a line, with its name on the left. Handy to compare a few rows of a wide table.
+**Transpose**, under **More**, shows the rows as columns: each column of the table becomes a line, with its name on the left. Handy to compare a few rows of a wide table.
 
 Only the display turns. Sorting, filters and edits work the same, and a copy or an export still writes one line per row. The arrow keys follow what you see: `Home` and `End` go to the first and last loaded row.
 
 ### Choose the buttons
 
-The gear hides the buttons you never use, in the results and in every table. Keyboard shortcuts keep working. The choice is in the [`rowdeo.grid.hiddenButtons`](Shortcuts-and-Settings#settings) setting, and **Rowdeo: Choose Grid Buttons…** in the command palette changes it too.
+**Choose Buttons…**, under **More**, hides the buttons you never use, in the results and in every table. Keyboard shortcuts keep working. The choice is in the [`rowdeo.grid.hiddenButtons`](Shortcuts-and-Settings#settings) setting, and **Rowdeo: Choose Grid Buttons…** in the command palette changes it too.
 
 Unless you choose a format, values are shown as the server writes them, with every digit: large integers and decimals are never rounded.
 

@@ -1,5 +1,7 @@
 use serde::Deserialize;
 
+use crate::{Error, Result};
+
 /// Some rows of a table or view, for the table tab.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -51,6 +53,13 @@ impl TableQuery {
         }
         sql
     }
+}
+
+/// `statement` comes from `TableQuery::select` with `ALL_ROWS` and no sort.
+pub fn counting(statement: &str) -> Result<String> {
+    let rest = statement.strip_prefix("SELECT *");
+    let rest = rest.ok_or_else(|| Error::Unsupported("these rows cannot be counted".into()))?;
+    Ok(format!("SELECT COUNT(*){rest}"))
 }
 
 /// `1.2M rows, 26 MB`, with what is known.
@@ -126,6 +135,11 @@ mod tests {
         assert_eq!(
             query.select("t", "id", quote),
             "SELECT * FROM t WHERE (a = 1 -- note\n) ORDER BY <a> DESC"
+        );
+        query.sort = None;
+        assert_eq!(
+            counting(&query.select("t", "id", quote)).unwrap(),
+            "SELECT COUNT(*) FROM t WHERE (a = 1 -- note\n)"
         );
     }
 }

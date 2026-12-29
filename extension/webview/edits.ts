@@ -126,15 +126,61 @@ export class Edits {
     return Math.max(0, others - written);
   }
 
+  /**
+   * Puts back changes that `changes` gave, in one step, on the first `count` loaded rows. Those
+   * whose row is not exactly as it was are left out: returns how many.
+   */
+  restore(changes: readonly Change[], columns: readonly Column[], count: number): number {
+    const rows = new Map<string, number>();
+    for (let id = 0; id < count; id++) {
+      rows.set(JSON.stringify(this.#values(columns, this.#loaded(id))), id);
+    }
+    const added: (readonly Value[])[] = [];
+    const updated = new Map<number, readonly Value[]>();
+    const deleted = new Set<number>();
+    let lost = 0;
+    for (const change of changes) {
+      if (change.type === "insert") {
+        const values = new Map(change.values);
+        added.push(columns.map(({ name }) => values.get(name)));
+        continue;
+      }
+      const id = rows.get(JSON.stringify(change.row));
+      if (id === undefined) {
+        lost++;
+      } else if (change.type === "delete") {
+        deleted.add(id);
+      } else {
+        const values = new Map(change.values);
+        const before = this.#loaded(id);
+        updated.set(
+          id,
+          columns.map(({ name }, at) => (values.has(name) ? values.get(name) : before[at])),
+        );
+      }
+    }
+    if (lost < changes.length) {
+      this.#change({ added, updated, deleted });
+    }
+    return lost;
+  }
+
+  /** By name, without the fields that are not there. */
+  #values(
+    columns: readonly Column[],
+    row: readonly Value[],
+    keep: (column: number) => boolean = () => true,
+  ): Values {
+    return columns.flatMap(({ name }, column) => {
+      const value = row[column];
+      return value !== undefined && keep(column) ? [[name, value]] : [];
+    });
+  }
+
   /** Deletions first: a new row may take the key of a deleted one. */
   changes(columns: readonly Column[]): Change[] {
     const { added, updated, deleted } = this.#state;
-    const values = (row: readonly Value[], keep: (column: number) => boolean): Values =>
-      columns.flatMap(({ name }, column) => {
-        const value = row[column];
-        return value !== undefined && keep(column) ? [[name, value]] : [];
-      });
-    const whole = (id: number): Values => values(this.#loaded(id), () => true);
+    const whole = (id: number): Values => this.#values(columns, this.#loaded(id));
     return [
       ...[...deleted].map((id) => ({ type: "delete" as const, row: whole(id) })),
       ...[...updated]
@@ -142,9 +188,9 @@ export class Edits {
         .map(([id, row]) => ({
           type: "update" as const,
           row: whole(id),
-          values: values(row, (column) => this.isUpdated(id, column)),
+          values: this.#values(columns, row, (column) => this.isUpdated(id, column)),
         })),
-      ...added.map((row) => ({ type: "insert" as const, values: values(row, () => true) })),
+      ...added.map((row) => ({ type: "insert" as const, values: this.#values(columns, row) })),
     ];
   }
 

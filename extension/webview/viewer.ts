@@ -52,6 +52,8 @@ interface Options {
   onFilter?: (column: number) => void;
   onRefuse?: (reason: CopyRefusal) => void;
   canEdit?: (row: number, column: number) => boolean;
+  /** The user typed in a cell that cannot be edited. */
+  onLocked?: () => void;
   onEdit?: (row: number, column: number, value: string) => void;
   /** Cells to write from the corner of the area. One alone is for the whole area. */
   onWrite?: (area: Area, cells: (string | null)[][]) => void;
@@ -509,7 +511,9 @@ export function createViewer(main: HTMLElement, options: Options): Viewer {
    */
   function edit(typing = false): void {
     if (!selection || !options.canEdit?.(selection.focus.row, selection.focus.column)) {
-      if (!typing) {
+      if (typing) {
+        options.onLocked?.();
+      } else {
         showValue();
       }
       return;

@@ -67,19 +67,33 @@ body > .message {
 }
 
 /* Rather than cut what happened, these buttons keep their icon only: their title says the rest. */
-@media (max-width: 1000px) {
-  :is(.row-panel, .open-chart, .open-pivot, .format, .copy-as, .related, .export):has(> .icon) {
+@media (max-width: 640px) {
+  :is(.row-panel, .open-chart, .copy-as, .export, .more-tools):has(> .icon) {
     gap: 0;
     font-size: 0;
   }
 }
-/* The results have more of them. */
-@media (max-width: 1400px) {
-  body:has(.compare)
-    :is(.row-panel, .open-chart, .open-pivot, .format, .copy-as, .export, .compare):has(> .icon) {
-    gap: 0;
-    font-size: 0;
-  }
+/* What the grid can do less often. */
+.menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 4px;
+  color: var(--vscode-menu-foreground, var(--vscode-foreground));
+  background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
+  border: 1px solid var(--vscode-menu-border, var(--vscode-widget-border, var(--line)));
+  border-radius: 6px;
+  box-shadow: 0 2px 8px var(--vscode-widget-shadow);
+}
+.menu:popover-open {
+  display: grid;
+}
+.menu button.quiet {
+  justify-content: start;
+  gap: 8px;
+  height: 26px;
+  padding: 0 16px 0 8px;
+  color: inherit;
 }
 
 body > .message button {

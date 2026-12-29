@@ -23,6 +23,8 @@ import bookmark from "@vscode/codicons/src/icons/bookmark.svg";
 import busy from "@vscode/codicons/src/icons/loading.svg";
 import panel from "@vscode/codicons/src/icons/layout-sidebar-right.svg";
 import ruler from "@vscode/codicons/src/icons/symbol-ruler.svg";
+import lock from "@vscode/codicons/src/icons/lock.svg";
+import ellipsis from "@vscode/codicons/src/icons/ellipsis.svg";
 import ok from "@vscode/codicons/src/icons/pass.svg";
 import references from "@vscode/codicons/src/icons/references.svg";
 import guess from "@vscode/codicons/src/icons/question.svg";
@@ -44,6 +46,7 @@ const ICONS = {
   compare,
   copy,
   down,
+  ellipsis,
   error,
   export: exported,
   external,
@@ -53,6 +56,7 @@ const ICONS = {
   go,
   guess,
   graph,
+  lock,
   ok,
   panel,
   pin,

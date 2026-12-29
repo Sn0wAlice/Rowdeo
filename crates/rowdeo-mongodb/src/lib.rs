@@ -111,6 +111,10 @@ impl Driver for MongoDriver {
         PRODUCTS
     }
 
+    fn schemes(&self) -> &'static [&'static str] {
+        &["mongodb", "mongodb+srv"]
+    }
+
     fn split<'a>(&self, text: &'a str) -> Vec<&'a str> {
         lex::split(text)
     }
@@ -327,6 +331,18 @@ impl Session for MongoSession {
             limit => Shape::Page(limit),
         };
         self.open_shape(query, shape).await
+    }
+
+    async fn open_count(
+        &self,
+        path: &[String],
+        filter: &str,
+    ) -> Result<(Box<dyn Execution>, String)> {
+        let (database, collection) = table_path(path)?;
+        let statement = count(collection, filter)?;
+        let client = self.connector.connect().await?;
+        let execution = MongoExecution::new(client, database.to_owned(), Shape::Free);
+        Ok((Box::new(execution), statement))
     }
 
     /// Without the columns of the first page, those of this one could be others, in another order.
@@ -567,6 +583,19 @@ fn select(collection: &str, query: &TableQuery, has_key: bool) -> Result<String>
     Ok(statement)
 }
 
+fn count(collection: &str, filter: &str) -> Result<String> {
+    parse::filter(filter)?;
+    // The line break ends a comment.
+    let filter = match filter.trim() {
+        "" => String::new(),
+        filter => format!("{filter}\n"),
+    };
+    let collection = quoted(collection);
+    Ok(format!(
+        "db.getCollection({collection}).countDocuments({filter})"
+    ))
+}
+
 fn collection(found: &Document) -> Option<Node> {
     let name = found.get_str("name").ok()?;
     // Where the server keeps views and time series.
@@ -622,6 +651,11 @@ mod tests {
             offset: 0,
         };
         let text = |query: &TableQuery, has_key| select("a\"b", query, has_key).unwrap();
+        assert_eq!(
+            count("a\"b", "{ x: 1 } // note").unwrap(),
+            "db.getCollection(\"a\\\"b\").countDocuments({ x: 1 } // note\n)"
+        );
+        assert!(count("a", "{}) x(").is_err());
         assert_eq!(
             text(&query, true),
             r#"db.getCollection("a\"b").find().sort({ "_id": 1 }).limit(10)"#

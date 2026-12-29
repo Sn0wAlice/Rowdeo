@@ -3,6 +3,7 @@
 pub mod access;
 pub mod action;
 pub mod activity;
+pub mod address;
 pub mod backup;
 pub mod cluster;
 pub mod compose;
@@ -51,7 +52,7 @@ pub use script::{Kind, Target};
 pub use search::Search;
 use serde::{Deserialize, Serialize};
 pub use split::split_statements;
-pub use table::{ALL_ROWS, Sort, TableQuery, size_text};
+pub use table::{ALL_ROWS, Sort, TableQuery, counting, size_text};
 pub use tls::{tls_config, trusted_roots};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -370,11 +371,18 @@ pub trait Driver: Send + Sync {
     fn service(&self) -> Option<&'static str> {
         None
     }
+    /// What the addresses of its servers start with, before `://`.
+    fn schemes(&self) -> &'static [&'static str] {
+        &[]
+    }
     /// Reads an address that the user pasted. An error never repeats it: it may hold a password.
-    fn address(&self, _text: &str) -> Result<cluster::Pasted> {
-        Err(Error::Unsupported(
-            "Rowdeo does not read addresses for this database: fill in the fields.".into(),
-        ))
+    fn address(&self, text: &str) -> Result<cluster::Pasted> {
+        if self.schemes().is_empty() {
+            return Err(Error::Unsupported(
+                "Rowdeo does not read addresses for this database: fill in the fields.".into(),
+            ));
+        }
+        address::read(text, self.schemes())
     }
     /// `product` is one of its own, and accepts `config`.
     async fn connect(
@@ -417,6 +425,23 @@ pub trait Session: Send + Sync {
     async fn open(&self) -> Result<Box<dyn Execution>>;
     /// Opens a connection where the table is, with the statement that reads it.
     async fn open_table(&self, query: &TableQuery) -> Result<(Box<dyn Execution>, String)>;
+    /// Opens a connection where the table is, with the statement that counts its rows: one row of
+    /// one value.
+    async fn open_count(
+        &self,
+        path: &[String],
+        filter: &str,
+    ) -> Result<(Box<dyn Execution>, String)> {
+        let query = TableQuery {
+            path: path.to_vec(),
+            filter: filter.to_owned(),
+            sort: None,
+            limit: ALL_ROWS,
+            offset: 0,
+        };
+        let (execution, statement) = self.open_table(&query).await?;
+        Ok((execution, counting(&statement)?))
+    }
     /// The same for what comes after a first page, which had these columns. Only a database whose
     /// columns come from its rows needs them.
     async fn open_next(

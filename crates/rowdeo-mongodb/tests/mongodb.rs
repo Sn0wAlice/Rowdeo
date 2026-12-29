@@ -215,6 +215,10 @@ async fn tables(session: &Arc<dyn Session>) {
     ] {
         let found = table(session, &page(collection)).await.unwrap();
         assert_eq!(found.len(), rows, "{collection}");
+        let path = page(collection).path;
+        let (mut execution, statement) = session.open_count(&path, "").await.unwrap();
+        let counted = run(&mut execution, &statement).await.unwrap().1;
+        assert_eq!(counted, [[Some(rows.to_string())]], "{collection}");
     }
 }
 

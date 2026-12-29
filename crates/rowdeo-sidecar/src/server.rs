@@ -508,6 +508,16 @@ struct TableParams {
     columns: Vec<Column>,
 }
 
+/// Like a query, whose only row is how many the table has.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CountParams {
+    session_id: String,
+    query_id: String,
+    path: Vec<String>,
+    filter: String,
+}
+
 /// Like a query whose rows are messages, and that only ends when it is cancelled.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -804,6 +814,7 @@ impl Server {
             "statementAt" => rpc::params(params).and_then(|p| self.statement_at(&p)),
             "explain" => rpc::params(params).and_then(|p| server.explain_plan(p)),
             "table" => rpc::params(params).and_then(|p| server.table(p)),
+            "count" => rpc::params(params).and_then(|p| server.count(p)),
             "explore" => rpc::params(params).and_then(|p| server.explore(p)),
             "listen" => rpc::params(params).and_then(|p| server.listen(p)),
             "editing" => rpc::params(params).and_then(|p| self.editing(p)),
@@ -889,6 +900,7 @@ impl Server {
                 let mut product = json!(product);
                 product["syntax"] = json!(driver.syntax());
                 product["service"] = json!(driver.service());
+                product["schemes"] = json!(driver.schemes());
                 product
             })
         });
@@ -1960,6 +1972,23 @@ impl Server {
                     true => session.open_table(&params.table).await?,
                     false => session.open_next(&params.table, &params.columns).await?,
                 };
+                query.open(execution, vec![statement.into()]).await
+            };
+            let opened = query.until_cancelled(opening).await;
+            self.opened(&params.query_id, opened)?;
+            Ok(Value::Null)
+        }
+        .boxed())
+    }
+
+    fn count(self: Arc<Self>, params: CountParams) -> Result<BoxFuture<'static, Reply>, RpcError> {
+        let open = self.session(&params.session_id)?;
+        let session = open.session.clone();
+        let query = self.register(params.session_id, open, &params.query_id)?;
+        Ok(async move {
+            let opening = async {
+                let (execution, statement) =
+                    session.open_count(&params.path, &params.filter).await?;
                 query.open(execution, vec![statement.into()]).await
             };
             let opened = query.until_cancelled(opening).await;

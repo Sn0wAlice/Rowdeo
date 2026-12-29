@@ -1,4 +1,13 @@
-import type { Connection, FromForm, FormValues, Pasted, Product, ToForm } from "../src/messages.ts";
+import {
+  COLOURS,
+  type Connection,
+  type FromForm,
+  type FormValues,
+  type Pasted,
+  type Product,
+  type ToForm,
+} from "../src/messages.ts";
+import { isLocal, lacksTls, productOf } from "./addresses.ts";
 import { find, icon, showMessage } from "./ui.ts";
 
 declare function acquireVsCodeApi(): { postMessage(message: FromForm): void };
@@ -12,6 +21,12 @@ document.body.innerHTML = `
     <label>Database type
       <span class="select"><select name="driver" required></select>${icon("chevron")}</span>
     </label>
+    <label>Colour
+      <span class="select"><i class="colour"></i><select name="colour">
+        <option value="">None</option>
+        ${COLOURS.map((colour) => `<option value="${colour}">${colour[0]?.toUpperCase() ?? ""}${colour.slice(1)}</option>`).join("")}
+      </select>${icon("chevron")}</span>
+    </label>
   </section>
   <section>
     <div class="row browsed file">
@@ -23,6 +38,7 @@ document.body.innerHTML = `
         pattern="(?!.*:\\/\\/)[^@]*" title="Only the name of the server, without a user or a password"></label>
       <label class="port">Port <input name="port" type="number" min="1" max="65535" required></label>
     </div>
+    <p class="hint server paste">You can also paste a whole address here, such as <span class="address"></span></p>
     <p class="hint about"></p>
     <label class="check cluster"><input name="srv" type="checkbox">
       <span>The DNS lists the servers of this host, as for a mongodb+srv address</span></label>
@@ -57,6 +73,7 @@ document.body.innerHTML = `
     <button type="submit" value="test" class="secondary">Test Connection</button>
   </div>
   <div class="result" role="status" hidden></div>
+  <button type="button" class="plain secondary" hidden>Test Without Encryption</button>
 </form>`;
 
 const CLUSTER = ["replicaSet", "authDatabase", "certificate"] as const;
@@ -97,6 +114,10 @@ function showFields(): void {
       (field as HTMLInputElement).disabled = element.hidden;
     }
   }
+  const [scheme] = chosen.schemes;
+  // The hint of a database with several servers says it already.
+  find(".paste").hidden ||= scheme === undefined || chosen.service !== null;
+  find(".address").textContent = `${scheme ?? ""}://user:password@host/database`;
   const isAccount = address.type === "account";
   find("span.user").textContent = isAccount ? "Account ID" : "User";
   find("label .password").textContent = isAccount ? "Token" : "Password";
@@ -139,8 +160,13 @@ function showServers(): void {
 
 /** An address goes to the driver, and leaves the field at once: it may hold a password. */
 function takeAddress(text: string): boolean {
-  if (product()?.service == null || !text.includes("://")) {
+  if (product()?.address.type !== "server" || !text.includes("://")) {
     return false;
+  }
+  const other = productOf(text, products, input("driver").value);
+  if (other !== undefined && other !== input("driver").value) {
+    input("driver").value = other;
+    input("driver").dispatchEvent(new Event("change"));
   }
   input("host").value = "";
   busy(true);
@@ -156,8 +182,11 @@ function fillAddress(address: Pasted): void {
   }
   input("srv").checked = address.srv;
   input("port").value = address.port === null ? "" : String(address.port);
-  input("tls").value = "verify";
+  if (!find<HTMLOptionElement>('[value="verify"]').disabled) {
+    input("tls").value = "verify";
+  }
   showServers();
+  suggestPort();
   const text = ["The address filled in the fields.", ...address.notes].join("\n");
   showMessage(result, address.notes.length > 0 ? "warning" : "ok", text);
   result.scrollIntoView({ block: "nearest" });
@@ -176,7 +205,13 @@ function suggestPort(): void {
   }
 }
 
+function showColour(): void {
+  find(".colour").dataset["colour"] = input("colour").value;
+}
+
 function fill(connection: Connection): void {
+  input("colour").value = connection.colour ?? "";
+  showColour();
   for (const name of ["name", "driver", "host", "user", "tls"] as const) {
     input(name).value = connection[name];
   }
@@ -193,10 +228,12 @@ function fill(connection: Connection): void {
 
 function values(): FormValues {
   const text = (name: string): string => input(name).value.trim();
+  const colour = COLOURS.find((one) => one === input("colour").value);
   const common = {
     name: text("name"),
     driver: text("driver"),
     readOnly: input("readOnly").checked,
+    ...(colour ? { colour } : {}),
   };
   if (product()?.address.type === "file") {
     const file = { file: text("file"), host: "", port: 0, user: "", tls: "disable" as const };
@@ -233,6 +270,7 @@ function busy(isBusy: boolean): void {
   }
 }
 
+input("colour").addEventListener("change", showColour);
 input("readOnly").addEventListener("change", showWarning);
 input("driver").addEventListener("change", () => {
   // Read-only again, if the database chosen before could not be.
@@ -260,8 +298,23 @@ input("host").addEventListener("change", () => {
   takeAddress(input("host").value);
 });
 input("tls").addEventListener("change", suggestPort);
+// A name is only needed to save. The click comes before the form is checked.
+const testButton = find<HTMLButtonElement>('[value="test"]');
+testButton.addEventListener("click", () => {
+  input("name").required = false;
+});
+find('[value="save"]').addEventListener("click", () => {
+  input("name").required = true;
+});
+const plain = find(".plain");
+plain.addEventListener("click", () => {
+  input("tls").value = "disable";
+  suggestPort();
+  testButton.click();
+});
 form.addEventListener("submit", (event) => {
   event.preventDefault();
+  plain.hidden = true;
   const test = event.submitter?.getAttribute("value") === "test";
   busy(true);
   showMessage(result, "busy", test ? "Connecting…" : "");
@@ -297,6 +350,9 @@ window.addEventListener("message", ({ data }: MessageEvent<ToForm>) => {
     return;
   }
   showMessage(result, data.ok ? "ok" : "error", data.message);
+  const { host, tls } = values().connection;
+  // Anywhere else, a server without TLS is not a reason to do without.
+  plain.hidden = data.ok || tls === "disable" || !isLocal(host) || !lacksTls(data.message);
   result.scrollIntoView({ block: "nearest" });
 });
 vscode.postMessage({ type: "ready" });

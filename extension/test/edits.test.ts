@@ -153,3 +153,27 @@ test("writes several cells in one step, and adds the rows that are missing", () 
   edits.undo();
   assert.deepEqual([edits.added, edits.count], [1, 1]);
 });
+
+test("puts changes back on the rows that are as they were", () => {
+  const edits = start();
+  edits.set([edits.add([undefined, undefined])], 1, "new");
+  edits.set([1], 1, "b");
+  edits.set([2], 1, "z");
+  edits.delete(0);
+  const changes = edits.changes(columns);
+  // The rows moved, and someone else changed the third one.
+  const now = [
+    ["9", "i"],
+    ["2", null],
+    ["1", "a"],
+    ["3", "other"],
+  ];
+  const again = new Edits((index) => now[index] ?? []);
+  assert.equal(again.restore(changes, columns, now.length), 1);
+  assert.deepEqual(
+    again.changes(columns),
+    changes.filter((change) => change.type !== "update" || change.row[0]?.[1] !== "3"),
+  );
+  again.undo();
+  assert.equal(again.count, 0);
+});

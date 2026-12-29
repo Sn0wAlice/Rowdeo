@@ -48,3 +48,14 @@ label {
   gap: 8px;
   margin-bottom: 14px;
 }
+.plain {
+  margin-top: 10px;
+}
+.select .colour {
+  position: absolute;
+  inset: 0 auto 0 9px;
+  margin: auto;
+}
+.select:has(.colour[data-colour]:not([data-colour=""])) select {
+  padding-left: 26px;
+}

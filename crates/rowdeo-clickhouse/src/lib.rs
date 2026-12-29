@@ -117,6 +117,10 @@ impl Driver for ClickHouseDriver {
         PRODUCTS
     }
 
+    fn schemes(&self) -> &'static [&'static str] {
+        &["clickhouse"]
+    }
+
     fn split<'a>(&self, text: &'a str) -> Vec<&'a str> {
         split_statements(text, DIALECT)
     }

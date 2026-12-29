@@ -236,6 +236,10 @@ impl Driver for MysqlDriver {
         PRODUCTS
     }
 
+    fn schemes(&self) -> &'static [&'static str] {
+        &["mysql", "mariadb"]
+    }
+
     fn split<'a>(&self, text: &'a str) -> Vec<&'a str> {
         split::statements(text)
     }

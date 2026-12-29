@@ -158,6 +158,37 @@ select {
   pointer-events: none;
 }
 
+/* The colour that the user gave to a connection, next to its name. */
+.colour {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--colour);
+}
+.colour:not([data-colour]),
+.colour[data-colour=""] {
+  display: none;
+}
+[data-colour="red"] {
+  --colour: var(--vscode-charts-red);
+}
+[data-colour="orange"] {
+  --colour: var(--vscode-charts-orange);
+}
+[data-colour="yellow"] {
+  --colour: var(--vscode-charts-yellow);
+}
+[data-colour="green"] {
+  --colour: var(--vscode-charts-green);
+}
+[data-colour="blue"] {
+  --colour: var(--vscode-charts-blue);
+}
+[data-colour="purple"] {
+  --colour: var(--vscode-charts-purple);
+}
+
 .check {
   display: flex;
   align-items: center;

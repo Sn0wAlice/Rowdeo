@@ -20,6 +20,8 @@ With auto-commit off (`src/transactions.ts`, for read-write connections only), t
 
 Edits in the table tab wait in the webview (`webview/edits.ts`) until the user has reviewed the SQL (`preview`), then `apply` runs the same changes with bound values. The driver finds the key itself, and refuses to write over a row that changed since it was read. ClickHouse silently alters values that do not fit (300 becomes 44 in a UInt8): its driver checks each one on the server first.
 
+VS Code cannot keep a webview from closing, so the page tells `src/table.ts` each change (`pending`), which offers to reopen the tab with them and never writes them anywhere. `Edits.restore` only puts back those whose row is the same text as before. `webview/reviewing.ts` shows each value before and after, and is tested alone. The total of a table is only counted when the user asks (`Session::open_count`, on a query of its own).
+
 The Explore view of the table tab (`webview/explore.ts`) draws what `explore` returns: the driver writes one statement per column, `rowdeo-core/src/explore.rs` says what they return, and they run like any query. `Scope` says which rows were read, and the page always shows it. `webview/stats.ts` turns the answers into words, and is tested alone.
 
 The `WHERE` text of a table tab is its only filter. `Session::filters` says what each column can be filtered by, and `rowdeo-core/src/filter.rs` writes its condition; `webview/where.ts` joins them to what the user wrote, and is tested alone. `src/filters.ts` keeps saved filters in the storage of the extension, by connection: they may hold personal values.

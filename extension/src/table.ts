@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
+import { savedPart } from "./account.ts";
 import { agreeToRead } from "./billed.ts";
-import type { Connections } from "./connections.ts";
+import { addressOf, type Connections } from "./connections.ts";
 import type { ByTable } from "./byTable.ts";
 import { chooseFormat } from "./chooseFormat.ts";
 import { copyAs, rowPlaces, rowsJson, setFocus } from "./copy.ts";
@@ -28,6 +29,7 @@ import type {
   TableView,
   Target,
   ToTable,
+  Unsaved,
 } from "./messages.ts";
 import { openLink } from "./openLink.ts";
 import { Preview } from "./preview.ts";
@@ -46,7 +48,10 @@ export class TableTabs {
   readonly #filters: SavedFilters;
   readonly #formats: ByTable<Record<string, Format>>;
   /** How to show another view in the tabs that are open. */
-  readonly #open = new Map<string, (view: TableView, filter: string | null) => void>();
+  readonly #open = new Map<
+    string,
+    (view: TableView, filter: string | null, unsaved: Unsaved | null) => void
+  >();
   readonly #preview = new Preview();
 
   constructor(
@@ -68,6 +73,8 @@ export class TableTabs {
    * table: the user may be working in the other.
    *
    * A `preview`, after a click in a tree, gives its place to the next one unless the user keeps it.
+   *
+   * `unsaved`: changes to put back, of a tab that was closed.
    */
   show(
     connection: Connection,
@@ -76,6 +83,7 @@ export class TableTabs {
     view: TableView = "rows",
     filter: string | null = null,
     preview = false,
+    unsaved: Unsaved | null = null,
   ): void {
     const key = JSON.stringify([connection.id, path, filter !== null]);
     if (preview) {
@@ -85,7 +93,7 @@ export class TableTabs {
     }
     const again = this.#open.get(key);
     if (again) {
-      again(view, filter);
+      again(view, filter, unsaved);
       return;
     }
     const title = `${path.at(-1) ?? ""}${filter === null ? "" : " (filtered)"}`;
@@ -117,7 +125,12 @@ export class TableTabs {
       const product = products.find(({ id }) => id === connection.driver);
       const canExplore = product?.capabilities.explore ?? false;
       const language = product?.syntax.language ?? "sql";
-      post({ type: "open", canExplore, language, view, filter });
+      // The path of a server starts with the database, which an open connection may name too.
+      const { name } = this.#connections.get(savedPart(connection.id)) ?? connection;
+      const place = [name, ...path.slice(0, -1)].join(" / ");
+      const [address, colour] = [addressOf(connection), connection.colour ?? null];
+      const where = { place, table: path.at(-1) ?? "", address, colour };
+      post({ type: "open", canExplore, language, view, filter, unsaved, ...where });
       showSaved();
     };
 
@@ -198,8 +211,44 @@ export class TableTabs {
         return undefined;
       }
     };
-    const load = async ({ id, filter, sort, offset, columns }: TableRequest): Promise<void> => {
-      const table = { path, filter, sort, limit: PAGE_ROWS, offset };
+    /** Apart from the rows, which can be read meanwhile. */
+    let counting: string | undefined;
+    const stopCount = async (): Promise<void> => {
+      const queryId = counting;
+      counting = undefined;
+      if (queryId !== undefined) {
+        await this.#sidecar.request("cancel", { queryId });
+      }
+    };
+    const countRows = async (id: number, filter: string): Promise<void> => {
+      await stopCount();
+      const queryId = randomUUID();
+      counting = queryId;
+      let [rows, error]: [string | null, string] = [null, ""];
+      try {
+        const sessionId = await this.#connections.session(connection.id);
+        await this.#sidecar.request("count", { sessionId, queryId, path, filter });
+        for (let done = false; !done;) {
+          const batch = await this.#sidecar.request<Batch>("fetch", { queryId, maxRows: 1 });
+          rows ??= batch.rows[0]?.[0] ?? null;
+          ({ done } = batch);
+        }
+      } catch (failure) {
+        error = errorMessage(failure);
+      }
+      // Stopped, or asked again: the tab knows.
+      if (counting === queryId) {
+        counting = undefined;
+        post({ type: "counted", id, rows, error });
+      }
+    };
+    const load = async (request: TableRequest): Promise<void> => {
+      const { id, filter, sort, offset, columns } = request;
+      const limit = Math.max(PAGE_ROWS, request.limit ?? 0);
+      if (offset === 0) {
+        await stopCount().catch(() => undefined);
+      }
+      const table = { path, filter, sort, limit, offset };
       let count = 0;
       const sessionId = await read(
         id,
@@ -216,7 +265,7 @@ export class TableTabs {
       if (sessionId === undefined) {
         return;
       }
-      post({ type: "done", id, more: count === PAGE_ROWS });
+      post({ type: "done", id, more: count === limit });
       if (offset > 0) {
         return;
       }
@@ -224,7 +273,8 @@ export class TableTabs {
         const editing = await this.#sidecar.request<Editing>("editing", { sessionId, path });
         const readOnly = this.#connections.get(connection.id)?.readOnly ?? true;
         target = await readTarget();
-        post({ type: "editing", id, readOnly, editing, key: target.key });
+        const mode = this.#connections.mode(connection);
+        post({ type: "editing", id, readOnly, mode, editing, key: target.key });
         if (!relations) {
           const params = { sessionId, path };
           type Found = { relations: Relation[] };
@@ -274,12 +324,48 @@ export class TableTabs {
       reviewed = params;
       post({ type: "review", sql });
     };
+    type Saved = Omit<Extract<ToTable, { type: "saved" }>, "type">;
+    /** The end of the save that runs, for a tab that closes meanwhile. */
+    let saving: Promise<Saved> | undefined;
     const save = async (): Promise<void> => {
       const params = reviewed;
       reviewed = undefined;
       if (params) {
-        type Saved = Omit<Extract<ToTable, { type: "saved" }>, "type">;
-        post({ type: "saved", ...(await this.#sidecar.request<Saved>("apply", params)) });
+        saving = this.#sidecar.request<Saved>("apply", params);
+        try {
+          const saved = await saving;
+          if (unsaved) {
+            const left = saved.error === null ? [] : unsaved.changes.slice(saved.applied);
+            unsaved = left.length > 0 ? { ...unsaved, changes: left } : null;
+          }
+          post({ type: "saved", ...saved });
+        } finally {
+          saving = undefined;
+        }
+      }
+    };
+
+    /** VS Code cannot keep a tab from closing: its changes are offered again. */
+    const offer = async (lost: Unsaved, applying: Promise<Saved> | undefined): Promise<void> => {
+      let { changes } = lost;
+      let why = "";
+      if (applying) {
+        const applied = await applying.catch((error: unknown) => ({
+          applied: 0,
+          error: errorMessage(error),
+        }));
+        if (applied.error === null) {
+          return;
+        }
+        // They are applied in this order.
+        changes = changes.slice(applied.applied);
+        why = ` They could not be saved: ${applied.error}`;
+      }
+      const reopen = "Reopen with Changes";
+      const number = `${String(changes.length)} unsaved change${changes.length === 1 ? "" : "s"}`;
+      const question = `The tab of ${path.at(-1) ?? ""} was closed with ${number}.${why}`;
+      if ((await vscode.window.showWarningMessage(question, reopen)) === reopen) {
+        this.show(connection, path, icon, "rows", filter, false, { ...lost, changes });
       }
     };
 
@@ -395,7 +481,18 @@ export class TableTabs {
           break;
         case "pending":
           this.#preview.keep(key);
-          panel.title = `${message.count > 0 ? "● " : ""}${title}`;
+          ({ unsaved } = message);
+          panel.title = `${unsaved ? "● " : ""}${title}`;
+          break;
+        case "count":
+          if (await agreeToRead(connection, `all of ${path.at(-1) ?? ""}`)) {
+            await countRows(message.id, message.filter);
+          } else {
+            post({ type: "counted", id: message.id, rows: null, error: "" });
+          }
+          break;
+        case "stopCount":
+          await stopCount().catch(showError);
           break;
         case "follow":
           try {
@@ -444,9 +541,16 @@ export class TableTabs {
           break;
       }
     });
-    this.#open.set(key, (nextView, nextFilter) => {
+    this.#open.set(key, (nextView, nextFilter, back) => {
+      if (back && unsaved) {
+        const text = `${path.at(-1) ?? ""} is open again, with other changes. Save or discard them first.`;
+        void vscode.window.showWarningMessage(text);
+        void offer(back, undefined);
+        panel.reveal();
+        return;
+      }
       // Also for a tab that is not ready yet, which asks for them when it is.
-      [view, filter] = [nextView, nextFilter];
+      [view, filter, unsaved] = [nextView, nextFilter, back ?? unsaved];
       panel.reveal();
       void open();
     });
@@ -457,6 +561,10 @@ export class TableTabs {
       setFocus(askGrid, false);
       this.#open.delete(key);
       replaceBy(undefined).catch(() => undefined);
+      stopCount().catch(() => undefined);
+      if (unsaved) {
+        void offer(unsaved, saving);
+      }
     });
     panel.webview.html = webviewHtml(panel.webview, root, "table");
   }

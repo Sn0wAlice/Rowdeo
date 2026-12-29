@@ -7,6 +7,15 @@
 - **Type in a selected cell** of a table to replace its value.
 - **Paste several cells** from a spreadsheet or another grid. From a new row, the missing rows are added.
 - **`Delete`** sets the selected cells to `NULL`.
+- **Closing a table with unsaved changes** offers to reopen it with them.
+- **Which connection** a table is on is always in sight, also in the review of the changes, with **Read-only** or **Read-write**.
+- **A colour for each connection**, in the tree, the status bar, the tables and the results.
+- **Before and after**: the review of the changes shows each value next to the new one.
+- **Right click** in a table: paste, `NULL`, duplicate or delete the row, and filter by the value.
+- **Count All** says how many rows a table has, with its filter.
+- **Paste an address** such as `postgres://…` as the host to fill in a connection.
+- **Test Connection** no longer needs a name, and offers to do without encryption for a database on your own machine that has none.
+- **More** holds the buttons of the grids that are used less often, so that the number of rows stays readable.
 
 ### Fixed
 

@@ -17,6 +17,8 @@ Editing works in the [table tab](Browse-Tables#the-table-tab) of a [read-write c
 | Delete a row | **Delete Row**. The same button restores it. |
 | Go back | **Undo** and **Redo**, or **Discard** to drop everything. |
 
+A right click on a cell also has **Paste**, **Set NULL**, **Duplicate Row** and **Delete Row**.
+
 ### Paste several cells
 
 Cells from a spreadsheet or another grid fill the table from the selected cell. From a new row, the rows that are missing are added. One value alone fills every selected cell.
@@ -27,11 +29,13 @@ A text of several lines is cut into rows. To keep it in one cell, open the cell 
 
 Changes wait in the tab, which gets a dot next to its name. While there are any, sorting, filtering and refreshing are held back, since they would lose them.
 
-> Closing the tab loses unsaved changes without asking.
+If you close the tab with unsaved changes, Rowdeo offers to reopen it with them. A change is only put back if its row is still as you loaded it, and Rowdeo says how many are not.
+
+> Quitting VS Code or reloading its window loses them without asking.
 
 ## Review and save
 
-**Review Changes** shows the SQL. **Save Changes** runs those same changes, with your values sent as parameters rather than pasted in the text.
+**Review Changes** shows where the changes go, each value before and after, then the SQL. **Save Changes** runs those same changes, with your values sent as parameters rather than pasted in the text.
 
 If something fails where changes are not all or nothing, Rowdeo says what was written. New rows that were not stay in the tab. The other rows are read again, so changes to them that were not written must be made again.
 

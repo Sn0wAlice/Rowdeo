@@ -25,7 +25,7 @@ import { openConnectionForm, showError } from "./form.ts";
 import { Imports } from "./import.ts";
 import { History } from "./history.ts";
 import { HistoryView, SETTING, type HistoryItem } from "./historyView.ts";
-import { driverIcon, writableBadge } from "./icons.ts";
+import { driverIcon, connectionBadge } from "./icons.ts";
 import { isQuery, openQuery, speak } from "./languages.ts";
 import type { Source } from "./launch.ts";
 import { Library, type Item } from "./library.ts";
@@ -193,6 +193,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     status.backgroundColor = writable
       ? new vscode.ThemeColor("statusBarItem.warningBackground")
       : undefined;
+    status.color = connection?.colour && new vscode.ThemeColor(`charts.${connection.colour}`);
     status.show();
   };
 
@@ -604,7 +605,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.window.registerWebviewViewProvider(ResultsView.id, results, {
       webviewOptions: { retainContextWhenHidden: true },
     }),
-    vscode.window.registerFileDecorationProvider(writableBadge),
+    vscode.window.registerFileDecorationProvider(connectionBadge),
     vscode.window.registerCustomEditorProvider(Documents.id, documents),
     vscode.languages.registerCompletionItemProvider("sql", completion, ...Completion.triggers),
     vscode.languages.registerCompletionItemProvider(
@@ -793,6 +794,20 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       askGrid("askColumn");
       return undefined;
     }),
+    ...(["setNull", "duplicateRow", "deleteRow", "filterByValue"] as const).map((name) =>
+      command(name, () => {
+        askGrid(name);
+        return undefined;
+      }),
+    ),
+    // The same button does both.
+    command("restoreRow", () => {
+      askGrid("deleteRow");
+      return undefined;
+    }),
+    command("paste", async () =>
+      vscode.commands.executeCommand("editor.action.clipboardPasteAction"),
+    ),
     command("chooseButtons", chooseButtons),
     command("copy", async () =>
       vscode.commands.executeCommand("editor.action.clipboardCopyAction"),

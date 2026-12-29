@@ -7,7 +7,7 @@ From a row, go to the rows it is linked to in other tables: the customer of an o
 In a table tab, a column that is part of a link has an icon next to its name. Hover over the name to read where it leads.
 
 - Point at a row, or select one of its cells, and choose the arrow in the cell.
-- Or press `F12`, or choose **Related Rows…** at the bottom of the tab. From a column without a link, you get every link of the row.
+- Or press `F12`, or choose **More**, then **Related Rows…**, at the bottom of the tab. From a column without a link, you get every link of the row.
 
 When there are several, choose from the list. It says which tables this row refers to, and which ones refer to it.
 

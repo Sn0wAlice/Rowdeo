@@ -10,3 +10,37 @@ dialog .sql {
   overflow-wrap: anywhere;
   user-select: text;
 }
+.where {
+  margin: -8px 0 12px;
+  padding: 0 16px;
+  color: var(--muted);
+}
+.compared {
+  flex: none;
+  box-sizing: border-box;
+  max-height: 35vh;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: auto auto fit-content(40%) auto minmax(60px, 1fr);
+  gap: 4px 12px;
+  padding: 0 16px 12px;
+  font: 12px / 19px var(--code);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+.compared .row-name {
+  color: var(--muted);
+}
+.compared .before:not(.null) {
+  color: var(--vscode-gitDecoration-deletedResourceForeground);
+}
+.compared .after:not(.null) {
+  color: var(--vscode-gitDecoration-addedResourceForeground);
+}
+.compared p {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--muted);
+  font-family: var(--vscode-font-family);
+}

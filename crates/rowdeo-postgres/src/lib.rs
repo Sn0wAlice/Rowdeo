@@ -64,6 +64,10 @@ impl Driver for PostgresDriver {
         PRODUCTS
     }
 
+    fn schemes(&self) -> &'static [&'static str] {
+        &["postgres", "postgresql", "cockroachdb"]
+    }
+
     fn split<'a>(&self, text: &'a str) -> Vec<&'a str> {
         split_statements(text, DIALECT)
     }

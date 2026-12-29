@@ -1999,6 +1999,7 @@ dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
  "crc32fast",
+ "percent-encoding",
  "rustix",
  "rustls",
  "rustls-native-certs",

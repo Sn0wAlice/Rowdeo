@@ -65,7 +65,13 @@ export interface Product {
   syntax: Syntax;
   /** The DNS records that list the servers of a host. Null when a connection has only one. */
   service: string | null;
+  /** What the addresses of its servers start with, before `://`. */
+  schemes: string[];
 }
+
+/** Those of the charts of VS Code: every theme has them. */
+export const COLOURS = ["red", "orange", "yellow", "green", "blue", "purple"] as const;
+export type Colour = (typeof COLOURS)[number];
 
 /** `mongodb`: as in its shell. */
 export type Language = "sql" | "mongodb";
@@ -113,6 +119,8 @@ export interface Connection {
   database?: string;
   tls: "verify" | "disable";
   readOnly: boolean;
+  /** To know it at a glance. Never the only thing that says something. */
+  colour?: Colour;
   /** Only for a product with a `service`. The host is then a list, or a name when `srv`. */
   cluster?: Cluster;
 }
@@ -211,7 +219,14 @@ export interface GridButtons {
 }
 
 /** What a grid is asked for from the keyboard or from its menu. */
-export type GridCommand = "copyAs" | "askColumn";
+export type GridCommand =
+  | "copyAs"
+  | "askColumn"
+  /** Only for the table tab, whose menu says when they are possible. */
+  | "setNull"
+  | "duplicateRow"
+  | "deleteRow"
+  | "filterByValue";
 
 /** What a row has to draw on a map, which its driver reads. `id` comes back with the answer. */
 export interface PlacesRequest {
@@ -604,6 +619,7 @@ export type ToResults =
   | {
       type: "start";
       connection: string;
+      colour: Colour | null;
       readOnly: boolean;
       maxRows: number;
       /** A query gave the rows: it can run again. */
@@ -674,6 +690,17 @@ export interface TableRequest {
   offset: number;
   /** Of the first page, for the next ones. */
   columns: Column[];
+  /** As many rows as before, to put changes back on them. */
+  limit?: number;
+}
+
+/** Changes that are not saved, and what finds their rows again. Only ever kept in memory. */
+export interface Unsaved {
+  filter: string;
+  sort: TableRequest["sort"];
+  /** How many rows were loaded. */
+  rows: number;
+  changes: Change[];
 }
 
 /** Values by column name. A field that a document does not have is not there. */
@@ -748,6 +775,13 @@ export type ToTable =
       language: Language;
       view: TableView;
       filter: string | null;
+      /** Where the table is: the connection, then what holds it. */
+      place: string;
+      table: string;
+      address: string;
+      colour: Colour | null;
+      /** To put back, after the tab was closed. */
+      unsaved: Unsaved | null;
     }
   | { type: "exploring"; id: number; exploration: Exploration }
   /** What was found in the column at `index`, or in the whole table after the last one. */
@@ -764,7 +798,17 @@ export type ToTable =
   | { type: "done"; id: number; more: boolean }
   | { type: "error"; id: number; message: string }
   /** `key` is there on a read-only connection too. */
-  | { type: "editing"; id: number; readOnly: boolean; editing: Editing; key: string[] }
+  | {
+      type: "editing";
+      id: number;
+      readOnly: boolean;
+      /** `read-only`, `read-write`, or what is in between. */
+      mode: { label: string; reason?: string };
+      editing: Editing;
+      key: string[];
+    }
+  /** How many rows match the filter, or why nobody knows. */
+  | { type: "counted"; id: number; rows: string | null; error: string }
   | { type: GridCommand }
   /** Whether the next table takes the place of this one. */
   | { type: "preview"; on: boolean }
@@ -800,7 +844,11 @@ export type FromTable =
   /** The tab of a preview stays. */
   | { type: "keep" }
   | { type: "cancel" }
-  | { type: "pending"; count: number }
+  /** `unsaved` is null when there is nothing to lose. */
+  | { type: "pending"; unsaved: Unsaved | null }
+  /** `id` is the one of the request that read the first rows. */
+  | { type: "count"; id: number; filter: string }
+  | { type: "stopCount" }
   /** To the rows of another table, from a cell or from the whole row. */
   | { type: "follow"; columns: Column[]; row: (string | null)[]; column: string | null }
   | { type: "filter"; id: number; column: string; test: Test }

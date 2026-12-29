@@ -4,7 +4,7 @@ Show a column as amounts, percentages, links and more. **Only the display change
 
 ## Choose a format
 
-Select a cell of the column, then **Format…**: at the bottom of a table tab, or above the results of a query. Rowdeo offers the formats that fit the loaded values, each with an example.
+Select a cell of the column, then **More** and **Format…**: at the bottom of a table tab, or above the results of a query. Rowdeo offers the formats that fit the loaded values, each with an example.
 
 | Format | What you see |
 | --- | --- |

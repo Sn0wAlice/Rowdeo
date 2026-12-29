@@ -103,6 +103,10 @@ impl Driver for SqlServerDriver {
         PRODUCTS
     }
 
+    fn schemes(&self) -> &'static [&'static str] {
+        &["sqlserver", "mssql"]
+    }
+
     fn split<'a>(&self, text: &'a str) -> Vec<&'a str> {
         split::statements(text)
     }

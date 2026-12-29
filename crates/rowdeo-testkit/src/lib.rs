@@ -337,6 +337,12 @@ fn all(path: &[String]) -> TableQuery {
 
 /// The table tab: sort, pages and filter.
 async fn tables(session: &dyn Session, path: &[String]) {
+    let one = format!("id = {}", CONTRACT[0].0);
+    for (filter, expected) in [("", "3"), (&*one, "1")] {
+        let (mut execution, sql) = session.open_count(path, filter).await.unwrap();
+        let (_, rows) = run(&mut execution, &sql).await.unwrap();
+        assert_eq!(rows, [[Some(expected.to_owned())]], "{sql}");
+    }
     assert_eq!(read(session, all(path)).await.unwrap(), contract());
     let mut query = all(path);
     query.sort.as_mut().unwrap().descending = true;

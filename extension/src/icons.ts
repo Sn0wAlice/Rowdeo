@@ -9,19 +9,28 @@ export function driverIcon(extensionUri: vscode.Uri, driver: string, connected =
 
 const SCHEME = "rowdeo-connection";
 
-/** Lets `writableBadge` recognize the tree item of a connection. */
-export function connectionUri({ id, readOnly }: Connection): vscode.Uri {
-  return vscode.Uri.from({ scheme: SCHEME, path: `/${id}`, query: readOnly ? "" : "writable" });
+/** Lets `connectionBadge` recognize the tree item of a connection. */
+export function connectionUri({ id, readOnly, colour }: Connection): vscode.Uri {
+  const query = new URLSearchParams({ mode: readOnly ? "" : "writable", colour: colour ?? "" });
+  return vscode.Uri.from({ scheme: SCHEME, path: `/${id}`, query: query.toString() });
 }
 
-/** Marks the connections that can change data, however narrow the side bar is. */
-export const writableBadge: vscode.FileDecorationProvider = {
-  provideFileDecoration: (uri) =>
-    uri.scheme === SCHEME && uri.query === "writable"
-      ? new vscode.FileDecoration(
-          "RW",
-          "Read-write: queries can change data",
-          new vscode.ThemeColor("list.warningForeground"),
-        )
-      : undefined,
+/** Marks the connections that can change data, however narrow the side bar is, and colours them. */
+export const connectionBadge: vscode.FileDecorationProvider = {
+  provideFileDecoration: (uri) => {
+    if (uri.scheme !== SCHEME) {
+      return undefined;
+    }
+    const query = new URLSearchParams(uri.query);
+    const writable = query.get("mode") === "writable";
+    const colour = query.get("colour") ?? "";
+    if (!writable && colour === "") {
+      return undefined;
+    }
+    return new vscode.FileDecoration(
+      writable ? "RW" : undefined,
+      writable ? "Read-write: queries can change data" : undefined,
+      new vscode.ThemeColor(colour === "" ? "list.warningForeground" : `charts.${colour}`),
+    );
+  },
 };
