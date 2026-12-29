@@ -17,7 +17,9 @@ import { createFormatter } from "./formatter.ts";
 import { createPanel, ROW_KEYS } from "./panel.ts";
 import { createPivot } from "./pivoter.ts";
 import { createPlot } from "./plot.ts";
+import { withBreaks } from "./record.ts";
 import { Rows } from "./rows.ts";
+import type { Area } from "./selection.ts";
 import { createToolbar } from "./toolbar.ts";
 import { find, icon, keys, onFocus, showFacts, showMessage } from "./ui.ts";
 import { createViewer, duration, number, plural, type Source } from "./viewer.ts";
@@ -60,7 +62,7 @@ document.body.innerHTML = `
     ${tool("delete", "trash", "Delete Row")}
   </span>
   <span class="group">
-    <button class="set-null quiet" title="Set the selected cell to NULL">Set NULL</button>
+    <button class="set-null quiet" title="Set the selected cell to NULL (Delete)">Set NULL</button>
     <button class="set-default quiet" title="Leave the selected cell to the server">Set DEFAULT</button>
   </span>
   <span class="group">
@@ -146,6 +148,7 @@ const viewer = createViewer(find("main"), {
     edits.set([idOf(row)], column, value);
     edited();
   },
+  onWrite: writeCells,
 });
 const panel = createPanel(find("main"), {
   source: () => source,
@@ -702,6 +705,45 @@ function edited(): void {
   showTools();
   showStatus();
   viewer.draw();
+}
+
+/** All of them or none. From a new row, the rows that are missing are added. */
+function writeCells(area: Area, cells: (string | null)[][]): void {
+  // Read-only, or not now.
+  if (frozen() || (!editing.insert && editing.key.length === 0)) {
+    return;
+  }
+  const one = cells.length === 1 && cells[0]?.length === 1;
+  const isNew = !one && area.top < edits.added;
+  const bottom = one ? area.bottom : area.top + cells.length - 1;
+  const written = new Map<number, Value[]>();
+  for (let index = area.top; index <= bottom; index++) {
+    const id = isNew ? -1 - index : idOf(index);
+    const adds = isNew && index >= edits.added;
+    const row = adds ? rows.columns.map((): Value => undefined) : [...edits.row(id)];
+    const values = one
+      ? Array<string | null>(area.right - area.left + 1).fill(cells[0]?.[0] ?? null)
+      : (cells[index - area.top] ?? []);
+    const fits = (isNew || index < source.count) && area.left + values.length <= row.length;
+    if (!fits) {
+      const size = `${plural(cells.length, "row")} × ${plural(values.length, "column")}`;
+      const message = `Nothing was pasted: ${size} do not fit from this cell.`;
+      showMessage(errorBox, "warning", message);
+      return;
+    }
+    if (!values.every((_, at) => canEdit(id, area.left + at))) {
+      const message = "Nothing was changed: some of these cells cannot be edited.";
+      showMessage(errorBox, "warning", message);
+      return;
+    }
+    values.forEach((value, at) => {
+      const column = area.left + at;
+      row[column] = value === null ? null : withBreaks(row[column], value);
+    });
+    written.set(id, row);
+  }
+  edits.write(written);
+  edited();
 }
 
 function addRow(row: Value[]): void {

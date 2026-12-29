@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { copyRequest, plainText } from "../webview/copy.ts";
+import { copyRequest, pastedCells, plainText } from "../webview/copy.ts";
 import type { Value } from "../webview/edits.ts";
 import { areaOf, isIn, isOneCell, type Selection } from "../webview/selection.ts";
 
@@ -40,8 +40,11 @@ const area = { top: 0, bottom: 1, left: 1, right: 2 };
 
 test("copies one value as it is, and several as spreadsheets do", () => {
   const one = { ...area, bottom: 0, right: 1 };
-  assert.deepEqual(plainText(source, one), { text: 'a "b"' });
-  assert.deepEqual(plainText(source, area), { text: '"a ""b"""\t\n\t"x\ty"' });
+  assert.deepEqual(plainText(source, one), { text: 'a "b"', rows: [['a "b"']] });
+  assert.deepEqual(plainText(source, area), {
+    text: '"a ""b"""\t\n\t"x\ty"',
+    rows: table.slice(0, 2).map((row) => row.slice(1)),
+  });
   assert.equal(plainText(source, area, 5), "size");
 });
 
@@ -71,4 +74,29 @@ test("copies null for a field that a document does not have", () => {
   assert.deepEqual(copyRequest(source, whole), { type: "copyRefused", reason: "default" });
   const copied = copyRequest({ ...source, absent: "missing" }, whole);
   assert.deepEqual(copied.type === "copyAs" && copied.rows, [["3", null, "z"]]);
+});
+
+test("pastes what spreadsheets and grids copy", () => {
+  const paste = (text: string): unknown => pastedCells("", text);
+  assert.deepEqual(paste(""), []);
+  // One value alone is taken as it is.
+  assert.deepEqual(paste('"a"'), [['"a"']]);
+  // Excel ends with a line break.
+  assert.deepEqual(paste("a\r\n"), [["a"]]);
+  assert.deepEqual(paste("a\tb\r\n1\t\r\n"), [
+    ["a", "b"],
+    ["1", ""],
+  ]);
+  assert.deepEqual(paste("a\t"), [["a", ""]]);
+  assert.deepEqual(paste("a\n\nb"), [["a"], [""], ["b"]]);
+  assert.deepEqual(paste('"a ""b"""\t\n\t"x\r\ny"'), [
+    ['a "b"', ""],
+    ["", "x\ny"],
+  ]);
+  assert.deepEqual(paste('"a" b\t"c'), [['"a" b', '"c']]);
+
+  const rows = [["a\nb", null, ""]];
+  assert.deepEqual(pastedCells(JSON.stringify(rows), "other"), rows);
+  // Any page can write this format.
+  assert.deepEqual(pastedCells("[[1]]", "other"), [["other"]]);
 });

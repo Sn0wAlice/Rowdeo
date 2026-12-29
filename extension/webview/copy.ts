@@ -1,4 +1,4 @@
-// What leaves the grid for the clipboard.
+// What the grid gives to the clipboard, and takes from it.
 
 import type { Column, CopyRefusal, CopyRequest } from "../src/messages.ts";
 import type { Value } from "./edits.ts";
@@ -54,18 +54,55 @@ export function plainText(
   source: Cells,
   area: Area,
   maxChars = MAX_CHARS,
-): { text: string } | CopyRefusal {
+): { text: string; rows: Copied[] } | CopyRefusal {
   const get = (index: number): Copied => source.get(index).map((value) => value ?? null);
   const rows = take({ columns: source.columns, get }, area, maxChars);
   if (typeof rows === "string") {
     return rows;
   }
   if (rows.length === 1 && rows[0]?.length === 1) {
-    return { text: rows[0][0] ?? "" };
+    return { text: rows[0][0] ?? "", rows };
   }
   const field = (value: string | null): string =>
     value !== null && /["\t\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : (value ?? "");
-  return { text: rows.map((row) => row.map(field).join("\t")).join("\n") };
+  return { text: rows.map((row) => row.map(field).join("\t")).join("\n"), rows };
+}
+
+/** Next to the text, for a paste in another grid: tells NULL from an empty text. */
+export const CELLS = "application/x-rowdeo-cells";
+
+const isCells = (value: unknown): value is Copied[] =>
+  Array.isArray(value) &&
+  value.every(
+    (row) => Array.isArray(row) && row.every((cell) => cell === null || typeof cell === "string"),
+  );
+
+/** The cells of `CELLS`, or those of a text cut as spreadsheets do. Empty when there is nothing. */
+export function pastedCells(cells: string, text: string): Copied[] {
+  try {
+    const value: unknown = JSON.parse(cells);
+    if (isCells(value)) {
+      return value;
+    }
+  } catch {
+    // Not from a grid.
+  }
+  if (!/[\t\r\n]/.test(text)) {
+    return text === "" ? [] : [[text]];
+  }
+  const rows: Copied[] = [[]];
+  // The quotes only count around a whole field.
+  const field = /(?:"([^"]*(?:""[^"]*)*)"(?=[\t\r\n]|$)|([^\t\r\n]*))(\t|\r\n?|\n|$)/y;
+  while (field.lastIndex < text.length) {
+    const [, quoted, plain, end] = field.exec(text) ?? [];
+    rows.at(-1)?.push(quoted?.replaceAll('""', '"').replaceAll("\r\n", "\n") ?? plain ?? "");
+    if (end === "\t" && field.lastIndex === text.length) {
+      rows.at(-1)?.push("");
+    } else if (end !== "\t" && field.lastIndex < text.length) {
+      rows.push([]);
+    }
+  }
+  return rows;
 }
 
 /** The selected cells, for the extension to ask in which format. */

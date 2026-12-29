@@ -2,10 +2,17 @@
 
 ## 1.0.1
 
+### New
+
+- **Type in a selected cell** of a table to replace its value.
+- **Paste several cells** from a spreadsheet or another grid. From a new row, the missing rows are added.
+- **`Delete`** sets the selected cells to `NULL`.
+
 ### Fixed
 
 - **Paste, copy and cut** work in a cell being edited and in the row panel.
 - **Paste into the selected cell** of a table, without opening it first.
+- The right click in a cell being edited has **Cut**, **Copy** and **Paste**.
 - **Add Row** and **Duplicate Row** leave the keyboard in the grid, on the new row.
 
 ## 1.0.0

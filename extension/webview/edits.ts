@@ -62,10 +62,14 @@ export class Edits {
 
   /** In one step, whatever the number of rows. */
   set(ids: readonly number[], column: number, value: Value): void {
+    this.write(new Map(ids.map((id) => [id, this.row(id).with(column, value)])));
+  }
+
+  /** Whole rows, in one step. New ones may follow those that are there. */
+  write(rows: ReadonlyMap<number, readonly Value[]>): void {
     const added = [...this.#state.added];
     const updated = new Map(this.#state.updated);
-    for (const id of ids) {
-      const row = this.row(id).with(column, value);
+    for (const [id, row] of rows) {
       const before = id < 0 ? undefined : this.#loaded(id);
       if (!before) {
         added[-1 - id] = row;

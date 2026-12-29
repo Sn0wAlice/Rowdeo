@@ -25,7 +25,7 @@ export function fieldsOf(rows: Iterable<readonly Value[]>, columns: number): Fie
 
 /** A text area turns every line break into \n: gives back those of the value it had. */
 export const withBreaks = (before: Value, typed: string): string =>
-  before?.includes("\r\n") ? typed.replaceAll("\n", "\r\n") : typed;
+  before?.includes("\r\n") ? typed.replace(/\r?\n/g, "\r\n") : typed;
 
 interface Press {
   key: string;

@@ -1,5 +1,5 @@
 import type { Column, CopyRefusal, Format } from "../src/messages.ts";
-import { plainText } from "./copy.ts";
+import { CELLS, pastedCells, plainText } from "./copy.ts";
 import { display, inCell, nameOf } from "./display.ts";
 import type { Value } from "./edits.ts";
 import { isClipboard, withBreaks } from "./record.ts";
@@ -53,6 +53,8 @@ interface Options {
   onRefuse?: (reason: CopyRefusal) => void;
   canEdit?: (row: number, column: number) => boolean;
   onEdit?: (row: number, column: number, value: string) => void;
+  /** Cells to write from the corner of the area. One alone is for the whole area. */
+  onWrite?: (area: Area, cells: (string | null)[][]) => void;
 }
 
 export interface Viewer {
@@ -89,6 +91,12 @@ export const plural = (count: number, noun: string): string =>
   `${number.format(count)} ${noun}${count === 1 ? "" : "s"}`;
 export const duration = (ms: number): string =>
   ms < 1000 ? `${ms.toFixed(0)} ms` : `${(ms / 1000).toFixed(1)} s`;
+
+/** Alt and AltGr write characters too. */
+const types = (event: KeyboardEvent): boolean =>
+  (event.key.length === 1 || event.key === "Dead") &&
+  !event.metaKey &&
+  (!event.ctrlKey || event.getModifierState("AltGraph"));
 
 /** Database content only ever goes through `textContent`: it cannot become markup. */
 function cell(className: string, text: string): HTMLElement {
@@ -495,10 +503,15 @@ export function createViewer(main: HTMLElement, options: Options): Viewer {
     return focus && rows?.get(focus.row)[focus.column];
   }
 
-  /** Edits the selected cell in place, or shows it when it cannot be. */
-  function edit(): void {
+  /**
+   * Edits the selected cell in place, or shows it when it cannot be. `typing`: the key being
+   * pressed takes the place of the value.
+   */
+  function edit(typing = false): void {
     if (!selection || !options.canEdit?.(selection.focus.row, selection.focus.column)) {
-      showValue();
+      if (!typing) {
+        showValue();
+      }
       return;
     }
     const { row, column } = selection.focus;
@@ -507,6 +520,9 @@ export function createViewer(main: HTMLElement, options: Options): Viewer {
     const editor = document.createElement("textarea");
     editor.className = numeric[column] && !transposed ? "editor number" : "editor";
     editor.setAttribute("aria-label", rows?.columns[column]?.name ?? "");
+    // The usual menu of a text, instead of the one of the grid.
+    editor.dataset["vscodeContext"] =
+      '{"webviewSection":"editor","preventDefaultContextMenuItems":false}';
     editor.placeholder = before == null ? text(before) : "";
     editor.value = before ?? "";
     const shown = editor.value;
@@ -516,6 +532,14 @@ export function createViewer(main: HTMLElement, options: Options): Viewer {
     const line = transposed ? column : row;
     const width = transposed ? RECORD_WIDTH : (widths[column] ?? 0);
     const lines = Math.min(shown.split("\n").length, 8);
+    if (typing) {
+      editor.value = "";
+    }
+    // A dead key alone types nothing, and must not empty the cell.
+    let touched = false;
+    editor.addEventListener("input", () => {
+      touched = true;
+    });
     editor.style.left = `${String(left)}px`;
     editor.style.top = `${String(head.offsetHeight + line * ROW_HEIGHT)}px`;
     editor.style.width = `${String(Math.max(width, lines > 1 ? 300 : 120))}px`;
@@ -528,7 +552,7 @@ export function createViewer(main: HTMLElement, options: Options): Viewer {
       open = false;
       const { value } = editor;
       editor.remove();
-      if (save && value !== shown) {
+      if (save && touched && value !== shown) {
         options.onEdit?.(row, column, withBreaks(before, value));
       }
     };
@@ -735,6 +759,15 @@ export function createViewer(main: HTMLElement, options: Options): Viewer {
         select(row, column);
       }
       aside.hidden = true;
+    } else if ((event.key === "Delete" || event.key === "Backspace") && !jump && !event.altKey) {
+      const chosen = area();
+      if (chosen && options.onWrite) {
+        event.preventDefault();
+        options.onWrite(chosen, [[null]]);
+      }
+    } else if (types(event)) {
+      // The browser then writes the key in the editor, accents included.
+      edit(true);
     }
   });
   // VS Code gives the focus back to the page, not to what had it.
@@ -764,21 +797,21 @@ export function createViewer(main: HTMLElement, options: Options): Viewer {
       options.onRefuse?.(copied);
     } else {
       event.clipboardData?.setData("text/plain", copied.text);
+      event.clipboardData?.setData(CELLS, JSON.stringify(copied.rows));
     }
   });
-  // Into the selected cell. An open editor has the focus, and pastes by itself.
+  // An open editor has the focus, and pastes by itself.
   document.addEventListener("paste", (event) => {
     const chosen = area();
-    if (document.activeElement !== scroller || !selection || !chosen || !isOneCell(chosen)) {
-      return;
-    }
-    const { row, column } = selection.focus;
-    const pasted = event.clipboardData?.getData("text/plain") ?? "";
-    if (pasted === "" || !options.canEdit?.(row, column)) {
+    const data = event.clipboardData;
+    if (document.activeElement !== scroller || !chosen || !data || !options.onWrite) {
       return;
     }
     event.preventDefault();
-    options.onEdit?.(row, column, withBreaks(selectedValue(), pasted.replaceAll("\r\n", "\n")));
+    const cells = pastedCells(data.getData(CELLS), data.getData("text/plain"));
+    if (cells.length > 0) {
+      options.onWrite(chosen, cells);
+    }
   });
 
   return {

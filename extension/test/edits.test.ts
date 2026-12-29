@@ -131,3 +131,25 @@ test("leaves out the fields that a document does not have", () => {
     { type: "update", row: [["id", "1"]], values: [["name", null]] },
   ]);
 });
+
+test("writes several cells in one step, and adds the rows that are missing", () => {
+  const edits = start();
+  edits.add([undefined, "a"]);
+  edits.write(
+    new Map([
+      [-1, ["7", "a"]],
+      [-2, ["8", undefined]],
+      [0, ["1", "x"]],
+    ]),
+  );
+  assert.deepEqual(
+    [edits.row(-1), edits.row(-2)],
+    [
+      ["7", "a"],
+      ["8", undefined],
+    ],
+  );
+  assert.deepEqual([edits.added, edits.count], [2, 3]);
+  edits.undo();
+  assert.deepEqual([edits.added, edits.count], [1, 1]);
+});

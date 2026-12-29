@@ -18,6 +18,7 @@ test("shows what several rows have in common", () => {
 
 test("keeps the line breaks that a value had", () => {
   assert.equal(withBreaks("a\r\nb", "a\nb\nc"), "a\r\nb\r\nc");
+  assert.equal(withBreaks("a\r\nb", "a\r\nb"), "a\r\nb");
   assert.equal(withBreaks("a\nb", "a\nb\nc"), "a\nb\nc");
   assert.equal(withBreaks(null, "a\nb"), "a\nb");
 });

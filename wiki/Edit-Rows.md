@@ -7,14 +7,23 @@ Editing works in the [table tab](Browse-Tables#the-table-tab) of a [read-write c
 | To | Do |
 | --- | --- |
 | Change a value | Double-click the cell, or press `Enter`. `Enter` keeps the change, `Escape` drops it, `Shift+Enter` adds a line break. |
-| Paste a value | Select one cell and press `Cmd+V`, or `Ctrl+V`. The whole text goes into that cell, even with several lines or columns. |
+| Replace a value | Select the cell and type. |
+| Paste | Select a cell and press `Cmd+V`, or `Ctrl+V`: see [below](#paste-several-cells). |
 | Change a row in a form | **Row**, or `Shift+Enter`: see [the row panel](Row-Panel#edit). |
 | Set a value on several rows | Select them, open **Row** and fill in the column. |
-| Write `NULL` | **Set NULL**. An empty cell is an empty text, not `NULL`. On MongoDB, *missing* is a field that the document does not have. |
+| Write `NULL` | **Set NULL**, or `Delete` for all the selected cells. An empty cell is an empty text, not `NULL`. On MongoDB, *missing* is a field that the document does not have. |
 | Add a row | **Add Row**. The cells you leave on `DEFAULT` are filled by the server. |
 | Copy a row | **Duplicate Row**. Identity and generated columns, and keys with a default, get new values. |
 | Delete a row | **Delete Row**. The same button restores it. |
 | Go back | **Undo** and **Redo**, or **Discard** to drop everything. |
+
+### Paste several cells
+
+Cells from a spreadsheet or another grid fill the table from the selected cell. From a new row, the rows that are missing are added. One value alone fills every selected cell.
+
+When the cells do not fit, or one of them cannot be edited, nothing is pasted. An empty cell of a spreadsheet is pasted as an empty text, while a `NULL` copied from Rowdeo stays `NULL`.
+
+A text of several lines is cut into rows. To keep it in one cell, open the cell with `Enter` before you paste.
 
 Changes wait in the tab, which gets a dot next to its name. While there are any, sorting, filtering and refreshing are held back, since they would lose them.
 
