@@ -7,6 +7,7 @@ Editing works in the [table tab](Browse-Tables#the-table-tab) of a [read-write c
 | To | Do |
 | --- | --- |
 | Change a value | Double-click the cell, or press `Enter`. `Enter` keeps the change, `Escape` drops it, `Shift+Enter` adds a line break. |
+| Paste a value | Select one cell and press `Cmd+V`, or `Ctrl+V`. The whole text goes into that cell, even with several lines or columns. |
 | Change a row in a form | **Row**, or `Shift+Enter`: see [the row panel](Row-Panel#edit). |
 | Set a value on several rows | Select them, open **Row** and fill in the column. |
 | Write `NULL` | **Set NULL**. An empty cell is an empty text, not `NULL`. On MongoDB, *missing* is a field that the document does not have. |

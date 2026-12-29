@@ -2,7 +2,7 @@
   "name": "rowdeo",
   "displayName": "Rowdeo",
   "description": "Rope in your data. Browse, query, edit and chart PostgreSQL, MySQL, SQL Server, MongoDB, ClickHouse, SQLite, DuckDB and more without leaving VS Code. Read-only by default.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "publisher": "Sn0walice",
   "license": "MIT",
   "repository": {

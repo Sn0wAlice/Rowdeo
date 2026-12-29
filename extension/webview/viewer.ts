@@ -2,7 +2,7 @@ import type { Column, CopyRefusal, Format } from "../src/messages.ts";
 import { plainText } from "./copy.ts";
 import { display, inCell, nameOf } from "./display.ts";
 import type { Value } from "./edits.ts";
-import { withBreaks } from "./record.ts";
+import { isClipboard, withBreaks } from "./record.ts";
 import { scrollFor, visibleRows } from "./rows.ts";
 import { areaOf, isIn, isOneCell, type Area, type Cell, type Selection } from "./selection.ts";
 import { find, icon, keys, linkElement } from "./ui.ts";
@@ -536,7 +536,9 @@ export function createViewer(main: HTMLElement, options: Options): Viewer {
       close(true);
     });
     editor.addEventListener("keydown", (event) => {
-      event.stopPropagation();
+      if (!isClipboard(event)) {
+        event.stopPropagation();
+      }
       const enter = event.key === "Enter" && !event.shiftKey && !event.altKey;
       if (event.isComposing || !(enter || event.key === "Tab" || event.key === "Escape")) {
         return;
@@ -763,6 +765,20 @@ export function createViewer(main: HTMLElement, options: Options): Viewer {
     } else {
       event.clipboardData?.setData("text/plain", copied.text);
     }
+  });
+  // Into the selected cell. An open editor has the focus, and pastes by itself.
+  document.addEventListener("paste", (event) => {
+    const chosen = area();
+    if (document.activeElement !== scroller || !selection || !chosen || !isOneCell(chosen)) {
+      return;
+    }
+    const { row, column } = selection.focus;
+    const pasted = event.clipboardData?.getData("text/plain") ?? "";
+    if (pasted === "" || !options.canEdit?.(row, column)) {
+      return;
+    }
+    event.preventDefault();
+    options.onEdit?.(row, column, withBreaks(selectedValue(), pasted.replaceAll("\r\n", "\n")));
   });
 
   return {

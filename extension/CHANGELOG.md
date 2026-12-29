@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.1
+
+### Fixed
+
+- **Paste, copy and cut** work in a cell being edited and in the row panel.
+- **Paste into the selected cell** of a table, without opening it first.
+- **Add Row** and **Duplicate Row** leave the keyboard in the grid, on the new row.
+
 ## 1.0.0
 
 The first stable version.

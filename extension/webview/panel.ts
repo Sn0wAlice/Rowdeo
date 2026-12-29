@@ -2,7 +2,7 @@ import type { JsonRequest, PlacesRequest, RowPlaces, RowsJson } from "../src/mes
 import { copyRequest } from "./copy.ts";
 import type { Value } from "./edits.ts";
 import { createMap, type Map } from "./map.ts";
-import { fieldsOf, onlyObject, withBreaks, type Field } from "./record.ts";
+import { fieldsOf, isClipboard, onlyObject, withBreaks, type Field } from "./record.ts";
 import { icon, keys } from "./ui.ts";
 import { number, plural, type Source, type Viewer } from "./viewer.ts";
 
@@ -162,7 +162,7 @@ export function createPanel(host: HTMLElement, options: Options): Panel {
       const entry = entries[column];
       // Undo is the one of the text while there is something typed, then the one of the table.
       const undo = event.key.toLowerCase() === "z" && input.value === entry?.shown;
-      if (!event.altKey && !undo) {
+      if (!event.altKey && !undo && !isClipboard(event)) {
         event.stopPropagation();
       }
       if (event.isComposing) {

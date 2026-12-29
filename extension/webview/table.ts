@@ -707,6 +707,7 @@ function edited(): void {
 function addRow(row: Value[]): void {
   viewer.select(-1 - edits.add(row), 0);
   edited();
+  find(".scroller").focus();
 }
 
 /** Runs on the selected cell. */

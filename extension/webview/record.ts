@@ -27,6 +27,20 @@ export function fieldsOf(rows: Iterable<readonly Value[]>, columns: number): Fie
 export const withBreaks = (before: Value, typed: string): string =>
   before?.includes("\r\n") ? typed.replaceAll("\n", "\r\n") : typed;
 
+interface Press {
+  key: string;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+}
+
+/** VS Code copies, cuts and pastes itself, so a text field must let it see these keys. */
+export const isClipboard = ({ key, metaKey, ctrlKey, altKey, shiftKey }: Press): boolean =>
+  shiftKey
+    ? key === "Insert"
+    : (metaKey || ctrlKey) && !altKey && ["c", "v", "x"].includes(key.toLowerCase());
+
 /** The object alone, from the JSON of a list of one row. No text has a line break in JSON. */
 export const onlyObject = (json: string): string =>
   json
