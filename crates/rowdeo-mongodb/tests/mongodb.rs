@@ -207,14 +207,15 @@ async fn tables(session: &Arc<dyn Session>) {
     whole.limit = ALL_ROWS;
     assert_eq!(table(session, &whole).await.unwrap().len(), 5000);
 
+    // The view has more rows than a page.
     for (collection, rows) in [
-        ("paid", 1000),
+        ("paid", 1250),
         ("metrics", 2),
         ("odd \"name\".x", 1),
         ("empty", 0),
     ] {
         let found = table(session, &page(collection)).await.unwrap();
-        assert_eq!(found.len(), rows, "{collection}");
+        assert_eq!(found.len(), rows.min(1000), "{collection}");
         let path = page(collection).path;
         let (mut execution, statement) = session.open_count(&path, "").await.unwrap();
         let counted = run(&mut execution, &statement).await.unwrap().1;
